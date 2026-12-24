@@ -39,6 +39,7 @@ pnpm build
 
 ## 5. 按需路由（需要时才读）
 
+- `docs/project-brief.md` — 项目商业背景、黄金时刻视觉锚点、标准写实美术资产清单与 `.glb` 验收规范。
 - `docs/architecture.md` — 双模切换与数据流、锁定的世界/船体坐标系、`YXZ` 欧拉序与风帆舵符号一致性表、分层船体层级与 `.glb` 替换接口。
 - `docs/data-contract.md` — `RawTelemetryRecord` → `CanonicalTelemetryFrame` 20 字段表、`FieldProvenance` 与全部缺字段降级公式。
 - `docs/roadmap.md` — Slice 1–4 的改动范围、Non-Goals、自动化与肉眼验收标准。
