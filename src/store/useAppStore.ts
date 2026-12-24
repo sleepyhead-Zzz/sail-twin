@@ -16,6 +16,7 @@ import {
   type TelemetryDatasetMeta,
   type WindParams,
 } from "@/contracts";
+import { recordingBuffer } from "./recordingBuffer";
 import { telemetryChannel } from "./telemetryChannel";
 
 export interface AppState {
@@ -118,6 +119,13 @@ export const useAppStore = create<AppState>((set) => ({
     })),
   setRecordedDataset: (recordedDataset) => set({ recordedDataset }),
   setRecording: (isRecording) => set({ isRecording }),
-  requestSimReset: () =>
-    set(({ simResetVersion }) => ({ simResetVersion: simResetVersion + 1, handoffPose: null })),
+  requestSimReset: () => {
+    // The simulation clock restarts at zero, so later frames cannot extend the same take.
+    recordingBuffer.stop();
+    set(({ simResetVersion }) => ({
+      simResetVersion: simResetVersion + 1,
+      handoffPose: null,
+      isRecording: false,
+    }));
+  },
 }));

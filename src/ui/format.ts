@@ -38,3 +38,7 @@ export function formatClock(timeSec: number): string {
   const seconds = String(Math.floor((tenths % 600) / 10)).padStart(2, "0");
   return `${minutes}:${seconds}.${tenths % 10}`;
 }
+
+export function formatDuration(durationSec: number): string {
+  return `${durationSec.toFixed(1)}s`;
+}

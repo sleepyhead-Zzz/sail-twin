@@ -6,11 +6,14 @@ import { BoatCameraRig } from "./camera/BoatCameraRig";
 import { ReplayDriver } from "./drivers/ReplayDriver";
 import { TrackLine } from "./effects/TrackLine";
 import { OceanSurface } from "./ocean/OceanSurface";
+import { PhysicsRig } from "./physics/PhysicsRig";
+import { useKeyboardHelm } from "./physics/useKeyboardHelm";
 import { SkyDome } from "./sky/SkyDome";
 import { SunLight } from "./sky/SunLight";
 import { FOG_DENSITY, HORIZON_COLOR } from "./sky/atmosphere";
 
 export function SceneRoot() {
+  useKeyboardHelm();
   return (
     <div className="fixed inset-0">
       <Canvas
@@ -33,6 +36,7 @@ export function SceneRoot() {
         </Environment>
 
         <ReplayDriver />
+        <PhysicsRig />
         <OceanSurface />
         <SailboatRig />
         <TrackLine />

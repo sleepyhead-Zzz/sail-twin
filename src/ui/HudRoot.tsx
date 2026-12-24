@@ -1,32 +1,27 @@
 import { useAppStore } from "@/store";
+import { DatasetSourceBadge, ModeSwitchBar } from "./components/ModeSwitchBar";
+import { RecordBar } from "./components/RecordBar";
+import { SimControlPanel } from "./components/SimControlPanel";
 import { TelemetryHud } from "./components/TelemetryHud";
 import { TimelineBar } from "./components/TimelineBar";
-import { formatClock } from "./format";
 import { useBootstrapBuiltinTrack } from "./hooks/useBootstrapBuiltinTrack";
 
 export function HudRoot() {
   useBootstrapBuiltinTrack();
-  const meta = useAppStore((state) => state.activeDatasetMeta);
+  const simulating = useAppStore((state) => state.mode === "simulation");
   const hudVisible = useAppStore((state) => state.layers.hud);
   const setLayers = useAppStore((state) => state.setLayers);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col gap-3 p-4">
-      <header className="flex min-h-8 items-center gap-4">
+      <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-4">
         <span className="text-sm font-semibold tracking-wide text-slate-100 text-shadow-md">
           VELA-SIM
         </span>
-        {meta && (
-          <span
-            data-testid="track-badge"
-            className="flex items-baseline gap-2 rounded-lg border border-white/10 bg-slate-950/72 px-2.5 py-1 text-xs text-slate-200 backdrop-blur-md"
-          >
-            {meta.name}
-            <span className="font-mono text-slate-400">{formatClock(meta.durationSec)}</span>
-          </span>
-        )}
-        {/* Reserved for the Slice 2 simulation controls. */}
-        <div className="min-w-0 flex-1" />
+        <ModeSwitchBar />
+        <div className="flex justify-end">
+          <DatasetSourceBadge />
+        </div>
       </header>
 
       <div className="relative min-h-0 flex-1">
@@ -43,11 +38,14 @@ export function HudRoot() {
             Show HUD
           </button>
         )}
+        {simulating && (
+          <div className="absolute top-0 right-0 flex max-h-full">
+            <SimControlPanel />
+          </div>
+        )}
       </div>
 
-      <div className="flex justify-center">
-        <TimelineBar />
-      </div>
+      <div className="flex justify-center">{simulating ? <RecordBar /> : <TimelineBar />}</div>
     </div>
   );
 }
