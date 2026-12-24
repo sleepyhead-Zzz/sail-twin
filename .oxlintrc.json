@@ -1,0 +1,142 @@
+{
+  "plugins": ["typescript", "react", "import"],
+  "ignorePatterns": ["dist", "node_modules"],
+  "rules": { "import/no-cycle": "error" },
+  "overrides": [
+    {
+      "files": ["src/contracts/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(react|react-dom|three|three-stdlib|zustand|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
+              },
+              {
+                "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*)(domain|adapters|store|scene|ui|App|main)(/|$)"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/domain/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(react|react-dom|three|three-stdlib|zustand|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
+              },
+              {
+                "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*)(adapters|store|scene|ui|App|main)(/|$)"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/adapters/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(react|react-dom|three|three-stdlib|zustand|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
+              },
+              {
+                "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*)(store|scene|ui|App|main)(/|$)"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/store/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(react|react-dom|three|three-stdlib|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
+              },
+              {
+                "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*)(domain|adapters|scene|ui|App|main)(/|$)"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/store/useThrottledTelemetry.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(react-dom|three|three-stdlib|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
+              },
+              {
+                "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*)(domain|adapters|scene|ui|App|main)(/|$)"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/scene/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*)(adapters|ui|App|main)(/|$)"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/ui/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              { "regex": "^(three|three-stdlib|@react-three/[^/]+|@dimforge/[^/]+)(/|$)" },
+              { "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*)(scene|App|main)(/|$)" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/App.tsx"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              { "regex": "^(three|three-stdlib|zustand|@react-three/[^/]+|@dimforge/[^/]+)(/|$)" },
+              {
+                "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*|(?:\\./)+)(domain|adapters|store|App|main)(/|$)"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

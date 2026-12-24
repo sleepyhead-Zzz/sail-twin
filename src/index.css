@@ -1,0 +1,12 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  background: #090e17;
+  color: #f1f5f9;
+}
+
+body,
+#root {
+  min-height: 100dvh;
+}
