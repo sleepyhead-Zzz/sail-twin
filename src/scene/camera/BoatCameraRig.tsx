@@ -14,7 +14,8 @@ interface PresetView {
 }
 
 const PRESET_VIEWS: Readonly<Record<CameraPreset, PresetView>> = {
-  chase: { focus: new Vector3(0, 5.2, 0), offset: new Vector3(13, 3.4, 23) },
+  // High and far enough back to keep the wind arrows above the masthead in view.
+  chase: { focus: new Vector3(0, 6.6, 0), offset: new Vector3(14, 4.4, 27.5) },
   stern: { focus: new Vector3(0, 2.7, -1), offset: new Vector3(1.3, 1.7, 11.5) },
   overview: { focus: new Vector3(0, 2, 0), offset: new Vector3(26, 36, 38) },
 };

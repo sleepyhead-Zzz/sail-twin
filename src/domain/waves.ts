@@ -8,8 +8,23 @@ export interface WaveSample {
   readonly normal: Vec3;
 }
 
+export type WaveSlopeTarget = {
+  -readonly [Key in "elevationM" | "slopeX" | "slopeZ"]: WaveSample[Key];
+};
+
 export interface WaveFieldSampler {
   sample(x: number, z: number, timeSec: number, seaState: SeaStateParams): WaveSample;
+}
+
+export interface InPlaceWaveSampler extends WaveFieldSampler {
+  /** The same field written in place, for allocation-free per-frame consumers. */
+  sampleInto(
+    target: WaveSlopeTarget,
+    x: number,
+    z: number,
+    timeSec: number,
+    seaState: SeaStateParams,
+  ): void;
 }
 
 export const WAVE_SPECTRUM_WEIGHTS = [
@@ -51,29 +66,45 @@ export function getWaveUniformComponents(
 
 const FLAT_WAVE: WaveSample = { elevationM: 0, slopeX: 0, slopeZ: 0, normal: { x: 0, y: 1, z: 0 } };
 
-export function createWaveFieldSampler(): WaveFieldSampler {
+export function createWaveFieldSampler(): InPlaceWaveSampler {
   let previousSea: SeaStateParams | undefined;
-  let components: readonly WaveUniformComponent[];
+  let components: readonly WaveUniformComponent[] = [];
+  const scratch: WaveSlopeTarget = { elevationM: 0, slopeX: 0, slopeZ: 0 };
+
+  function sampleInto(
+    target: WaveSlopeTarget,
+    x: number,
+    z: number,
+    timeSec: number,
+    seaState: SeaStateParams,
+  ): void {
+    target.elevationM = 0;
+    target.slopeX = 0;
+    target.slopeZ = 0;
+    if (seaState.waveHeightM <= 0) return;
+    if (previousSea !== seaState) {
+      components = getWaveUniformComponents(seaState);
+      previousSea = seaState;
+    }
+    for (let i = 0; i < components.length; i++) {
+      const c = components[i]!;
+      const spatial = c.waveNumber * (x * c.dirX + z * c.dirZ);
+      const phase = normalizeAnglePi(
+        normalizeAnglePi(spatial) - normalizeAnglePi(c.angularFreq * timeSec) + c.phaseOffset,
+      );
+      target.elevationM += c.amplitudeM * Math.sin(phase);
+      const slope = c.amplitudeM * c.waveNumber * Math.cos(phase);
+      target.slopeX += slope * c.dirX;
+      target.slopeZ += slope * c.dirZ;
+    }
+  }
+
   return {
+    sampleInto,
     sample(x, z, timeSec, seaState) {
       if (seaState.waveHeightM <= 0) return FLAT_WAVE;
-      if (previousSea !== seaState) {
-        components = getWaveUniformComponents(seaState);
-        previousSea = seaState;
-      }
-      let elevationM = 0,
-        slopeX = 0,
-        slopeZ = 0;
-      for (const c of components) {
-        const spatial = c.waveNumber * (x * c.dirX + z * c.dirZ);
-        const phase = normalizeAnglePi(
-          normalizeAnglePi(spatial) - normalizeAnglePi(c.angularFreq * timeSec) + c.phaseOffset,
-        );
-        elevationM += c.amplitudeM * Math.sin(phase);
-        const slope = c.amplitudeM * c.waveNumber * Math.cos(phase);
-        slopeX += slope * c.dirX;
-        slopeZ += slope * c.dirZ;
-      }
+      sampleInto(scratch, x, z, timeSec, seaState);
+      const { elevationM, slopeX, slopeZ } = scratch;
       const scale = 1 / Math.hypot(slopeX, 1, slopeZ);
       return {
         elevationM,

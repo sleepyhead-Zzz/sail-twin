@@ -66,4 +66,21 @@ describe("wave field", () => {
       expect(normal.z + slopeZ * normal.y).toBeCloseTo(0, 12);
     }
   });
+
+  it("writes the same sample in place and clears a stale target on flat water", () => {
+    const sampler = createWaveFieldSampler();
+    const target = { elevationM: 9, slopeX: 9, slopeZ: 9 };
+    sampler.sampleInto(target, 12.5, -40, 7.25, DEFAULT_SEA_STATE);
+    const { elevationM, slopeX, slopeZ } = createWaveFieldSampler().sample(
+      12.5,
+      -40,
+      7.25,
+      DEFAULT_SEA_STATE,
+    );
+    expect(target).toEqual({ elevationM, slopeX, slopeZ });
+    expect(Math.abs(elevationM)).toBeGreaterThan(0);
+
+    sampler.sampleInto(target, 12.5, -40, 7.25, { ...DEFAULT_SEA_STATE, waveHeightM: 0 });
+    expect(target).toEqual({ elevationM: 0, slopeX: 0, slopeZ: 0 });
+  });
 });

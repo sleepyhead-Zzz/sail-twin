@@ -22,8 +22,6 @@ void main() {
   // Only the image-based light sees this far below the horizon.
   color = mix(color, ${glslColor(SEA_COLOR)}, smoothstep(0.08, 0.35, -dir.y));
   gl_FragColor = vec4(color, 1.0);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
 }
 `;
 

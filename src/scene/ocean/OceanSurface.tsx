@@ -3,7 +3,8 @@ import { useFrame } from "@react-three/fiber";
 import { BufferAttribute, BufferGeometry, ShaderMaterial, Vector4, type Mesh } from "three";
 import { BOAT_RIG_DIMENSIONS } from "@/contracts";
 import { telemetryChannel, useAppStore } from "@/store";
-import { FOG_DENSITY, SEA_COLOR, SKY_GLSL, glslColor } from "../sky/atmosphere";
+import { SEA_COLOR, SKY_GLSL, glslColor } from "../sky/atmosphere";
+import { FLAT_NORMAL_TEXEL, TextureUniform } from "../TextureUniform";
 import { useDisposable } from "../useDisposable";
 import { OCEAN_CELL_M, OCEAN_HALF_SIZE_M, WAVE_GLSL, oceanWaves } from "./waveUniforms";
 
@@ -31,6 +32,7 @@ varying float vElevation;
 uniform float uTime;
 uniform float uWaveTotalAmplitude;
 uniform vec4 uBoat;
+uniform sampler2D uDetailNormals;
 ${WAVE_GLSL}
 ${SKY_GLSL}
 
@@ -63,6 +65,11 @@ vec2 rippleSlope(vec2 p) {
     + du * (u.yx * (va - vb - vc + vd) + vec2(vb, vc) - va);
 }
 
+vec2 detailSlope(vec2 uv) {
+  vec3 n = texture2D(uDetailNormals, uv).xyz * 2.0 - 1.0;
+  return -n.xy / max(n.z, 0.2);
+}
+
 /** Soft contact shade that seats the hull in the water. */
 float hullShade(vec2 world) {
   vec2 d = world - uBoat.xy;
@@ -83,6 +90,9 @@ void main() {
   slope += 0.065 * exp(-dist * 0.022) * rippleSlope(vWorld.zx * 1.45 + drift.yx * 0.5);
   slope += 0.045 * exp(-dist * 0.055) * rippleSlope(vWorld.xz * 4.1 - drift * 1.3);
   slope += 0.045 * exp(-dist * 0.09) * rippleSlope(vWorld.zx * 9.7 - drift.yx * 2.1);
+  // Two scales sliding against each other never read as one scrolling sheet.
+  slope += 0.30 * exp(-dist * 0.012) * detailSlope(vWorld.xz / 13.0 - drift * 0.021);
+  slope += 0.24 * exp(-dist * 0.035) * detailSlope(vWorld.zx / 4.7 + drift.yx * 0.034);
   vec3 normal = normalize(vec3(-slope.x, 1.0, -slope.y));
 
   float facing = clamp(dot(normal, view), 0.0, 1.0);
@@ -103,11 +113,7 @@ void main() {
   vec3 color = mix(body, skyRadiance(reflected), fresnel) + SUN_TINT * glint;
   color *= mix(0.3, 1.0, hullShade(vWorld.xz));
 
-  float haze = 1.0 - exp(-pow(${FOG_DENSITY.toFixed(6)} * dist, 2.0));
-  vec3 horizon = skyRadiance(normalize(vec3(-view.x, 0.0, -view.z)));
-  gl_FragColor = vec4(mix(color, horizon, haze), 1.0);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
+  gl_FragColor = vec4(applyHaze(color, view, dist), 1.0);
 }
 `;
 
@@ -137,7 +143,11 @@ function createOceanGeometry(): BufferGeometry {
 function createOceanMaterial(): ShaderMaterial {
   return new ShaderMaterial({
     // Boat x, z, then the sine and cosine of its heading.
-    uniforms: { ...oceanWaves.uniforms, uBoat: { value: new Vector4(0, 0, 0, 1) } },
+    uniforms: {
+      ...oceanWaves.uniforms,
+      uBoat: { value: new Vector4(0, 0, 0, 1) },
+      uDetailNormals: { value: FLAT_NORMAL_TEXEL },
+    },
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
   });
@@ -160,5 +170,13 @@ export function OceanSurface() {
     boat.set(x, z, Math.sin(headingRad), Math.cos(headingRad));
   });
 
-  return <mesh ref={meshRef} geometry={geometry} material={material} frustumCulled={false} />;
+  return (
+    <>
+      <mesh ref={meshRef} geometry={geometry} material={material} frustumCulled={false} />
+      <TextureUniform
+        url="/textures/water_normal.webp"
+        uniform={material.uniforms.uDetailNormals!}
+      />
+    </>
+  );
 }

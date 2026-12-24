@@ -1,5 +1,4 @@
 import {
-  BufferAttribute,
   BufferGeometry,
   CatmullRomCurve3,
   CylinderGeometry,
@@ -610,10 +609,10 @@ export function createMastGeometry(): BufferGeometry {
 
 /** Forestay, backstay and shrouds in MastGroup space. */
 export function createStandingRiggingGeometry(): BufferGeometry {
-  const { forestayTackZ, forestayTopY, mastHeightM } = BOAT_RIG_DIMENSIONS;
+  const { forestayTopY, mastHeightM } = BOAT_RIG_DIMENSIONS;
   const wire = 0.011;
   const parts = [
-    strut([0, sheerY(0), forestayTackZ - mastBaseZ], [0, forestayTopY, 0], wire),
+    createForestayGeometry(),
     strut([0, sheerY(1), sternZ - 0.12 - mastBaseZ], [0, mastHeightM - 0.05, 0], wire),
   ];
   const chainplateZ = mastBaseZ + SPREADER_SWEEP_M;
@@ -634,105 +633,16 @@ export function createStandingRiggingGeometry(): BufferGeometry {
   return mergeOwned(parts);
 }
 
+/** A bare forestay in MastGroup space, for models that ship without wires. */
+export function createForestayGeometry(
+  foot: Point = [0, sheerY(0), BOAT_RIG_DIMENSIONS.forestayTackZ - mastBaseZ],
+  top: Point = [0, BOAT_RIG_DIMENSIONS.forestayTopY, 0],
+): BufferGeometry {
+  return strut(foot, top, 0.011);
+}
+
 /** Boom spar in BoomPivot space, running aft from the gooseneck. */
 export function createBoomGeometry(): BufferGeometry {
   const boom = strut([0, 0, 0.06], [0, 0, BOAT_RIG_DIMENSIONS.boomLengthM], 0.062, 0.05);
   return boom.scale(0.85, 1.25, 1);
-}
-
-interface SailPlan {
-  readonly tack: Point;
-  readonly clew: Point;
-  readonly head: Point;
-  readonly headChordM: number;
-  readonly roachM: number;
-  readonly camber: number;
-  readonly twist: number;
-}
-
-/** A cambered triangular sail bulging towards +X. UV is (luff to leech, foot to head). */
-function createSailGeometry(plan: SailPlan): BufferGeometry {
-  const { tack, clew, head, headChordM, roachM, camber, twist } = plan;
-  const rows = 41;
-  const cols = 21;
-  const positions = new Float32Array(rows * cols * 3);
-  const uvs = new Float32Array(rows * cols * 2);
-  for (let row = 0; row < rows; row++) {
-    const v = row / (rows - 1);
-    const luffY = lerp(tack[1], head[1], v);
-    const luffZ = lerp(tack[2], head[2], v);
-    const leechY = lerp(clew[1], head[1], v);
-    const leechZ = lerp(clew[2], head[2] + headChordM, v) + roachM * Math.sin(Math.PI * v);
-    const chord = leechZ - luffZ;
-    for (let col = 0; col < cols; col++) {
-      const u = col / (cols - 1);
-      const i = row * cols + col;
-      // Deepest draft sits forward of mid-chord; the foot is flattened by the outhaul.
-      const draft = camber * Math.sin(Math.PI * u ** 0.8) * lerp(0.55, 1, smoothstep(0, 0.25, v));
-      positions[i * 3] = chord * (draft + twist * u * v);
-      positions[i * 3 + 1] = lerp(luffY, leechY, u);
-      positions[i * 3 + 2] = lerp(luffZ, leechZ, u);
-      uvs[i * 2] = u;
-      uvs[i * 2 + 1] = v;
-    }
-  }
-  const indices: number[] = [];
-  pushGrid(indices, 0, rows, cols);
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(positions, 3));
-  geometry.setAttribute("uv", new BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-/** Mainsail in BoomPivot space. */
-export function createMainSailGeometry(): BufferGeometry {
-  const { boomLengthM, boomHeightM, mastHeightM } = BOAT_RIG_DIMENSIONS;
-  return createSailGeometry({
-    tack: [0, 0.14, 0.12],
-    clew: [0, 0.14, boomLengthM - 0.15],
-    head: [0, mastHeightM - boomHeightM - 0.35, 0.09],
-    headChordM: 0.2,
-    roachM: 0.34,
-    camber: 0.1,
-    twist: 0.14,
-  });
-}
-
-const FORESTAY_PIVOT_Y = 0.9;
-
-/** ForestayPivot anchor in BoatRoot space. */
-export const FORESTAY_PIVOT_POSITION: Point = [
-  0,
-  FORESTAY_PIVOT_Y,
-  BOAT_RIG_DIMENSIONS.forestayTackZ,
-];
-
-/** Unit vector up the forestay in ForestayPivot space. */
-export const FORESTAY_AXIS = new Vector3(
-  0,
-  BOAT_RIG_DIMENSIONS.forestayTopY - FORESTAY_PIVOT_Y,
-  mastBaseZ - BOAT_RIG_DIMENSIONS.forestayTackZ,
-).normalize();
-
-/** Headsail in ForestayPivot space, with its luff on the forestay. */
-export function createJibSailGeometry(): BufferGeometry {
-  const stayLength = Math.hypot(
-    BOAT_RIG_DIMENSIONS.forestayTopY - FORESTAY_PIVOT_Y,
-    mastBaseZ - BOAT_RIG_DIMENSIONS.forestayTackZ,
-  );
-  function onStay(fraction: number): Point {
-    const distance = stayLength * fraction;
-    return [0, FORESTAY_AXIS.y * distance, FORESTAY_AXIS.z * distance];
-  }
-  return createSailGeometry({
-    tack: onStay(0.055),
-    clew: [0, 1.05, 4.35],
-    head: onStay(0.94),
-    headChordM: 0.08,
-    roachM: -0.16,
-    camber: 0.12,
-    twist: 0.12,
-  });
 }

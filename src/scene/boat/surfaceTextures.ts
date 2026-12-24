@@ -29,20 +29,6 @@ function createStripeTexture(
   return texture;
 }
 
-/** Cloth panels with stitched seams; V runs foot to head. */
-export function createSailClothTexture(battens: readonly number[]): DataTexture {
-  const height = 1024;
-  const panels = 13;
-  return createStripeTexture(2, height, (_, y) => {
-    const v = (y + 0.5) / height;
-    if (battens.some((batten) => Math.abs(v - batten) < 0.0028)) return [150, 160, 170];
-    const panel = v * panels;
-    const seam = Math.abs(panel - Math.round(panel)) < 0.018;
-    if (seam) return [214, 211, 200];
-    return Math.floor(panel) % 2 === 0 ? [246, 243, 234] : [241, 238, 228];
-  });
-}
-
 /** Teak planks running fore and aft, for UVs in metres. */
 export function createTeakTexture(): DataTexture {
   const texture = createStripeTexture(64, 1, (x) => {

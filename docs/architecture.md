@@ -172,3 +172,9 @@ BoatRoot                      position = (x, y, z)，rotation = Euler(+pitch, -h
 ```
 
 **替换接口约定**：每个层级节点使用上表中的固定命名，并在挂载点（`RudderPivot`、`BoomPivot`、`ForestayPivot`、桅脚、帆脚索点）定义具名 anchor。Slice 1 的程序化网格与后续外部 `.glb` 节点通过**同名节点 + 同 anchor** 对接，因此换模型时**不改动物理参数、不改动遥测绑定、不改动 transform 写入代码**；物理与遥测只认节点名与局部轴，不认网格几何。
+
+**现行实现（Slice 3）**：`src/scene/boat/ArticulatedRig.tsx` 是上述层级的唯一装配点，程序化船模与 `public/models/sailboat.glb` 只负责往 `hull / rudder / spars / boom` 插槽里填网格；动态主帆与前帆始终由 `sailShader.ts` 生成。`.glb` 的枢轴位置直接读自同名节点，帆边尺寸在 `sailGeometry.ts` 按实测桅杆/横桁/前支索给出，`BOAT_RIG_DIMENSIONS` 仍只描述物理与程序化船模。`.glb` 加载中、缺失或节点改名时自动回退程序化船模。
+
+## 5. 线性 HDR 色彩管线
+
+场景内所有自定义 Shader 输出**线性 HDR** 且不得 `#include <tonemapping_fragment>`；`<Canvas>` 固定 `NoToneMapping`，色调映射只在 `<EffectComposer>` 末端（Bloom 之后）以 `ACES_FILMIC` 做一次。天空、海面、帆面与泡沫共用 `src/scene/sky/atmosphere.ts` 的 `skyRadiance` / `applyHaze`，保证地平线无接缝。

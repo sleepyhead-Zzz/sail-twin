@@ -74,12 +74,12 @@ function CompassRose({ frame }: { frame: CanonicalTelemetryFrame }) {
       <path
         d="M-4.5 -46 H4.5 L0 -37.5 Z"
         transform={`rotate(${trueWindDeg})`}
-        className="fill-cyan-300"
+        className="fill-amber-500"
       />
       <path
         d="M-4.5 -46 H4.5 L0 -37.5 Z"
         transform={`rotate(${apparentWindDeg})`}
-        className="fill-amber-300"
+        className="fill-sky-400"
       />
     </svg>
   );
@@ -216,14 +216,10 @@ export function TelemetryHud() {
 
       <Section title="Wind">
         <dl className="space-y-1" data-testid="hud-wind">
-          <WindRow label="True" swatchClass="bg-cyan-300" speedMps={frame.trueWindSpeedMps}>
+          <WindRow label="True" swatchClass="bg-amber-500" speedMps={frame.trueWindSpeedMps}>
             {formatBearing(frame.trueWindDirRad)}°
           </WindRow>
-          <WindRow
-            label="Apparent"
-            swatchClass="bg-amber-300"
-            speedMps={frame.apparentWindSpeedMps}
-          >
+          <WindRow label="Apparent" swatchClass="bg-sky-400" speedMps={frame.apparentWindSpeedMps}>
             {awa.magnitude}°<Unit>{SIDE_LETTER[awa.side]}</Unit>
           </WindRow>
         </dl>

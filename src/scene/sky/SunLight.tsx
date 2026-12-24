@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import type { DirectionalLight } from "three";
 import { telemetryChannel } from "@/store";
-import { SUN_COLOR, SUN_DIRECTION } from "./atmosphere";
+import { SUN_COLOR, SUN_DIRECTION, SUN_INTENSITY } from "./atmosphere";
 
 const SUN_DISTANCE_M = 60;
 /** Half extent of the shadow frustum, centred halfway up the rig. */
@@ -26,7 +26,7 @@ export function SunLight() {
     <directionalLight
       ref={lightRef}
       color={SUN_COLOR}
-      intensity={3.2}
+      intensity={SUN_INTENSITY}
       castShadow
       shadow-mapSize={[2048, 2048]}
       shadow-bias={-0.0003}

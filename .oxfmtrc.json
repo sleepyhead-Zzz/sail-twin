@@ -2,5 +2,12 @@
   "tabWidth": 2,
   "semi": true,
   "singleQuote": false,
-  "ignorePatterns": ["dist", "pnpm-lock.yaml", "pnpm-workspace.yaml", "AGENTS.md", "docs/**"]
+  "ignorePatterns": [
+    "dist",
+    "public/**",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "AGENTS.md",
+    "docs/**"
+  ]
 }

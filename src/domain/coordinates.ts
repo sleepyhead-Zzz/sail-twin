@@ -15,11 +15,14 @@ export interface GeoProjector {
 
 export type Attitude = Pick<SailboatPoseSnapshot, "headingRad" | "pitchRad" | "rollRad">;
 
+export type MutableEulerYXZ = { -readonly [Key in keyof EulerYXZ]: EulerYXZ[Key] };
+
 export interface AttitudeConverter {
   /** Signed components for Three.js Euler(x, y, z, order), ready to use directly. */
   toThreeEulerYXZ(attitude: Attitude): EulerYXZ;
   fromThreeEulerYXZ(euler: EulerYXZ): Attitude;
-  toEulerYXZ(attitude: Attitude): EulerYXZ;
+  /** Pass a target to reuse it, as per-frame callers must. */
+  toEulerYXZ(attitude: Attitude, out?: MutableEulerYXZ): EulerYXZ;
   fromEulerYXZ(euler: EulerYXZ): Attitude;
 }
 
@@ -52,13 +55,24 @@ export function headingToStarboardXZ(headingRad: number): Pick<Vec3, "x" | "z"> 
 }
 
 export function createAttitudeConverter(): AttitudeConverter {
-  function toEulerYXZ({ headingRad, pitchRad, rollRad }: Attitude): EulerYXZ {
-    return { x: pitchRad, y: -headingRad, z: -rollRad, order: "YXZ" };
+  function toEulerYXZ(
+    { headingRad, pitchRad, rollRad }: Attitude,
+    out: MutableEulerYXZ = { x: 0, y: 0, z: 0, order: "YXZ" },
+  ): EulerYXZ {
+    out.x = pitchRad;
+    out.y = -headingRad;
+    out.z = -rollRad;
+    return out;
   }
   function fromEulerYXZ({ x, y, z }: EulerYXZ): Attitude {
     return { headingRad: -y, pitchRad: x, rollRad: -z };
   }
-  return { toEulerYXZ, fromEulerYXZ, toThreeEulerYXZ: toEulerYXZ, fromThreeEulerYXZ: fromEulerYXZ };
+  return {
+    toEulerYXZ,
+    fromEulerYXZ,
+    toThreeEulerYXZ: (attitude) => toEulerYXZ(attitude),
+    fromThreeEulerYXZ: fromEulerYXZ,
+  };
 }
 
 export function createGeoProjector(): GeoProjector {

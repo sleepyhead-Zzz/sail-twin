@@ -1,44 +1,25 @@
-import { useRef } from "react";
-import { useFrame } from "@react-three/fiber";
-import { DoubleSide, Quaternion, type DataTexture, type Group, type Mesh } from "three";
-import { BOAT_NODE_NAMES, BOAT_RIG_DIMENSIONS } from "@/contracts";
-import { createAttitudeConverter } from "@/domain";
-import { telemetryChannel } from "@/store";
+import { Suspense } from "react";
+import { BOAT_NODE_NAMES } from "@/contracts";
+import { ErrorBoundary } from "../ErrorBoundary";
 import { useDisposable } from "../useDisposable";
+import { ArticulatedRig } from "./ArticulatedRig";
+import { GlbSailboatModel } from "./GlbSailboatModel";
 import {
-  FORESTAY_AXIS,
-  FORESTAY_PIVOT_POSITION,
   createBoomGeometry,
   createCoachroofGeometry,
   createCockpitGeometry,
   createDeckGeometry,
   createGlazingGeometry,
   createHullGeometry,
-  createJibSailGeometry,
   createKeelGeometry,
-  createMainSailGeometry,
   createMastGeometry,
   createRudderGeometry,
   createStainlessGeometry,
   createStandingRiggingGeometry,
   createToeRailGeometry,
 } from "./hullGeometry";
-import { createSailClothTexture, createTeakTexture } from "./surfaceTextures";
-
-const { rudderAxisZ, mastBaseZ, boomHeightM } = BOAT_RIG_DIMENSIONS;
-
-const attitude = createAttitudeConverter();
-const createMainCloth = () => createSailClothTexture([0.2, 0.4, 0.6, 0.8]);
-const createJibCloth = () => createSailClothTexture([]);
-
-const FULL_CAMBER_RAD = 0.12;
-const MIN_CAMBER = 0.06;
-
-/** Mirror a sail's +X belly to leeward, easing through the tack but never fully flat. */
-function leewardCamber(sailAngleRad: number): number {
-  const camber = Math.min(1, Math.max(MIN_CAMBER, Math.abs(sailAngleRad) / FULL_CAMBER_RAD));
-  return sailAngleRad < 0 ? -camber : camber;
-}
+import { PROCEDURAL_RIG } from "./sailGeometry";
+import { createTeakTexture } from "./surfaceTextures";
 
 function Hull() {
   const hull = useDisposable(createHullGeometry);
@@ -129,104 +110,41 @@ function Spars() {
   );
 }
 
-/** A little emission stands in for sunlight filtering through the cloth. */
-function SailCloth({ map }: { map: DataTexture }) {
+function Boom() {
+  const boom = useDisposable(createBoomGeometry);
   return (
-    <meshStandardMaterial
-      map={map}
-      emissiveMap={map}
-      emissive="#fff0d8"
-      emissiveIntensity={0.16}
-      roughness={0.85}
-      side={DoubleSide}
+    <mesh geometry={boom} castShadow>
+      <meshStandardMaterial color="#c9ced2" metalness={0.7} roughness={0.38} />
+    </mesh>
+  );
+}
+
+function ProceduralSailboatModel() {
+  return (
+    <ArticulatedRig
+      layout={PROCEDURAL_RIG}
+      hull={
+        <>
+          <Hull />
+          <DeckAndFittings />
+          <Keel />
+        </>
+      }
+      rudder={<RudderBlade />}
+      spars={<Spars />}
+      boom={<Boom />}
     />
   );
 }
 
-/** Every named node keeps its local axes and anchor, so a Slice 3 .glb can replace the meshes. */
+/** The lofted boat sails until the .glb arrives, and for good if it never does. */
 export function SailboatRig() {
-  const boatRootRef = useRef<Group>(null);
-  const rudderPivotRef = useRef<Group>(null);
-  const boomPivotRef = useRef<Group>(null);
-  const forestayPivotRef = useRef<Group>(null);
-  const mainSailRef = useRef<Mesh>(null);
-  const jibSailRef = useRef<Mesh>(null);
-  const undoPivotRef = useRef(new Quaternion());
-
-  const boom = useDisposable(createBoomGeometry);
-  const mainSail = useDisposable(createMainSailGeometry);
-  const jibSail = useDisposable(createJibSailGeometry);
-  const mainCloth = useDisposable(createMainCloth);
-  const jibCloth = useDisposable(createJibCloth);
-
-  useFrame(() => {
-    const boatRoot = boatRootRef.current;
-    const rudderPivot = rudderPivotRef.current;
-    const boomPivot = boomPivotRef.current;
-    const forestayPivot = forestayPivotRef.current;
-    const main = mainSailRef.current;
-    const jib = jibSailRef.current;
-    if (!boatRoot || !rudderPivot || !boomPivot || !forestayPivot || !main || !jib) return;
-
-    const frame = telemetryChannel.getLiveFrame();
-    const euler = attitude.toEulerYXZ(frame);
-    boatRoot.position.set(frame.x, frame.y, frame.z);
-    boatRoot.rotation.set(euler.x, euler.y, euler.z, "YXZ");
-    rudderPivot.rotation.y = frame.rudderAngleRad;
-    boomPivot.rotation.y = frame.mainSailAngleRad;
-    forestayPivot.rotation.y = frame.jibSailAngleRad;
-
-    main.scale.x = leewardCamber(frame.mainSailAngleRad);
-    jib.scale.x = leewardCamber(frame.jibSailAngleRad);
-    // The pivot turns about vertical but the forestay is raked. Swap that turn for the same turn
-    // about the stay, or the luff would swing metres away from its wire.
-    jib.quaternion
-      .setFromAxisAngle(FORESTAY_AXIS, frame.jibSailAngleRad)
-      .premultiply(undoPivotRef.current.copy(forestayPivot.quaternion).invert());
-  });
-
+  const lofted = <ProceduralSailboatModel />;
   return (
-    <group ref={boatRootRef} name={BOAT_NODE_NAMES.BoatRoot}>
-      <group name={BOAT_NODE_NAMES.HullSlot}>
-        <Hull />
-        <DeckAndFittings />
-        <Keel />
-      </group>
-      <group ref={rudderPivotRef} name={BOAT_NODE_NAMES.RudderPivot} position={[0, 0, rudderAxisZ]}>
-        <RudderBlade />
-      </group>
-      <group name={BOAT_NODE_NAMES.MastGroup} position={[0, 0, mastBaseZ]}>
-        <Spars />
-        <group ref={boomPivotRef} name={BOAT_NODE_NAMES.BoomPivot} position={[0, boomHeightM, 0]}>
-          <mesh geometry={boom} castShadow>
-            <meshStandardMaterial color="#c9ced2" metalness={0.7} roughness={0.38} />
-          </mesh>
-          <mesh
-            ref={mainSailRef}
-            name={BOAT_NODE_NAMES.MainSailMesh}
-            geometry={mainSail}
-            castShadow
-            receiveShadow
-          >
-            <SailCloth map={mainCloth} />
-          </mesh>
-        </group>
-      </group>
-      <group
-        ref={forestayPivotRef}
-        name={BOAT_NODE_NAMES.ForestayPivot}
-        position={FORESTAY_PIVOT_POSITION}
-      >
-        <mesh
-          ref={jibSailRef}
-          name={BOAT_NODE_NAMES.JibSailMesh}
-          geometry={jibSail}
-          castShadow
-          receiveShadow
-        >
-          <SailCloth map={jibCloth} />
-        </mesh>
-      </group>
-    </group>
+    <ErrorBoundary fallback={lofted}>
+      <Suspense fallback={lofted}>
+        <GlbSailboatModel />
+      </Suspense>
+    </ErrorBoundary>
   );
 }
