@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  BOAT_NODE_NAMES,
+  BOAT_RIG_DIMENSIONS,
+  DEFAULT_SEA_STATE,
   DEG_TO_RAD,
   KNOTS_TO_MPS,
   MAX_RUDDER_RAD,
@@ -11,6 +14,66 @@ import {
   createNeutralTelemetryFrame,
   isFiniteTelemetryFrame,
 } from "../index";
+
+describe("sloop geometry and sea state", () => {
+  it("shares the rig anchors and named mesh slots", () => {
+    expect(DEFAULT_SEA_STATE).toEqual({
+      waveHeightM: 0.65,
+      wavePeriodSec: 6.5,
+      waveDirRad: Math.PI / 4,
+    });
+    expect(BOAT_RIG_DIMENSIONS).toMatchObject({
+      loaM: 11,
+      bowZ: -5.5,
+      sternZ: 5.5,
+      beamM: 3.5,
+      draftM: 2.1,
+      freeboardM: 1.15,
+      waterlineY: 0,
+      displacementKg: 5800,
+      mastHeightM: 15,
+      mastBaseZ: -0.45,
+      boomLengthM: 4.6,
+      boomHeightM: 1.85,
+      rudderAxisZ: 4.85,
+      rudderDepthM: 1.45,
+      forestayTackZ: -5.25,
+      forestayTopY: 13.8,
+    });
+    expect(new Set(Object.values(BOAT_NODE_NAMES))).toEqual(
+      new Set([
+        "BoatRoot",
+        "HullSlot",
+        "HullMesh",
+        "DeckAndFittings",
+        "KeelMesh",
+        "RudderPivot",
+        "MastGroup",
+        "BoomPivot",
+        "MainSailMesh",
+        "ForestayPivot",
+        "JibSailMesh",
+      ]),
+    );
+  });
+
+  it("balances eight waterline stations around both axes", () => {
+    const { buoyancyStations: stations, beamM, loaM } = BOAT_RIG_DIMENSIONS;
+    expect(stations).toHaveLength(8);
+    expect(new Set(stations.map((s) => s.id)).size).toBe(8);
+    expect(new Set(stations.map((s) => s.z)).size).toBe(5);
+    expect(stations.filter((s) => s.x === 0)).toHaveLength(2);
+    for (const { x, y, z, weight } of stations) {
+      expect(y).toBe(0);
+      expect(Math.abs(x)).toBeLessThanOrEqual(beamM / 2);
+      expect(Math.abs(z)).toBeLessThanOrEqual(loaM / 2);
+      expect(weight).toBeGreaterThan(0);
+      expect(stations.some((s) => s.x === -x && s.z === z && s.weight === weight)).toBe(true);
+    }
+    expect(stations.reduce((sum, s) => sum + s.weight, 0)).toBeCloseTo(1, 12);
+    expect(stations.reduce((sum, s) => sum + s.z * s.weight, 0)).toBeCloseTo(0, 12);
+  });
+});
 
 describe("canonical telemetry", () => {
   it("covers all 20 fields exactly once in frames and provenance", () => {

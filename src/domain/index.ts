@@ -1,4 +1,5 @@
-export type * from "./coordinates";
-export type * from "./wind";
-export type * from "./waves";
+export * from "./coordinates";
+export * from "./wind";
+export * from "./waves";
+export * from "./interpolation";
 export type * from "./hydrodynamics";

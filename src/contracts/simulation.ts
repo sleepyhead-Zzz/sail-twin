@@ -48,9 +48,9 @@ export type SailboatPoseSnapshot = Pick<
 
 export const DEFAULT_WIND_PARAMS: WindParams = { trueWindSpeedMps: 6, trueWindDirRad: Math.PI / 4 };
 export const DEFAULT_SEA_STATE: SeaStateParams = {
-  waveHeightM: 0,
-  wavePeriodSec: 6,
-  waveDirRad: 0,
+  waveHeightM: 0.65,
+  wavePeriodSec: 6.5,
+  waveDirRad: Math.PI / 4,
 };
 export const DEFAULT_CONTROL_INPUTS: ControlInputs = {
   rudderAngleRad: 0,
