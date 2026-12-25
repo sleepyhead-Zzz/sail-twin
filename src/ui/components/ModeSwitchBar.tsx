@@ -1,11 +1,20 @@
 import { useTranslation } from "react-i18next";
-import type { AppMode, TelemetryDatasetMeta } from "@/contracts";
+import type { AppMode, DatasetSourceKind, TelemetryDatasetMeta } from "@/contracts";
 import { useAppStore } from "@/store";
 import { formatDuration } from "../format";
 import { selectTrackDataset, switchMode } from "../recording";
 import { FOCUS_RING, SegmentedControl } from "./controls";
 
-const MODES: readonly AppMode[] = ["replay", "simulation"];
+const MODES: readonly AppMode[] = ["replay", "simulation", "training", "live"];
+
+function isImportedSource(source: DatasetSourceKind): boolean {
+  return (
+    source === "imported-csv" ||
+    source === "imported-json" ||
+    source === "imported-nmea" ||
+    source === "imported-gpx"
+  );
+}
 
 export function ModeSwitchBar() {
   const { t } = useTranslation();
@@ -64,14 +73,15 @@ export function DatasetSourceBadge() {
           }}
           className={`h-full max-w-52 cursor-pointer appearance-none truncate rounded-lg bg-transparent pr-6 pl-2.5 font-mono text-xs text-slate-100 ${FOCUS_RING}`}
         >
-          {registry.map(({ meta: entry }) => {
-            const isImported = entry.source === "imported-csv" || entry.source === "imported-json";
-            return (
-              <option key={entry.id} value={entry.id} className="bg-slate-900 text-slate-100">
-                {formatDatasetOption(entry, t(`source.${entry.source}`), isImported)}
-              </option>
-            );
-          })}
+          {registry.map(({ meta: entry }) => (
+            <option key={entry.id} value={entry.id} className="bg-slate-900 text-slate-100">
+              {formatDatasetOption(
+                entry,
+                t(`source.${entry.source}`),
+                isImportedSource(entry.source),
+              )}
+            </option>
+          ))}
         </select>
         <svg
           viewBox="0 0 16 16"

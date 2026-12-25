@@ -1,0 +1,557 @@
+import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { MPS_TO_KNOTS, RAD_TO_DEG } from "@/contracts";
+import {
+  computeVoyageAnalytics,
+  getVesselProfile,
+  type ManeuverEvent,
+  type VoyageAnalyticsPoint,
+} from "@/domain";
+import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
+import { formatClock, formatDuration, formatKnots } from "../format";
+import { PolarDiagram } from "./PolarDiagram";
+import { formatPolarEfficiency } from "./TelemetryHud";
+import { FOCUS_RING } from "./controls";
+
+export type AnalyticsChannelId = "sog" | "polar" | "vmg" | "heel" | "tws" | "rudder";
+
+interface ChannelDef {
+  readonly id: AnalyticsChannelId;
+  readonly labelKey:
+    | "analytics.chSog"
+    | "analytics.chPolar"
+    | "analytics.chVmg"
+    | "analytics.chHeel"
+    | "analytics.chTws"
+    | "analytics.chRudder";
+  readonly color: string;
+  readonly extract: (pt: VoyageAnalyticsPoint) => number | null;
+  readonly format: (value: number) => string;
+  readonly zeroLine?: boolean;
+}
+
+const CHANNELS: readonly ChannelDef[] = [
+  {
+    id: "sog",
+    labelKey: "analytics.chSog",
+    color: "#22d3ee",
+    extract: (p) => p.sogMps * MPS_TO_KNOTS,
+    format: (v) => `${v.toFixed(1)} kn`,
+  },
+  {
+    id: "polar",
+    labelKey: "analytics.chPolar",
+    color: "#34d399",
+    extract: (p) => p.polarEfficiencyPct,
+    format: (v) => `${v.toFixed(1)}%`,
+  },
+  {
+    id: "vmg",
+    labelKey: "analytics.chVmg",
+    color: "#38bdf8",
+    extract: (p) => p.vmgMps * MPS_TO_KNOTS,
+    format: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} kn`,
+    zeroLine: true,
+  },
+  {
+    id: "heel",
+    labelKey: "analytics.chHeel",
+    color: "#fbbf24",
+    extract: (p) => p.rollRad * RAD_TO_DEG,
+    format: (v) => `${v.toFixed(1)}°`,
+    zeroLine: true,
+  },
+  {
+    id: "tws",
+    labelKey: "analytics.chTws",
+    color: "#a78bfa",
+    extract: (p) => p.twsMps * MPS_TO_KNOTS,
+    format: (v) => `${v.toFixed(1)} kn`,
+  },
+  {
+    id: "rudder",
+    labelKey: "analytics.chRudder",
+    color: "#fb7185",
+    extract: (p) => p.rudderAngleRad * RAD_TO_DEG,
+    format: (v) => `${v.toFixed(1)}°`,
+    zeroLine: true,
+  },
+];
+
+const CHART_W = 540;
+const CHART_H = 44;
+const PAD_X = 6;
+const PAD_Y = 5;
+const MAX_POLY_POINTS = 180;
+
+/** Computes polyline SVG path segments (splitting cleanly on null values such as dead-calm %Polar). */
+export function buildSeriesPaths(
+  points: readonly VoyageAnalyticsPoint[],
+  extract: (pt: VoyageAnalyticsPoint) => number | null,
+  startSec: number,
+  endSec: number,
+): {
+  readonly pathD: string;
+  readonly minVal: number;
+  readonly maxVal: number;
+} {
+  const spanSec = Math.max(1e-3, endSec - startSec);
+  const inWindow: { t: number; v: number | null }[] = [];
+  let minVal = Infinity;
+  let maxVal = -Infinity;
+
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i]!;
+    if (pt.timestampSec < startSec || pt.timestampSec > endSec) continue;
+    const v = extract(pt);
+    inWindow.push({ t: pt.timestampSec, v });
+    if (v !== null && Number.isFinite(v)) {
+      if (v < minVal) minVal = v;
+      if (v > maxVal) maxVal = v;
+    }
+  }
+
+  if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
+    return { pathD: "", minVal: 0, maxVal: 1 };
+  }
+  if (Math.abs(maxVal - minVal) < 0.5) {
+    minVal -= 0.5;
+    maxVal += 0.5;
+  }
+
+  const stride = Math.max(1, Math.ceil(inWindow.length / MAX_POLY_POINTS));
+  const commands: string[] = [];
+  let penDown = false;
+  for (let i = 0; i < inWindow.length; i += stride) {
+    const sample = inWindow[i]!;
+    if (sample.v === null || !Number.isFinite(sample.v)) {
+      penDown = false;
+      continue;
+    }
+    const x = PAD_X + ((sample.t - startSec) / spanSec) * (CHART_W - 2 * PAD_X);
+    const y = CHART_H - PAD_Y - ((sample.v - minVal) / (maxVal - minVal)) * (CHART_H - 2 * PAD_Y);
+    commands.push(`${penDown ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`);
+    penDown = true;
+  }
+  return { pathD: commands.join(" "), minVal, maxVal };
+}
+
+function formatDistance(distanceM: number): string {
+  if (distanceM >= 1852) return `${(distanceM / 1852).toFixed(2)} nm`;
+  return `${Math.round(distanceM)} m`;
+}
+
+function findPointAtTime(
+  points: readonly VoyageAnalyticsPoint[],
+  timeSec: number,
+): VoyageAnalyticsPoint | null {
+  if (points.length === 0) return null;
+  let lo = 0;
+  let hi = points.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid]!.timestampSec <= timeSec) lo = mid;
+    else hi = mid;
+  }
+  const a = points[lo]!;
+  const b = points[hi]!;
+  return Math.abs(a.timestampSec - timeSec) <= Math.abs(b.timestampSec - timeSec) ? a : b;
+}
+
+function KpiCard({ label, value, testId }: { label: string; value: string; testId?: string }) {
+  return (
+    <div
+      data-testid={testId}
+      className="flex flex-col rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1"
+    >
+      <span className="text-[10px] text-slate-400">{label}</span>
+      <span className="font-mono text-xs font-medium tabular-nums text-slate-100">{value}</span>
+    </div>
+  );
+}
+
+function ManeuverList({
+  maneuvers,
+  onSelect,
+}: {
+  maneuvers: readonly ManeuverEvent[];
+  onSelect: (timeSec: number) => void;
+}) {
+  const { t } = useTranslation();
+  if (maneuvers.length === 0) {
+    return (
+      <div className="grid h-full place-items-center text-xs text-slate-400">
+        {t("analytics.noManeuvers")}
+      </div>
+    );
+  }
+  return (
+    <ul data-testid="analytics-maneuver-list" className="space-y-1 overflow-y-auto pr-1">
+      {maneuvers.map((m) => (
+        <li key={m.id}>
+          <button
+            type="button"
+            data-testid={`btn-maneuver-${m.id}`}
+            onClick={() => onSelect(Math.max(0, m.timestampSec - 2))}
+            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-left text-xs transition-colors hover:border-cyan-300/35 hover:bg-white/[0.07] ${FOCUS_RING}`}
+          >
+            <div className="flex items-center gap-2">
+              <span
+                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                  m.kind === "tack"
+                    ? "bg-amber-500/20 text-amber-200"
+                    : "bg-sky-500/20 text-sky-200"
+                }`}
+              >
+                {t(m.kind === "tack" ? "analytics.maneuverTack" : "analytics.maneuverGybe")}
+              </span>
+              <span className="font-mono text-slate-200 tabular-nums">
+                {formatClock(m.timestampSec)}
+              </span>
+              <span className="text-[11px] text-slate-400">
+                {t(`side.${m.fromTack}Short`)} → {t(`side.${m.toTack}Short`)}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+              <span className="text-amber-200">
+                {t("analytics.maneuverLoss", { pct: m.speedLossPct.toFixed(1) })}
+              </span>
+              <span className={m.status === "pending" ? "text-amber-300" : "text-slate-300"}>
+                {m.status === "pending" || m.recoverySec === null
+                  ? t("analytics.maneuverPending")
+                  : t("analytics.maneuverRecovery", { sec: m.recoverySec.toFixed(1) })}
+              </span>
+            </div>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function VoyageChartsDrawer() {
+  const { t } = useTranslation();
+  const open = useAppStore((state) => state.analyticsDrawerOpen);
+  const setOpen = useAppStore((state) => state.setAnalyticsDrawerOpen);
+  const activeDataset = useAppStore((state) => state.activeDataset);
+  const vesselProfileId = useAppStore((state) => state.vesselProfileId);
+  const seekPlayback = useAppStore((state) => state.seekPlayback);
+
+  const frame = useThrottledTelemetry(telemetryChannel, 12);
+  const vessel = useMemo(() => getVesselProfile(vesselProfileId), [vesselProfileId]);
+  const analytics = useMemo(
+    () => (activeDataset ? computeVoyageAnalytics(activeDataset, vessel) : null),
+    [activeDataset, vessel],
+  );
+
+  const [tab, setTab] = useState<"charts" | "maneuvers">("charts");
+  const [selectedChannels, setSelectedChannels] = useState<readonly AnalyticsChannelId[]>([
+    "sog",
+    "polar",
+    "heel",
+  ]);
+  const [zoomFactor, setZoomFactor] = useState(1);
+  const [hoverTimeSec, setHoverTimeSec] = useState<number | null>(null);
+
+  if (!open) return null;
+
+  const durationSec = analytics?.summary.durationSec ?? 0;
+  const halfWindow = durationSec > 0 ? durationSec / (2 * zoomFactor) : 0;
+  const anchorSec = Math.min(durationSec, Math.max(0, frame.timestampSec));
+  const windowStartSec =
+    zoomFactor <= 1
+      ? 0
+      : Math.max(0, Math.min(durationSec - 2 * halfWindow, anchorSec - halfWindow));
+  const windowEndSec =
+    zoomFactor <= 1 ? durationSec : Math.min(durationSec, windowStartSec + 2 * halfWindow);
+  const spanSec = Math.max(1e-3, windowEndSec - windowStartSec);
+
+  const visibleChannels = CHANNELS.filter((c) => selectedChannels.includes(c.id));
+  const hoverPoint =
+    hoverTimeSec !== null && analytics ? findPointAtTime(analytics.points, hoverTimeSec) : null;
+
+  function toggleChannel(id: AnalyticsChannelId) {
+    setSelectedChannels((current) => {
+      if (current.includes(id)) {
+        return current.length > 1 ? current.filter((item) => item !== id) : current;
+      }
+      return [...current, id];
+    });
+  }
+
+  function cursorX(sec: number): number {
+    return PAD_X + ((sec - windowStartSec) / spanSec) * (CHART_W - 2 * PAD_X);
+  }
+
+  const summary = analytics?.summary;
+
+  return (
+    <section
+      data-testid="analytics-drawer"
+      aria-label={t("analytics.title")}
+      className="pointer-events-auto flex max-h-64 w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-white/10 bg-slate-950/84 text-slate-100 shadow-2xl backdrop-blur-xl"
+    >
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-1.5">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold text-slate-100">{t("analytics.title")}</span>
+          <div className="flex rounded-lg bg-white/5 p-0.5">
+            <button
+              type="button"
+              data-testid="btn-analytics-tab-charts"
+              aria-pressed={tab === "charts"}
+              onClick={() => setTab("charts")}
+              className={`h-6 cursor-pointer rounded-md px-2 text-[11px] font-medium transition-colors ${FOCUS_RING} ${
+                tab === "charts" ? "bg-white/15 text-slate-50" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              {t("analytics.tabCharts")}
+            </button>
+            <button
+              type="button"
+              data-testid="btn-analytics-tab-maneuvers"
+              aria-pressed={tab === "maneuvers"}
+              onClick={() => setTab("maneuvers")}
+              className={`h-6 cursor-pointer rounded-md px-2 text-[11px] font-medium transition-colors ${FOCUS_RING} ${
+                tab === "maneuvers"
+                  ? "bg-white/15 text-slate-50"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              {t("analytics.tabManeuvers", { count: analytics?.maneuvers.length ?? 0 })}
+            </button>
+          </div>
+        </div>
+
+        {summary && !summary.empty && (
+          <div className="hidden flex-wrap items-center gap-1.5 lg:flex">
+            <KpiCard
+              testId="kpi-distance"
+              label={t("analytics.kpiDistance")}
+              value={formatDistance(summary.distanceM)}
+            />
+            <KpiCard
+              testId="kpi-duration"
+              label={t("analytics.kpiDuration")}
+              value={formatDuration(summary.durationSec)}
+            />
+            <KpiCard
+              testId="kpi-sog"
+              label={t("analytics.kpiAvgSog")}
+              value={`${formatKnots(summary.meanSogMps)} / ${formatKnots(summary.maxSogMps)} kn`}
+            />
+            <KpiCard
+              testId="kpi-heel"
+              label={t("analytics.kpiMaxHeel")}
+              value={`${(summary.maxAbsRollRad * RAD_TO_DEG).toFixed(1)}°`}
+            />
+            <KpiCard
+              testId="kpi-polar"
+              label={t("analytics.kpiAvgPolar")}
+              value={
+                summary.meanPolarEfficiencyPct === null
+                  ? t("hud.polarNa")
+                  : formatPolarEfficiency(summary.meanPolarEfficiencyPct)
+              }
+            />
+            <KpiCard
+              testId="kpi-tacks"
+              label={t("analytics.kpiTackSplit")}
+              value={`${Math.round(summary.portTackPct)}% / ${Math.round(summary.starboardTackPct)}%`}
+            />
+          </div>
+        )}
+
+        <button
+          type="button"
+          data-testid="btn-close-analytics"
+          aria-label={t("analytics.close")}
+          onClick={() => setOpen(false)}
+          className={`grid size-6 cursor-pointer place-items-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white ${FOCUS_RING}`}
+        >
+          ×
+        </button>
+      </header>
+
+      {!analytics || analytics.summary.empty ? (
+        <div className="grid h-44 place-items-center text-xs text-slate-400">
+          {t("analytics.emptyVoyage")}
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 gap-3 overflow-hidden px-3 py-2">
+          <div className="w-48 shrink-0 overflow-y-auto border-r border-white/10 pr-3">
+            <PolarDiagram vessel={vessel} frame={frame} points={analytics.points} compact />
+          </div>
+
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5">
+            {tab === "charts" ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-1">
+                    {CHANNELS.map((ch) => {
+                      const active = selectedChannels.includes(ch.id);
+                      return (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          data-testid={`btn-channel-${ch.id}`}
+                          aria-pressed={active}
+                          onClick={() => toggleChannel(ch.id)}
+                          className={`inline-flex h-5 cursor-pointer items-center gap-1 rounded px-1.5 text-[10px] font-medium transition-colors ${FOCUS_RING} ${
+                            active
+                              ? "bg-white/15 text-slate-100"
+                              : "bg-white/5 text-slate-400 hover:text-slate-200"
+                          }`}
+                        >
+                          <span
+                            className="size-1.5 rounded-full"
+                            style={{ backgroundColor: ch.color }}
+                          />
+                          {t(ch.labelKey)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center gap-1 font-mono text-[10px] text-slate-400">
+                    {hoverPoint && (
+                      <span className="mr-2 text-cyan-200 tabular-nums">
+                        {formatClock(hoverPoint.timestampSec)}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="btn-analytics-zoom-out"
+                      aria-label={t("analytics.zoomOut")}
+                      onClick={() => setZoomFactor((z) => Math.max(1, z / 2))}
+                      className={`h-5 cursor-pointer rounded bg-white/5 px-1.5 text-slate-300 hover:bg-white/10 ${FOCUS_RING}`}
+                    >
+                      −
+                    </button>
+                    <span className="tabular-nums">{zoomFactor}x</span>
+                    <button
+                      type="button"
+                      data-testid="btn-analytics-zoom-in"
+                      aria-label={t("analytics.zoomIn")}
+                      onClick={() => setZoomFactor((z) => Math.min(8, z * 2))}
+                      className={`h-5 cursor-pointer rounded bg-white/5 px-1.5 text-slate-300 hover:bg-white/10 ${FOCUS_RING}`}
+                    >
+                      +
+                    </button>
+                    {zoomFactor > 1 && (
+                      <button
+                        type="button"
+                        data-testid="btn-analytics-zoom-reset"
+                        onClick={() => setZoomFactor(1)}
+                        className={`h-5 cursor-pointer rounded bg-white/5 px-1.5 text-slate-300 hover:bg-white/10 ${FOCUS_RING}`}
+                      >
+                        {t("analytics.zoomReset")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+                  {visibleChannels.map((ch) => {
+                    const { pathD, minVal, maxVal } = buildSeriesPaths(
+                      analytics.points,
+                      ch.extract,
+                      windowStartSec,
+                      windowEndSec,
+                    );
+                    const inspected = hoverPoint ?? findPointAtTime(analytics.points, anchorSec);
+                    const inspectedVal = inspected ? ch.extract(inspected) : null;
+                    const playX = cursorX(anchorSec);
+                    const zeroY =
+                      ch.zeroLine && minVal < 0 && maxVal > 0
+                        ? CHART_H -
+                          PAD_Y -
+                          ((0 - minVal) / (maxVal - minVal)) * (CHART_H - 2 * PAD_Y)
+                        : null;
+                    return (
+                      <div
+                        key={ch.id}
+                        data-testid={`series-chart-${ch.id}`}
+                        className="grid grid-cols-[5.5rem_1fr_4rem] items-center gap-2 rounded-lg border border-white/5 bg-white/[0.02] px-2 py-0.5"
+                      >
+                        <span className="truncate text-[10px] font-medium text-slate-300">
+                          {t(ch.labelKey)}
+                        </span>
+                        <svg
+                          viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+                          preserveAspectRatio="none"
+                          className="h-10 w-full cursor-pointer"
+                          onMouseMove={(event) => {
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            const ratio = Math.max(
+                              0,
+                              Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)),
+                            );
+                            setHoverTimeSec(windowStartSec + ratio * spanSec);
+                          }}
+                          onMouseLeave={() => setHoverTimeSec(null)}
+                          onClick={(event) => {
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            const ratio = Math.max(
+                              0,
+                              Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)),
+                            );
+                            seekPlayback(windowStartSec + ratio * spanSec);
+                          }}
+                        >
+                          {zeroY !== null && (
+                            <line
+                              x1={PAD_X}
+                              x2={CHART_W - PAD_X}
+                              y1={zeroY}
+                              y2={zeroY}
+                              stroke="rgba(255,255,255,0.18)"
+                              strokeDasharray="3 3"
+                              strokeWidth="1"
+                            />
+                          )}
+                          {pathD && (
+                            <path
+                              d={pathD}
+                              fill="none"
+                              stroke={ch.color}
+                              strokeWidth="1.5"
+                              strokeLinejoin="round"
+                              strokeLinecap="round"
+                            />
+                          )}
+                          <line
+                            x1={playX}
+                            x2={playX}
+                            y1={0}
+                            y2={CHART_H}
+                            stroke="rgba(248,250,252,0.7)"
+                            strokeWidth="1"
+                          />
+                          {hoverTimeSec !== null && (
+                            <line
+                              x1={cursorX(hoverTimeSec)}
+                              x2={cursorX(hoverTimeSec)}
+                              y1={0}
+                              y2={CHART_H}
+                              stroke="rgba(103,232,249,0.55)"
+                              strokeDasharray="2 2"
+                              strokeWidth="1"
+                            />
+                          )}
+                        </svg>
+                        <span className="text-right font-mono text-[11px] tabular-nums text-slate-200">
+                          {inspectedVal === null ? t("hud.polarNa") : ch.format(inspectedVal)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <ManeuverList maneuvers={analytics.maneuvers} onSelect={(sec) => seekPlayback(sec)} />
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

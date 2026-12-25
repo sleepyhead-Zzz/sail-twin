@@ -97,6 +97,21 @@ describe("dictionaries", () => {
       expect(en.collisionKind[kind]).toBeTruthy();
       expect(zhCN.collisionKind[kind]).toBeTruthy();
     }
+    for (const source of [
+      "builtin",
+      "recorded",
+      "imported-csv",
+      "imported-json",
+      "imported-nmea",
+      "imported-gpx",
+    ] as const) {
+      expect(en.source[source]).toBeTruthy();
+      expect(zhCN.source[source]).toBeTruthy();
+    }
+    for (const issue of ["bad-checksum", "file-too-large"] as const) {
+      expect(en.importIssue[issue]).toBeTruthy();
+      expect(zhCN.importIssue[issue]).toBeTruthy();
+    }
   });
 });
 

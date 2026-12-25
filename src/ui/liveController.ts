@@ -1,0 +1,124 @@
+import {
+  buildRecordedDataset,
+  createTelemetryStreamPort,
+  getDefaultVoyageRepository,
+  type ResilientVoyageRepository,
+} from "@/adapters";
+import type { LiveConnectionConfig, TelemetryDataset, TelemetryStreamPort } from "@/contracts";
+import { liveBuffer, recordingBuffer, useAppStore } from "@/store";
+import { ensureRecordingAutoStopSync, registerBeforeLeaveLive, switchMode } from "./recording";
+import { persistVoyage } from "./voyageLibrary";
+
+export interface LiveStreamController {
+  connect(patch?: Partial<LiveConnectionConfig>): void;
+  startSimulated(hz?: number): void;
+  disconnect(): void;
+  startLiveRecording(): void;
+  stopLiveRecording(): Promise<TelemetryDataset | null>;
+}
+
+/**
+ * Coordinates a `TelemetryStreamPort` with `liveBuffer` (60fps zero-alloc interpolation queue)
+ * and Zustand live status/stats, plus recording live streams straight to the Voyage Library.
+ */
+export function createLiveStreamController(
+  portFactory: () => TelemetryStreamPort = () => createTelemetryStreamPort(),
+  repoFactory: () => ResilientVoyageRepository = getDefaultVoyageRepository,
+): LiveStreamController {
+  let port: TelemetryStreamPort | null = null;
+  let unsubscribeFrame: (() => void) | null = null;
+  let unsubscribeStatus: (() => void) | null = null;
+  let liveTakeCounter = 0;
+
+  function ensurePort(): TelemetryStreamPort {
+    port ??= portFactory();
+    return port;
+  }
+
+  function detachListeners(): void {
+    unsubscribeFrame?.();
+    unsubscribeFrame = null;
+    unsubscribeStatus?.();
+    unsubscribeStatus = null;
+  }
+
+  async function stopLiveRecording(): Promise<TelemetryDataset | null> {
+    const state = useAppStore.getState();
+    const frames = recordingBuffer.stop();
+    state.setRecording(false);
+    if (frames.length === 0) return null;
+    liveTakeCounter++;
+    const stamp = new Date().toISOString().slice(11, 19);
+    const dataset = buildRecordedDataset(frames, {
+      id: `live-recorded-${Date.now()}-${liveTakeCounter}`,
+      name: `Live stream ${stamp}`,
+      originGeo: state.activeDataset?.meta.originGeo ?? null,
+    });
+    state.setRecordedDataset(dataset);
+    await persistVoyage(dataset, repoFactory());
+    return dataset;
+  }
+
+  function disconnect(): void {
+    if (useAppStore.getState().isRecording || recordingBuffer.isRecording()) {
+      void stopLiveRecording();
+    }
+    detachListeners();
+    port?.disconnect();
+    useAppStore.getState().resetLiveSession();
+  }
+
+  function connect(patch?: Partial<LiveConnectionConfig>): void {
+    const store = useAppStore.getState();
+    const nextConfig: LiveConnectionConfig = { ...store.liveConfig, ...patch };
+    store.setLiveConfig(nextConfig);
+    if (store.mode !== "live") {
+      switchMode("live");
+    }
+
+    const activePort = ensurePort();
+    detachListeners();
+    liveBuffer.clear();
+
+    unsubscribeFrame = activePort.onFrame((frame, receivedAtMs) => {
+      const receivedAtSec = Number.isFinite(receivedAtMs)
+        ? receivedAtMs / 1000
+        : frame.timestampSec;
+      liveBuffer.push(frame, receivedAtSec);
+    });
+    unsubscribeStatus = activePort.onStatus((status, stats) => {
+      const current = useAppStore.getState();
+      current.setLiveStatus(status);
+      current.setLiveStats(stats);
+    });
+
+    activePort.connect(nextConfig);
+  }
+
+  function startSimulated(hz?: number): void {
+    connect({
+      protocol: "simulated",
+      ...(hz !== undefined && { simulatedHz: hz }),
+    });
+  }
+
+  function startLiveRecording(): void {
+    ensureRecordingAutoStopSync();
+    recordingBuffer.start();
+    useAppStore.getState().setRecording(true);
+  }
+
+  return {
+    connect,
+    startSimulated,
+    disconnect,
+    startLiveRecording,
+    stopLiveRecording,
+  };
+}
+
+export const liveController = createLiveStreamController();
+
+registerBeforeLeaveLive(() => {
+  liveController.disconnect();
+});

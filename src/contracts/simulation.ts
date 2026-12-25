@@ -119,6 +119,9 @@ export interface PlaybackState {
   readonly durationSec: number;
   readonly isPlaying: boolean;
   readonly speed: PlaybackSpeed;
+  readonly loop: boolean;
+  /** Monotonic seek counter incremented by explicit seeks to avoid timestamp nudge hacks. */
+  readonly seekGeneration: number;
 }
 
 /** Independent aerodynamic sail fill/luff state driven by actual trim vs apparent wind. */
@@ -199,6 +202,8 @@ export const DEFAULT_PLAYBACK_STATE: PlaybackState = {
   durationSec: 0,
   isPlaying: false,
   speed: 1,
+  loop: true,
+  seekGeneration: 0,
 };
 
 export function composeWindFieldParams(

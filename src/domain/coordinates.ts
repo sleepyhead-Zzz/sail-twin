@@ -75,12 +75,28 @@ export function createAttitudeConverter(): AttitudeConverter {
   };
 }
 
+/** Wraps a longitude delta in degrees into (-180, 180] for antimeridian-safe tangent projection. */
+export function wrapLongitudeDeltaDeg(deltaDeg: number): number {
+  const wrapped = ((((deltaDeg + 180) % 360) + 360) % 360) - 180;
+  if (wrapped === -180 && deltaDeg > 0) return 180;
+  return wrapped === 0 ? 0 : wrapped;
+}
+
+/** Normalizes a longitude in degrees into [-180, 180]. */
+export function normalizeLongitudeDeg(lonDeg: number): number {
+  if (lonDeg >= -180 && lonDeg <= 180) return lonDeg;
+  const wrapped = ((((lonDeg + 180) % 360) + 360) % 360) - 180;
+  if (wrapped === -180 && lonDeg > 0) return 180;
+  return wrapped === 0 ? 0 : wrapped;
+}
+
 export function createGeoProjector(): GeoProjector {
   const metresPerDegree = EARTH_RADIUS_M * DEG_TO_RAD;
   return {
     geoToLocal(geo, { originGeo, cosLat0 }) {
+      const deltaLonDeg = wrapLongitudeDeltaDeg(geo.lonDeg - originGeo.lonDeg);
       return {
-        x: (geo.lonDeg - originGeo.lonDeg) * metresPerDegree * cosLat0,
+        x: deltaLonDeg * metresPerDegree * cosLat0,
         y: 0,
         z: (originGeo.latDeg - geo.latDeg) * metresPerDegree,
       };
@@ -88,7 +104,7 @@ export function createGeoProjector(): GeoProjector {
     localToGeo({ x, z }, { originGeo, cosLat0 }) {
       return {
         latDeg: originGeo.latDeg - z / metresPerDegree,
-        lonDeg: originGeo.lonDeg + x / (metresPerDegree * cosLat0),
+        lonDeg: normalizeLongitudeDeg(originGeo.lonDeg + x / (metresPerDegree * cosLat0)),
       };
     },
   };

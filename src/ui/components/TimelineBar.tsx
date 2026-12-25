@@ -22,11 +22,13 @@ export function TimelineBar() {
   const { t } = useTranslation();
   const playback = useAppStore((state) => state.playback);
   const setPlayback = useAppStore((state) => state.setPlayback);
+  const seekPlayback = useAppStore((state) => state.seekPlayback);
+  const setPlaybackLoop = useAppStore((state) => state.setPlaybackLoop);
   const frame = useThrottledTelemetry(telemetryChannel, 12);
   const [dragging, setDragging] = useState(false);
   const [scrub, setScrub] = useState<Scrub | null>(null);
 
-  const { durationSec, isPlaying, speed } = playback;
+  const { durationSec, isPlaying, speed, loop } = playback;
   const scrubTimeSec =
     scrub !== null && (dragging || scrub.issuedAt === frame) ? scrub.timeSec : null;
   const sourceTimeSec = scrubTimeSec ?? (isPlaying ? frame.timestampSec : playback.timeSec);
@@ -37,8 +39,9 @@ export function TimelineBar() {
     if (isPlaying) {
       // The replay driver never writes to the store, so pausing snapshots its clock here.
       setPlayback({ isPlaying: false, timeSec: telemetryChannel.getLiveFrame().timestampSec });
-    } else if (playback.timeSec >= durationSec) {
-      setPlayback({ isPlaying: true, timeSec: 0 });
+    } else if (playback.timeSec >= durationSec && durationSec > 0) {
+      seekPlayback(0);
+      setPlayback({ isPlaying: true });
     } else {
       setPlayback({ isPlaying: true });
     }
@@ -46,18 +49,15 @@ export function TimelineBar() {
 
   function seekTo(nextTimeSec: number) {
     setScrub({ timeSec: nextTimeSec, issuedAt: frame });
-    // The driver seeks on a changed playback.timeSec, which goes stale while playing. Returning to
-    // the last seek target (e.g. Home at launch) must still register, so shift it imperceptibly.
-    const nudgeSec = nextTimeSec < durationSec ? 1e-6 : -1e-6;
-    setPlayback({
-      timeSec: nextTimeSec === playback.timeSec ? nextTimeSec + nudgeSec : nextTimeSec,
-    });
+    seekPlayback(nextTimeSec);
   }
 
   function endDrag() {
     setDragging(false);
     setScrub(null);
   }
+
+  const loopLabel = t(loop ? "timeline.loopOn" : "timeline.loopOff");
 
   return (
     <div
@@ -103,7 +103,7 @@ export function TimelineBar() {
         />
         <span
           data-testid="timeline-time"
-          className="shrink-0 font-mono text-xs whitespace-nowrap text-slate-400"
+          className="shrink-0 font-mono text-xs tabular-nums whitespace-nowrap text-slate-400"
         >
           <span className="text-slate-100">{formatClock(timeSec)}</span> /{" "}
           {formatClock(durationSec)}
@@ -111,13 +111,43 @@ export function TimelineBar() {
       </div>
 
       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <SegmentedControl
-          label={t("timeline.speed")}
-          testIdPrefix="btn-speed"
-          options={SPEEDS}
-          value={speed}
-          onChange={(value) => setPlayback({ speed: value })}
-        />
+        <div className="flex items-center gap-2">
+          <SegmentedControl
+            label={t("timeline.speed")}
+            testIdPrefix="btn-speed"
+            options={SPEEDS}
+            value={speed}
+            onChange={(value) => setPlayback({ speed: value })}
+          />
+          <button
+            type="button"
+            data-testid="btn-toggle-loop"
+            aria-pressed={loop}
+            aria-label={loopLabel}
+            title={loopLabel}
+            onClick={() => setPlaybackLoop(!loop)}
+            className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${FOCUS_RING} ${
+              loop
+                ? "border-cyan-300/40 bg-cyan-300/15 text-cyan-100"
+                : "border-white/10 bg-white/5 text-slate-400 hover:text-slate-100"
+            }`}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              className="size-3.5 fill-none stroke-current"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12.5 5.5H4.8a2.3 2.3 0 0 0-2.3 2.3v.4" />
+              <path d="M10.5 3.5l2 2-2 2" />
+              <path d="M3.5 10.5h7.7a2.3 2.3 0 0 0 2.3-2.3v-.4" />
+              <path d="M5.5 12.5l-2-2 2-2" />
+            </svg>
+            <span>{t("timeline.loop")}</span>
+          </button>
+        </div>
         <ViewportControls />
       </div>
     </div>

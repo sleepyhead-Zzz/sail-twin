@@ -4,46 +4,32 @@ import {
   createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type TelemetryExporter,
-  type TelemetryRecorder,
 } from "@/contracts";
 import {
   buildRecordedDataset,
   createTelemetryExporter,
-  createTelemetryRecorder,
   exportJson,
   parseRecordedJson,
 } from "../index";
 
 describe("telemetry recording", () => {
-  it("accepts samples only between start and stop", () => {
-    const recorder = createTelemetryRecorder();
-    const sample = createNeutralTelemetryFrame();
-    recorder.append(sample);
-    expect(recorder.stop().frames).toHaveLength(0);
-    recorder.start();
-    recorder.append(sample);
-    expect(recorder.stop().frames).toHaveLength(1);
-    recorder.append(sample);
-    expect(recorder.stop().frames).toHaveLength(0);
-  });
-
-  it("snapshots a reused live frame and round-trips every field including negative zero", () => {
-    const recorder: TelemetryRecorder = createTelemetryRecorder();
+  it("builds a recorded dataset and round-trips every field including negative zero", () => {
     const exporter: TelemetryExporter = createTelemetryExporter();
     const live = createNeutralTelemetryFrame();
-    recorder.start();
-    const expected = [0, 0.125, 0.75].map((elapsed, i) => {
+    const captured = [0, 0.125, 0.75].map((elapsed, i) => {
       TELEMETRY_FIELD_KEYS.forEach((key, j) => {
         live[key] = ((i + 1) * (j + 1)) / 1000;
       });
       live.timestampSec = 42 + elapsed;
       if (i === 0) live.vz = -0;
-      const snapshot = { ...live, timestampSec: elapsed };
-      recorder.append(live);
-      return snapshot;
+      return { ...live };
     });
+    const expected = captured.map((frame, i) => ({
+      ...frame,
+      timestampSec: [0, 0.125, 0.75][i]!,
+    }));
     live.x = 99;
-    const dataset = recorder.stop();
+    const dataset = buildRecordedDataset(captured);
     expect(dataset.frames).toStrictEqual(expected);
     expect(dataset.meta).toMatchObject({
       source: "recorded",
@@ -89,18 +75,11 @@ describe("telemetry recording", () => {
     }
   });
 
-  it("allows an empty recording even after a previous session", () => {
-    const recorder = createTelemetryRecorder();
-    recorder.start();
-    recorder.append(createNeutralTelemetryFrame());
-    const first = recorder.stop();
-    recorder.start();
-    for (const dataset of [recorder.stop(), buildRecordedDataset([])]) {
-      expect(dataset.frames).toStrictEqual([]);
-      expect(dataset.meta).toMatchObject({ source: "recorded", frameCount: 0, durationSec: 0 });
-      expect(parseRecordedJson(exportJson(dataset))).toStrictEqual(dataset);
-    }
-    expect(first.frames).toHaveLength(1);
+  it("allows an empty recording dataset to round-trip cleanly", () => {
+    const dataset = buildRecordedDataset([]);
+    expect(dataset.frames).toStrictEqual([]);
+    expect(dataset.meta).toMatchObject({ source: "recorded", frameCount: 0, durationSec: 0 });
+    expect(parseRecordedJson(exportJson(dataset))).toStrictEqual(dataset);
   });
 });
 

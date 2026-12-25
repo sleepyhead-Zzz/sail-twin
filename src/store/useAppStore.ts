@@ -5,6 +5,8 @@ import {
   DEFAULT_COURSE_SPEC,
   DEFAULT_CURRENT_PARAMS,
   DEFAULT_LAYER_VISIBILITY,
+  DEFAULT_LIVE_CONNECTION_CONFIG,
+  DEFAULT_LIVE_STREAM_STATS,
   DEFAULT_PLAYBACK_STATE,
   DEFAULT_SEA_STATE,
   DEFAULT_WIND_PARAMS,
@@ -17,6 +19,9 @@ import {
   type CurrentParams,
   type GraphicsQuality,
   type LayerVisibility,
+  type LiveConnectionConfig,
+  type LiveStreamStats,
+  type LiveStreamStatus,
   type PhysicsEngineStatus,
   type PlaybackState,
   type ReefLevel,
@@ -29,6 +34,7 @@ import {
   type WindParams,
   type WindVariationParams,
 } from "@/contracts";
+import { liveBuffer } from "./liveBuffer";
 import { recordingBuffer } from "./recordingBuffer";
 import { telemetryChannel } from "./telemetryChannel";
 
@@ -58,6 +64,14 @@ export interface AppState {
   cameraPreset: CameraPreset;
   layers: LayerVisibility;
   audioEnabled: boolean;
+  liveStatus: LiveStreamStatus;
+  liveConfig: LiveConnectionConfig;
+  liveStats: LiveStreamStats;
+  tacticalChartOpen: boolean;
+  tacticalChartExpanded: boolean;
+  analyticsDrawerOpen: boolean;
+  voyageLibraryOpen: boolean;
+  chartTileOverlayEnabled: boolean;
   datasetRegistry: readonly TelemetryDataset[];
   activeDatasetId: string | null;
   activeDataset: TelemetryDataset | null;
@@ -72,6 +86,8 @@ export interface AppState {
   setMode(mode: AppMode): void;
   enterSimulation(options?: EnterSimulationOptions): void;
   setPlayback(patch: Partial<PlaybackState>): void;
+  setPlaybackLoop(loop: boolean): void;
+  seekPlayback(timeSec: number): void;
   setWind(patch: Partial<WindParams>): void;
   setWindVariation(patch: Partial<WindVariationParams>): void;
   setCurrent(patch: Partial<CurrentParams>): void;
@@ -88,7 +104,18 @@ export interface AppState {
   setCameraPreset(cameraPreset: CameraPreset): void;
   setLayers(patch: Partial<LayerVisibility>): void;
   setAudioEnabled(audioEnabled: boolean): void;
+  setLiveStatus(liveStatus: LiveStreamStatus): void;
+  setLiveConfig(patch: Partial<LiveConnectionConfig>): void;
+  setLiveStats(patch: Partial<LiveStreamStats>): void;
+  resetLiveSession(): void;
+  setTacticalChartOpen(tacticalChartOpen: boolean): void;
+  setTacticalChartExpanded(tacticalChartExpanded: boolean): void;
+  setAnalyticsDrawerOpen(analyticsDrawerOpen: boolean): void;
+  setVoyageLibraryOpen(voyageLibraryOpen: boolean): void;
+  setChartTileOverlayEnabled(chartTileOverlayEnabled: boolean): void;
   registerDataset(dataset: TelemetryDataset): void;
+  upsertPersistedDataset(dataset: TelemetryDataset): void;
+  renameDataset(id: string, name: string): boolean;
   selectDataset(id: string): boolean;
   removeDataset(id: string): void;
   setActiveDataset(dataset: TelemetryDataset | null): void;
@@ -108,14 +135,14 @@ function upsertDataset(
   return next;
 }
 
-function buildActiveDatasetPatch(dataset: TelemetryDataset | null) {
+function buildActiveDatasetPatch(dataset: TelemetryDataset | null, loop = true) {
   return {
     activeDataset: dataset,
     activeDatasetMeta: dataset?.meta ?? null,
     activeDatasetId: dataset?.meta.id ?? null,
     playback: dataset
-      ? { ...DEFAULT_PLAYBACK_STATE, durationSec: dataset.meta.durationSec }
-      : DEFAULT_PLAYBACK_STATE,
+      ? { ...DEFAULT_PLAYBACK_STATE, loop, durationSec: dataset.meta.durationSec }
+      : { ...DEFAULT_PLAYBACK_STATE, loop },
   };
 }
 
@@ -158,6 +185,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   cameraPreset: "chase",
   layers: DEFAULT_LAYER_VISIBILITY,
   audioEnabled: false,
+  liveStatus: "disconnected",
+  liveConfig: DEFAULT_LIVE_CONNECTION_CONFIG,
+  liveStats: DEFAULT_LIVE_STREAM_STATS,
+  tacticalChartOpen: true,
+  tacticalChartExpanded: false,
+  analyticsDrawerOpen: false,
+  voyageLibraryOpen: false,
+  chartTileOverlayEnabled: false,
   datasetRegistry: [],
   activeDatasetId: null,
   activeDataset: null,
@@ -175,7 +210,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         const target = resolveReplayDataset(state);
         return {
           mode,
-          ...buildActiveDatasetPatch(target),
+          ...buildActiveDatasetPatch(target, state.playback.loop),
           preferredReplayDatasetId: target?.meta.id ?? null,
           isRecording: false,
           handoffPose: null,
@@ -220,6 +255,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     }),
 
   setPlayback: (patch) => set(({ playback }) => ({ playback: { ...playback, ...patch } })),
+  setPlaybackLoop: (loop) => set(({ playback }) => ({ playback: { ...playback, loop } })),
+  seekPlayback: (timeSec) =>
+    set(({ playback }) => {
+      const safeTime = Number.isFinite(timeSec)
+        ? Math.max(0, Math.min(playback.durationSec, timeSec))
+        : 0;
+      return {
+        playback: {
+          ...playback,
+          timeSec: safeTime,
+          seekGeneration: playback.seekGeneration + 1,
+        },
+      };
+    }),
+
   setWind: (patch) => set(({ wind }) => ({ wind: { ...wind, ...patch } })),
   setWindVariation: (patch) =>
     set(({ windVariation }) => ({ windVariation: { ...windVariation, ...patch } })),
@@ -237,6 +287,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   setCameraPreset: (cameraPreset) => set({ cameraPreset }),
   setLayers: (patch) => set(({ layers }) => ({ layers: { ...layers, ...patch } })),
   setAudioEnabled: (audioEnabled) => set({ audioEnabled }),
+  setLiveStatus: (liveStatus) => set({ liveStatus }),
+  setLiveConfig: (patch) => set(({ liveConfig }) => ({ liveConfig: { ...liveConfig, ...patch } })),
+  setLiveStats: (patch) => set(({ liveStats }) => ({ liveStats: { ...liveStats, ...patch } })),
+  resetLiveSession: () => {
+    liveBuffer.clear();
+    set({ liveStatus: "disconnected", liveStats: DEFAULT_LIVE_STREAM_STATS });
+  },
+  setTacticalChartOpen: (tacticalChartOpen) => set({ tacticalChartOpen }),
+  setTacticalChartExpanded: (tacticalChartExpanded) => set({ tacticalChartExpanded }),
+  setAnalyticsDrawerOpen: (analyticsDrawerOpen) => set({ analyticsDrawerOpen }),
+  setVoyageLibraryOpen: (voyageLibraryOpen) => set({ voyageLibraryOpen }),
+  setChartTileOverlayEnabled: (chartTileOverlayEnabled) => set({ chartTileOverlayEnabled }),
 
   registerDataset: (dataset) =>
     set((state) => ({
@@ -245,11 +307,49 @@ export const useAppStore = create<AppState>((set, get) => ({
       recordedDataset: dataset.meta.source === "recorded" ? dataset : state.recordedDataset,
     })),
 
+  upsertPersistedDataset: (dataset) =>
+    set((state) => {
+      const nextRegistry = upsertDataset(state.datasetRegistry, dataset);
+      const isCurrentActive = state.activeDatasetId === dataset.meta.id;
+      return {
+        datasetRegistry: nextRegistry,
+        builtinDataset: dataset.meta.source === "builtin" ? dataset : state.builtinDataset,
+        recordedDataset: dataset.meta.source === "recorded" ? dataset : state.recordedDataset,
+        ...(isCurrentActive
+          ? {
+              activeDataset: dataset,
+              activeDatasetMeta: dataset.meta,
+            }
+          : {}),
+      };
+    }),
+
+  renameDataset: (id, name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return false;
+    const state = get();
+    const existing = state.datasetRegistry.find((entry) => entry.meta.id === id);
+    if (!existing) return false;
+    const renamed: TelemetryDataset = {
+      ...existing,
+      meta: { ...existing.meta, name: trimmed },
+    };
+    set((current) => ({
+      datasetRegistry: upsertDataset(current.datasetRegistry, renamed),
+      activeDataset: current.activeDatasetId === id ? renamed : current.activeDataset,
+      activeDatasetMeta: current.activeDatasetId === id ? renamed.meta : current.activeDatasetMeta,
+      builtinDataset: current.builtinDataset?.meta.id === id ? renamed : current.builtinDataset,
+      recordedDataset: current.recordedDataset?.meta.id === id ? renamed : current.recordedDataset,
+    }));
+    return true;
+  },
+
   selectDataset: (id) => {
-    const found = get().datasetRegistry.find((entry) => entry.meta.id === id);
+    const state = get();
+    const found = state.datasetRegistry.find((entry) => entry.meta.id === id);
     if (!found) return false;
     set({
-      ...buildActiveDatasetPatch(found),
+      ...buildActiveDatasetPatch(found, state.playback.loop),
       preferredReplayDatasetId: found.meta.id,
     });
     return true;
@@ -276,7 +376,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         builtinDataset: nextBuiltin,
         recordedDataset: nextRecorded,
         preferredReplayDatasetId: fallback?.meta.id ?? null,
-        ...buildActiveDatasetPatch(fallback),
+        ...buildActiveDatasetPatch(fallback, state.playback.loop),
       };
     }),
 
@@ -284,12 +384,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => {
       if (dataset === null) {
         return {
-          ...buildActiveDatasetPatch(null),
+          ...buildActiveDatasetPatch(null, state.playback.loop),
           preferredReplayDatasetId: null,
         };
       }
       return {
-        ...buildActiveDatasetPatch(dataset),
+        ...buildActiveDatasetPatch(dataset, state.playback.loop),
         datasetRegistry: upsertDataset(state.datasetRegistry, dataset),
         builtinDataset: dataset.meta.source === "builtin" ? dataset : state.builtinDataset,
         recordedDataset: dataset.meta.source === "recorded" ? dataset : state.recordedDataset,
@@ -317,7 +417,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             recordedDataset: null,
             datasetRegistry: nextRegistry,
             preferredReplayDatasetId: fallback?.meta.id ?? null,
-            ...buildActiveDatasetPatch(fallback),
+            ...buildActiveDatasetPatch(fallback, state.playback.loop),
           };
         }
         return {

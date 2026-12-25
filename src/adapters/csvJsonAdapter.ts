@@ -9,8 +9,10 @@ import {
   TELEMETRY_FIELD_KEYS,
   isFiniteTelemetryFrame,
   type CanonicalTelemetryFrame,
+  type DatasetSourceKind,
   type FieldMappingSpec,
   type FieldSource,
+  type FieldUnitOverride,
   type GeoCoord,
   type InputAngleUnit,
   type InputSpeedUnit,
@@ -33,10 +35,13 @@ import {
 } from "@/domain";
 
 export type ImportFormat = "csv" | "json";
+export type CsvDelimiter = "," | ";" | "\t";
 
 export type TelemetryImportIssueCode =
   | "unreadable"
   | "empty"
+  | "file-too-large"
+  | "bad-checksum"
   | "time-unmapped"
   | "position-unmapped"
   | "position-missing"
@@ -87,10 +92,130 @@ export interface CsvJsonParser extends TelemetryParser {
   ): TelemetryImportReport;
 }
 
+export interface NormalizeTelemetryOptions {
+  readonly source: DatasetSourceKind;
+  readonly id?: string;
+  readonly name?: string;
+  readonly seaState?: SeaStateParams;
+  readonly extraIssues?: readonly TelemetryImportIssue[];
+}
+
 // Raw tables
 
-/** RFC 4180 records, or null when a quoted cell never closes. */
-function splitCsv(text: string): string[][] | null {
+const CSV_DELIMITERS: readonly CsvDelimiter[] = [",", ";", "\t"];
+
+/**
+ * Strips leading blank lines and `#` comment/metadata lines (preserving CRLF/LF/CR)
+ * before the CSV header row.
+ */
+function stripLeadingCsvComments(text: string): string {
+  let offset = 0;
+  while (offset < text.length) {
+    let lineEnd = offset;
+    while (lineEnd < text.length && text[lineEnd] !== "\n" && text[lineEnd] !== "\r") {
+      lineEnd++;
+    }
+    const line = text.slice(offset, lineEnd);
+    const trimmed = line.trim();
+    if (trimmed !== "" && !trimmed.startsWith("#")) {
+      return text.slice(offset);
+    }
+    offset = lineEnd;
+    if (text[offset] === "\r" && text[offset + 1] === "\n") offset += 2;
+    else if (offset < text.length) offset += 1;
+  }
+  return "";
+}
+
+/** Extracts up to `maxLines` logical CSV lines (respecting RFC 4180 quotes) for delimiter sniffing. */
+function sampleLogicalLines(text: string, maxLines: number): string[] {
+  const lines: string[] = [];
+  let start = 0;
+  let quoted = false;
+  for (let i = 0; i < text.length && lines.length < maxLines; i++) {
+    const ch = text[i]!;
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') i++;
+        else quoted = false;
+      }
+    } else if (ch === '"') {
+      quoted = true;
+    } else if (ch === "\n" || ch === "\r") {
+      const line = text.slice(start, i);
+      if (line.trim() !== "") lines.push(line);
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      start = i + 1;
+    }
+  }
+  if (lines.length < maxLines && start < text.length) {
+    const tail = text.slice(start);
+    if (tail.trim() !== "") lines.push(tail);
+  }
+  return lines;
+}
+
+function countUnquotedDelimiter(line: string, delimiter: CsvDelimiter): number {
+  let count = 0;
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (quoted) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') i++;
+        else quoted = false;
+      }
+    } else if (ch === '"') {
+      quoted = true;
+    } else if (ch === delimiter) {
+      count++;
+    }
+  }
+  return count;
+}
+
+/** Auto-detects the CSV delimiter among `,`, `;`, and `\t`, skipping leading `#` comment lines. */
+export function detectCsvDelimiter(text: string): CsvDelimiter {
+  const body = stripLeadingCsvComments(text.replace(/^\uFEFF/, ""));
+  if (body.trim() === "") return ",";
+  const lines = sampleLogicalLines(body, 10);
+  const headerLine = lines[0];
+  if (!headerLine) return ",";
+  const dataLines = lines.slice(1);
+
+  let bestDelimiter: CsvDelimiter = ",";
+  let bestScore = -1;
+
+  for (const delimiter of CSV_DELIMITERS) {
+    const headerCount = countUnquotedDelimiter(headerLine, delimiter);
+    if (headerCount === 0) continue;
+
+    let score: number;
+    if (dataLines.length === 0) {
+      score = headerCount;
+    } else {
+      let consistentRows = 0;
+      let mismatchPenalty = 0;
+      for (const row of dataLines) {
+        const count = countUnquotedDelimiter(row, delimiter);
+        if (count === headerCount) consistentRows++;
+        else mismatchPenalty += Math.abs(count - headerCount);
+      }
+      const consistency = consistentRows / dataLines.length;
+      score = consistency * 1000 + headerCount * 10 - mismatchPenalty;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestDelimiter = delimiter;
+    }
+  }
+
+  return bestDelimiter;
+}
+
+/** RFC 4180 records with configurable delimiter, or null when a quoted cell never closes. */
+function splitCsv(text: string, delimiter: CsvDelimiter): string[][] | null {
   const records: string[][] = [];
   let record: string[] = [];
   let cell = "";
@@ -114,7 +239,7 @@ function splitCsv(text: string): string[][] | null {
     } else if (char === '"' && cell.trim() === "") {
       cell = "";
       quoted = true;
-    } else if (char === ",") {
+    } else if (char === delimiter) {
       record.push(cell);
       cell = "";
     } else if (char === "\n" || char === "\r") {
@@ -128,7 +253,10 @@ function splitCsv(text: string): string[][] | null {
 }
 
 function readCsv(text: string): RawTable {
-  const records = splitCsv(text);
+  const stripped = stripLeadingCsvComments(text);
+  if (stripped.trim() === "") return { headers: [], rows: [], unreadable: false };
+  const delimiter = detectCsvDelimiter(stripped);
+  const records = splitCsv(stripped, delimiter);
   if (records === null) return UNREADABLE;
   const [head = [], ...body] = records;
   const headers = new Set<string>();
@@ -293,31 +421,53 @@ export function suggestFieldMapping(
   const find = (aliases: readonly string[]) => firstDefined(aliases, (name) => byName.get(name));
 
   const columns: Partial<Record<TelemetryFieldKey, string>> = {};
-  const angleHeaders: string[] = [];
-  const speedHeaders: string[] = [];
+  const angleEntries: { readonly key: TelemetryFieldKey; readonly header: string }[] = [];
+  const speedEntries: { readonly key: TelemetryFieldKey; readonly header: string }[] = [];
   for (const key of TELEMETRY_FIELD_KEYS) {
     const header = find(FIELD_ALIASES[key]);
     if (header === undefined) continue;
     columns[key] = header;
-    if (FIELD_DOMAINS[key].quantity === "angle") angleHeaders.push(header);
-    if (FIELD_DOMAINS[key].quantity === "speed") speedHeaders.push(header);
+    if (FIELD_DOMAINS[key].quantity === "angle") angleEntries.push({ key, header });
+    if (FIELD_DOMAINS[key].quantity === "speed") speedEntries.push({ key, header });
   }
   const latColumn = find(LAT_ALIASES);
   const lonColumn = find(LON_ALIASES);
 
+  const angleHeaders = angleEntries.map(({ header }) => header);
+  const speedHeaders = speedEntries.map(({ header }) => header);
   const exceedsTurn = sampleRows.some((row) =>
     angleHeaders.some((header) => Math.abs(toNumber(row[header])) > TAU),
   );
+  const globalAngle: InputAngleUnit =
+    firstDefined(angleHeaders, hintedAngleUnit) ?? (exceedsTurn ? "deg" : "rad");
+  // Unlabelled velocity components come from software, unlabelled SOG and TWS from instruments.
+  const globalSpeed: InputSpeedUnit =
+    firstDefined(speedHeaders, hintedSpeedUnit) ?? (columns.vx ? "mps" : "knots");
+  const globalTime: InputTimestampUnit = columns.timestampSec
+    ? guessTimeUnit(columns.timestampSec, sampleRows)
+    : "sec";
+
+  // Emit per-column overrides only when a column's header explicitly hints a different unit.
+  const columnUnits: Partial<Record<TelemetryFieldKey, FieldUnitOverride>> = {};
+  for (const { key, header } of angleEntries) {
+    const hinted = hintedAngleUnit(header);
+    if (hinted !== undefined && hinted !== globalAngle) columnUnits[key] = hinted;
+  }
+  for (const { key, header } of speedEntries) {
+    const hinted = hintedSpeedUnit(header);
+    if (hinted !== undefined && hinted !== globalSpeed) columnUnits[key] = hinted;
+  }
+
   return {
     columns,
     ...(latColumn !== undefined && { latColumn }),
     ...(lonColumn !== undefined && { lonColumn }),
     units: {
-      angle: firstDefined(angleHeaders, hintedAngleUnit) ?? (exceedsTurn ? "deg" : "rad"),
-      // Unlabelled velocity components come from software, unlabelled SOG and TWS from instruments.
-      speed: firstDefined(speedHeaders, hintedSpeedUnit) ?? (columns.vx ? "mps" : "knots"),
-      time: columns.timestampSec ? guessTimeUnit(columns.timestampSec, sampleRows) : "sec",
+      angle: globalAngle,
+      speed: globalSpeed,
+      time: globalTime,
     },
+    ...(Object.keys(columnUnits).length > 0 && { columnUnits }),
   };
 }
 
@@ -330,6 +480,8 @@ const MAX_PLAUSIBLE_SOG_MPS = 35;
 /** No local position or speed on Earth lies beyond these. */
 const MAX_POSITION_M = Math.PI * EARTH_RADIUS_M;
 const MAX_SPEED_MPS = 1000;
+/** Minimum differenced track speed (m/s) considered a genuine position displacement. */
+const MIN_TRACK_DISPLACEMENT_MPS = 1e-4;
 
 interface FieldDomain {
   readonly quantity: "time" | "length" | "speed" | "angle";
@@ -373,6 +525,24 @@ const FIELD_DOMAINS: Record<TelemetryFieldKey, FieldDomain> = {
 const ANGLE_SCALE: Record<InputAngleUnit, number> = { rad: 1, deg: DEG_TO_RAD };
 const FULL_TURN: Record<InputAngleUnit, number> = { rad: TAU, deg: 360 };
 const SPEED_SCALE: Record<InputSpeedUnit, number> = { mps: 1, knots: KNOTS_TO_MPS, kmh: 1 / 3.6 };
+
+function resolveAngleUnit(mapping: FieldMappingSpec, key: TelemetryFieldKey): InputAngleUnit {
+  const override = mapping.columnUnits?.[key];
+  if (override === "rad" || override === "deg") return override;
+  return mapping.units.angle ?? "rad";
+}
+
+function resolveSpeedUnit(mapping: FieldMappingSpec, key: TelemetryFieldKey): InputSpeedUnit {
+  const override = mapping.columnUnits?.[key];
+  if (override === "mps" || override === "knots" || override === "kmh") return override;
+  return mapping.units.speed ?? "mps";
+}
+
+function resolveTimeUnit(mapping: FieldMappingSpec): InputTimestampUnit {
+  const override = mapping.columnUnits?.timestampSec;
+  if (override === "sec" || override === "ms" || override === "iso") return override;
+  return mapping.units.time ?? "sec";
+}
 
 type Cell = RawTelemetryRecord[string];
 
@@ -420,6 +590,25 @@ function createIssueLog() {
           : { severity, code, rows: row > 0 ? 1 : 0, firstRow: row, ...(field && { field }) },
       );
     },
+    merge(extra: readonly TelemetryImportIssue[]) {
+      for (const issue of extra) {
+        const key = `${issue.code}:${issue.field}`;
+        const previous = issues.get(key);
+        issues.set(
+          key,
+          previous
+            ? {
+                ...previous,
+                rows: previous.rows + issue.rows,
+                firstRow:
+                  previous.firstRow > 0 && issue.firstRow > 0
+                    ? Math.min(previous.firstRow, issue.firstRow)
+                    : previous.firstRow || issue.firstRow,
+              }
+            : issue,
+        );
+      }
+    },
     list: () => [...issues.values()].sort((a, b) => a.severity.localeCompare(b.severity)),
   };
 }
@@ -443,7 +632,8 @@ function acceptRows(
   timeColumn: string,
   log: IssueLog,
 ): AcceptedRow[] {
-  const { columns, latColumn, lonColumn, units } = mapping;
+  const { columns, latColumn, lonColumn } = mapping;
+  const timeUnit = resolveTimeUnit(mapping);
   const accepted: AcceptedRow[] = [];
   const coordinate = (cells: RawTelemetryRecord, column: string | undefined, limit: number) => {
     const value = column === undefined ? Number.NaN : toNumber(cells[column]);
@@ -452,7 +642,7 @@ function acceptRows(
 
   rows.forEach((cells, index) => {
     const rowNumber = index + 1;
-    const time = readTimestamp(cells[timeColumn], units.time ?? "sec");
+    const time = readTimestamp(cells[timeColumn], timeUnit);
     if (!Number.isFinite(time)) return log.add("warning", "time-invalid", rowNumber);
 
     const x = coordinate(cells, columns.x, MAX_POSITION_M);
@@ -465,7 +655,7 @@ function acceptRows(
 
     const previous = accepted.at(-1);
     if (previous && time < previous.time) return log.add("warning", "time-regressed", rowNumber);
-    if ((units.time ?? "sec") === "sec" && Math.abs(time) > MAX_EPOCH_SEC)
+    if (timeUnit === "sec" && Math.abs(time) > MAX_EPOCH_SEC)
       log.add("warning", "time-magnitude", rowNumber, "timestampSec");
     accepted.push({ cells, rowNumber, time, local, fix });
   });
@@ -540,9 +730,8 @@ function buildFrames(
   seaState: SeaStateParams,
   log: IssueLog,
 ) {
-  const { columns, units } = mapping;
-  const angleUnit = units.angle ?? "rad";
-  const speedScale = SPEED_SCALE[units.speed ?? "mps"];
+  const { columns } = mapping;
+  const timeUnit = resolveTimeUnit(mapping);
   const provenance = Object.fromEntries(
     TELEMETRY_FIELD_KEYS.map((key) => [key, "measured"]),
   ) as Record<TelemetryFieldKey, FieldSource>;
@@ -554,8 +743,11 @@ function buildFrames(
     const domain = FIELD_DOMAINS[key];
     const raw = toNumber(cells[column]);
     let value = raw;
-    if (domain.quantity === "speed") value = raw * speedScale;
+    if (domain.quantity === "speed") {
+      value = raw * SPEED_SCALE[resolveSpeedUnit(mapping, key)];
+    }
     if (domain.quantity === "angle") {
+      const angleUnit = resolveAngleUnit(mapping, key);
       if (Math.abs(raw) > FULL_TURN[angleUnit])
         log.add("warning", "angle-magnitude", rowNumber, key);
       value = wrapAngle(raw * ANGLE_SCALE[angleUnit], domain);
@@ -577,28 +769,61 @@ function buildFrames(
   }
 
   const start = rows[0]!.time;
-  const ticksPerSec = (units.time ?? "sec") === "sec" ? 1 : 1000;
+  const ticksPerSec = timeUnit === "sec" ? 1 : 1000;
   const timestampSec = rows.map(({ time }) => (time - start) / ticksPerSec);
   const x = positions.map((position) => position.x);
   const z = positions.map((position) => position.z);
 
-  // §4.3 Velocity: along the measured heading when speed is known, else differenced positions.
+  // §4.3 Velocity & COG:
+  // When positions carry genuine displacement, derive unmeasured COG and velocity direction from
+  // actual track displacement (or measured COG) rather than overwriting COG with headingRad.
+  // Fall back to projecting SOG along headingRad only when positions are stationary.
   const measuredSog = rows.map((row) => readCell("sogMps", row));
+  const measuredCog = rows.map((row) => readCell("cogRad", row));
   const measuredHeading = rows.map((row) => readCell("headingRad", row));
   const differencedVx = differentiate(timestampSec, x);
   const differencedVz = differentiate(timestampSec, z);
-  const alongHeading = (i: number) => {
+  const derivedVelocity = (i: number): { readonly x: number; readonly z: number } => {
+    const dvx = differencedVx[i]!;
+    const dvz = differencedVz[i]!;
+    const dispSpeed = Math.hypot(dvx, dvz);
     const speed = measuredSog[i]!;
-    const heading = measuredHeading[i]!;
-    if (speed === null || heading === null) return null;
-    const forward = headingToForwardXZ(heading);
-    return { x: speed * forward.x, z: speed * forward.z };
+    if (speed !== null) {
+      const cog = measuredCog[i]!;
+      if (cog !== null) {
+        const dir = headingToForwardXZ(cog);
+        return { x: speed * dir.x, z: speed * dir.z };
+      }
+      if (dispSpeed > MIN_TRACK_DISPLACEMENT_MPS) {
+        const trackCog = normalizeAngle2Pi(Math.atan2(dvx, 0 - dvz));
+        const dir = headingToForwardXZ(trackCog);
+        return { x: speed * dir.x, z: speed * dir.z };
+      }
+      const heading = measuredHeading[i]!;
+      if (heading !== null) {
+        const dir = headingToForwardXZ(heading);
+        return { x: speed * dir.x, z: speed * dir.z };
+      }
+    }
+    return { x: dvx, z: dvz };
   };
-  const vx = resolve("vx", (i) => alongHeading(i)?.x ?? differencedVx[i]!);
-  const vz = resolve("vz", (i) => alongHeading(i)?.z ?? differencedVz[i]!);
+  const vx = resolve("vx", (i) => derivedVelocity(i).x);
+  const vz = resolve("vz", (i) => derivedVelocity(i).z);
   const sogMps = measuredSog.map((speed, i) => speed ?? Math.hypot(vx[i]!, vz[i]!));
-  // Subtracting from zero keeps a boat at rest off atan2's -0 branch, which would read as south.
-  const cogRad = resolve("cogRad", (i) => normalizeAngle2Pi(Math.atan2(vx[i]!, 0 - vz[i]!)));
+  const cogRad = measuredCog.map((measured, i) => {
+    if (measured !== null) return measured;
+    if (Math.hypot(vx[i]!, vz[i]!) > MIN_TRACK_DISPLACEMENT_MPS) {
+      // Subtracting from zero keeps a boat at rest off atan2's -0 branch, which would read as south.
+      return normalizeAngle2Pi(Math.atan2(vx[i]!, 0 - vz[i]!));
+    }
+    const dvx = differencedVx[i]!;
+    const dvz = differencedVz[i]!;
+    if (Math.hypot(dvx, dvz) > MIN_TRACK_DISPLACEMENT_MPS) {
+      return normalizeAngle2Pi(Math.atan2(dvx, 0 - dvz));
+    }
+    return 0;
+  });
+  if (measuredCog.includes(null)) provenance.cogRad = "derived";
 
   // §4.4 Heading
   let lastHeading = 0;
@@ -705,61 +930,86 @@ function describeIssue({ code, field, rows, firstRow }: TelemetryImportIssue): s
   return rows > 0 ? `${subject}: ${rows} row(s), first at data row ${firstRow}` : subject;
 }
 
-export function createCsvJsonParser({
-  seaState = DEFAULT_SEA_STATE,
-  name = "Imported voyage",
-}: CsvJsonParserOptions = {}): CsvJsonParser {
-  function normalize(
-    { headers, rows, unreadable }: RawTable,
-    format: ImportFormat,
-    mapping: FieldMappingSpec,
-    log: IssueLog,
-  ): TelemetryDataset | null {
-    if (unreadable || headers.length === 0 || rows.length === 0) {
-      log.add("error", unreadable ? "unreadable" : "empty");
-      return null;
-    }
-    const { columns, latColumn, lonColumn } = mapping;
-    const timeColumn = columns.timestampSec;
-    const locatable = (columns.x && columns.z) || (latColumn && lonColumn);
-    if (!timeColumn) log.add("error", "time-unmapped");
-    if (!locatable) log.add("error", "position-unmapped");
-    if (!timeColumn || !locatable) return null;
+/**
+ * Shared §4 canonicalization pipeline reused by CSV/JSON, NMEA 0183, and GPX 1.1 importers
+ * so every ingestion protocol produces identical SI frames, provenance, and diagnostics.
+ */
+export function normalizeRawTelemetryRows(
+  rows: readonly RawTelemetryRecord[],
+  mapping: FieldMappingSpec,
+  {
+    source,
+    id = source,
+    name = "Imported voyage",
+    seaState = DEFAULT_SEA_STATE,
+    extraIssues = [],
+  }: NormalizeTelemetryOptions,
+): TelemetryImportReport {
+  const log = createIssueLog();
+  log.merge(extraIssues);
+  if (rows.length === 0) {
+    log.add("error", "empty");
+    return { dataset: null, issues: log.list(), rowCount: 0 };
+  }
+  const { columns, latColumn, lonColumn } = mapping;
+  const timeColumn = columns.timestampSec;
+  const locatable = (columns.x && columns.z) || (latColumn && lonColumn);
+  if (!timeColumn) log.add("error", "time-unmapped");
+  if (!locatable) log.add("error", "position-unmapped");
+  if (!timeColumn || !locatable) {
+    return { dataset: null, issues: log.list(), rowCount: rows.length };
+  }
 
-    const accepted = acceptRows(rows, mapping, timeColumn, log);
-    if (accepted.length === 0) {
-      log.add("error", "no-valid-rows");
-      return null;
-    }
-    const { positions, originGeo } = resolvePositions(accepted);
-    const { frames, provenance } = buildFrames(accepted, positions, mapping, seaState, log);
-    if (!frames.every(isFiniteTelemetryFrame)) {
-      log.add("error", "not-finite");
-      return null;
-    }
-    return {
+  const accepted = acceptRows(rows, mapping, timeColumn, log);
+  if (accepted.length === 0) {
+    log.add("error", "no-valid-rows");
+    return { dataset: null, issues: log.list(), rowCount: rows.length };
+  }
+  const { positions, originGeo } = resolvePositions(accepted);
+  const { frames, provenance } = buildFrames(accepted, positions, mapping, seaState, log);
+  if (!frames.every(isFiniteTelemetryFrame)) {
+    log.add("error", "not-finite");
+    return { dataset: null, issues: log.list(), rowCount: rows.length };
+  }
+  return {
+    dataset: {
       meta: {
-        id: `imported-${format}`,
+        id,
         name,
-        source: `imported-${format}`,
+        source,
         durationSec: frames.at(-1)!.timestampSec,
         frameCount: frames.length,
         originGeo,
       },
       fieldProvenance: provenance,
       frames,
-    };
-  }
+    },
+    issues: log.list(),
+    rowCount: rows.length,
+  };
+}
 
+export function createCsvJsonParser({
+  seaState = DEFAULT_SEA_STATE,
+  name = "Imported voyage",
+}: CsvJsonParserOptions = {}): CsvJsonParser {
   function parseWithIssues(
     text: string,
     format: ImportFormat,
     mapping: FieldMappingSpec,
   ): TelemetryImportReport {
     const table = extractRawTable(text, format);
-    const log = createIssueLog();
-    const dataset = normalize(table, format, mapping, log);
-    return { dataset, issues: log.list(), rowCount: table.rows.length };
+    if (table.unreadable || table.headers.length === 0 || table.rows.length === 0) {
+      const log = createIssueLog();
+      log.add("error", table.unreadable ? "unreadable" : "empty");
+      return { dataset: null, issues: log.list(), rowCount: table.rows.length };
+    }
+    return normalizeRawTelemetryRows(table.rows, mapping, {
+      source: `imported-${format}`,
+      id: `imported-${format}`,
+      name,
+      seaState,
+    });
   }
 
   return {

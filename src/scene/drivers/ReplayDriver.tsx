@@ -11,49 +11,101 @@ import { telemetryChannel, useAppStore } from "@/store";
 /** Ahead of OrbitControls (-1) and every pose consumer (0). Negative keeps auto-rendering on. */
 const DRIVER_PRIORITY = -2;
 export const MAX_STEP_SEC = 0.1;
+/** Forward seeks exceeding this gap reset the sailed trail to avoid straight chords across the sea. */
+export const TRAIL_RESET_JUMP_SEC = 2;
 
 export interface ReplayClockState {
   localTimeSec: number;
   lastStoreTimeSec: number;
+  lastSeekGeneration: number;
   /** Null forces a resync with the store clock on the next step. */
   lastDataset: TelemetryDataset | null;
   /** Whether the last step produced a frame worth publishing. */
   shouldPublish: boolean;
+  /** Whether the sailed trail should be cleared before publishing this frame. */
+  shouldResetTrail: boolean;
+  /** Tracks whether the end frame was already published while `loop === false`. */
+  atNonLoopEnd: boolean;
 }
 
 export function createReplayClockState(): ReplayClockState {
-  return { localTimeSec: 0, lastStoreTimeSec: 0, lastDataset: null, shouldPublish: false };
+  return {
+    localTimeSec: 0,
+    lastStoreTimeSec: 0,
+    lastSeekGeneration: 0,
+    lastDataset: null,
+    shouldPublish: false,
+    shouldResetTrail: false,
+    atNonLoopEnd: false,
+  };
 }
 
-/** Advances the looping replay clock in place, without allocating. */
+/** Advances the replay clock in place, without allocating. */
 export function stepReplayClock(
   clock: ReplayClockState,
   dataset: TelemetryDataset,
   playback: PlaybackState,
   deltaSec: number,
 ): void {
-  const { timeSec, durationSec, isPlaying, speed } = playback;
-  if (dataset !== clock.lastDataset || timeSec !== clock.lastStoreTimeSec) {
+  const { timeSec, durationSec, isPlaying, speed, loop, seekGeneration } = playback;
+  const datasetChanged = dataset !== clock.lastDataset;
+  const seekRequested =
+    seekGeneration !== clock.lastSeekGeneration || timeSec !== clock.lastStoreTimeSec;
+
+  if (datasetChanged || seekRequested) {
+    const clampedTarget = Math.max(0, Math.min(timeSec, durationSec));
+    const jumpSec = clampedTarget - clock.localTimeSec;
+    clock.shouldResetTrail = datasetChanged || jumpSec < 0 || jumpSec > TRAIL_RESET_JUMP_SEC;
     clock.lastDataset = dataset;
     clock.lastStoreTimeSec = timeSec;
-    clock.localTimeSec = Math.max(0, Math.min(timeSec, durationSec));
+    clock.lastSeekGeneration = seekGeneration;
+    clock.localTimeSec = clampedTarget;
+    clock.atNonLoopEnd = !loop && clampedTarget >= durationSec;
     clock.shouldPublish = true;
     return;
   }
 
+  clock.shouldResetTrail = false;
+
   // Publishing an unchanged frame would flush the trail out of the history buffer.
-  clock.shouldPublish = isPlaying;
-  if (!isPlaying) return;
-  if (durationSec <= 0) {
-    clock.localTimeSec = 0;
+  if (!isPlaying) {
+    clock.shouldPublish = false;
     return;
   }
+
+  if (!loop && clock.atNonLoopEnd) {
+    clock.shouldPublish = false;
+    return;
+  }
+
+  if (durationSec <= 0) {
+    clock.localTimeSec = 0;
+    clock.atNonLoopEnd = !loop;
+    clock.shouldPublish = true;
+    return;
+  }
+
   const next = clock.localTimeSec + Math.min(Math.max(deltaSec, 0), MAX_STEP_SEC) * speed;
-  clock.localTimeSec =
-    next >= durationSec ? ((next % durationSec) + durationSec) % durationSec : next;
+  if (next >= durationSec) {
+    if (loop) {
+      clock.localTimeSec = ((next % durationSec) + durationSec) % durationSec;
+      clock.shouldResetTrail = true;
+      clock.atNonLoopEnd = false;
+      clock.shouldPublish = true;
+    } else {
+      clock.localTimeSec = durationSec;
+      clock.atNonLoopEnd = true;
+      clock.shouldPublish = true;
+    }
+    return;
+  }
+
+  clock.localTimeSec = next;
+  clock.atNonLoopEnd = false;
+  clock.shouldPublish = true;
 }
 
-/** Loops the active dataset into the telemetry channel. The store is read, never written. */
+/** Loops or plays the active dataset into the telemetry channel. The store is read, never written. */
 export function ReplayDriver() {
   const scratchFrameRef = useRef(createNeutralTelemetryFrame());
   const clockRef = useRef(createReplayClockState());
@@ -66,9 +118,8 @@ export function ReplayDriver() {
       return;
     }
 
-    // The previous history belongs to another voyage.
-    if (activeDataset !== clock.lastDataset) telemetryChannel.reset();
     stepReplayClock(clock, activeDataset, playback, delta);
+    if (clock.shouldResetTrail) telemetryChannel.reset();
     if (!clock.shouldPublish) return;
 
     if (trySampleDatasetAtTime(activeDataset, clock.localTimeSec, scratchFrameRef.current)) {

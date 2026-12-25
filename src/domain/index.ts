@@ -3,6 +3,7 @@ export * from "./wind";
 export * from "./waves";
 export * from "./vessels";
 export * from "./environment";
+export * from "./analytics";
 export * from "./buoyancy";
 export * from "./sail";
 export * from "./autopilot";

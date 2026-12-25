@@ -9,6 +9,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { OceanAudio } from "./audio/OceanAudio";
 import { SailboatRig } from "./boat/SailboatRig";
 import { BoatCameraRig } from "./camera/BoatCameraRig";
+import { LiveDriver } from "./drivers/LiveDriver";
 import { ReplayDriver } from "./drivers/ReplayDriver";
 import { CourseMarks } from "./effects/CourseMarks";
 import { TrackLine } from "./effects/TrackLine";
@@ -156,6 +157,7 @@ export function SceneRoot() {
           <SkyLight />
 
           <ReplayDriver />
+          <LiveDriver />
           <PhysicsRig />
           <OceanSurface />
           <SailboatRig />

@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_AUTOPILOT_STATE,
   DEFAULT_CURRENT_PARAMS,
+  DEFAULT_LIVE_CONNECTION_CONFIG,
+  DEFAULT_LIVE_STREAM_STATS,
   DEFAULT_PLAYBACK_STATE,
   DEFAULT_WIND_VARIATION,
   createDefaultFieldProvenance,
@@ -9,6 +11,7 @@ import {
   type DatasetSourceKind,
   type TelemetryDataset,
 } from "@/contracts";
+import { liveBuffer } from "../liveBuffer";
 import { telemetryChannel } from "../telemetryChannel";
 import { useAppStore } from "../useAppStore";
 
@@ -320,5 +323,75 @@ describe("useAppStore", () => {
     getState().setAutopilot({ mode: "heading", targetRad: 2.1 });
     getState().setMode("replay");
     expect(getState().autopilot).toEqual(DEFAULT_AUTOPILOT_STATE);
+  });
+
+  it("manages M2 playback loop/seekGeneration, live state, voyage library rename/upsert, and workbench panel toggles", () => {
+    const builtin = dataset("builtin", 60, "b1");
+    getState().setActiveDataset(builtin);
+
+    expect(getState().playback.loop).toBe(true);
+    expect(getState().playback.seekGeneration).toBe(0);
+    getState().setPlaybackLoop(false);
+    expect(getState().playback.loop).toBe(false);
+
+    // Explicit seek increments seekGeneration even when seeking to the same timestamp.
+    getState().seekPlayback(15);
+    expect(getState().playback.timeSec).toBe(15);
+    expect(getState().playback.seekGeneration).toBe(1);
+    getState().seekPlayback(15);
+    expect(getState().playback.timeSec).toBe(15);
+    expect(getState().playback.seekGeneration).toBe(2);
+    // Out-of-bounds seeks clamp to [0, durationSec].
+    getState().seekPlayback(999);
+    expect(getState().playback.timeSec).toBe(60);
+    getState().seekPlayback(-5);
+    expect(getState().playback.timeSec).toBe(0);
+
+    // Live session config, status, stats, and resetLiveSession.
+    expect(getState().liveStatus).toBe("disconnected");
+    expect(getState().liveConfig).toEqual(DEFAULT_LIVE_CONNECTION_CONFIG);
+    expect(getState().liveStats).toEqual(DEFAULT_LIVE_STREAM_STATS);
+    getState().setLiveConfig({ protocol: "signalk", url: "ws://example.test/sk" });
+    getState().setLiveStatus("connected");
+    getState().setLiveStats({ rxHz: 5, frameCount: 25 });
+    liveBuffer.push(createNeutralTelemetryFrame({ timestampSec: 1 }), 1);
+    expect(liveBuffer.count).toBe(1);
+    getState().resetLiveSession();
+    expect(getState().liveStatus).toBe("disconnected");
+    expect(getState().liveStats).toEqual(DEFAULT_LIVE_STREAM_STATS);
+    expect(liveBuffer.count).toBe(0);
+
+    // Persisted upsert and rename.
+    const saved = dataset("imported-gpx", 40, "gpx-1");
+    getState().upsertPersistedDataset(saved);
+    expect(getState().datasetRegistry.map((d) => d.meta.id)).toEqual(["b1", "gpx-1"]);
+    expect(getState().activeDatasetId).toBe("b1");
+    expect(getState().renameDataset("missing", "X")).toBe(false);
+    expect(getState().renameDataset("gpx-1", "   ")).toBe(false);
+    expect(getState().renameDataset("gpx-1", "Coastal Trial")).toBe(true);
+    expect(getState().datasetRegistry.find((d) => d.meta.id === "gpx-1")?.meta.name).toBe(
+      "Coastal Trial",
+    );
+    expect(getState().renameDataset("b1", "Renamed Builtin")).toBe(true);
+    expect(getState().activeDatasetMeta?.name).toBe("Renamed Builtin");
+
+    // Workbench panel toggles.
+    expect(getState().tacticalChartOpen).toBe(true);
+    expect(getState().tacticalChartExpanded).toBe(false);
+    expect(getState().analyticsDrawerOpen).toBe(false);
+    expect(getState().voyageLibraryOpen).toBe(false);
+    expect(getState().chartTileOverlayEnabled).toBe(false);
+    getState().setTacticalChartOpen(false);
+    getState().setTacticalChartExpanded(true);
+    getState().setAnalyticsDrawerOpen(true);
+    getState().setVoyageLibraryOpen(true);
+    getState().setChartTileOverlayEnabled(true);
+    expect(getState()).toMatchObject({
+      tacticalChartOpen: false,
+      tacticalChartExpanded: true,
+      analyticsDrawerOpen: true,
+      voyageLibraryOpen: true,
+      chartTileOverlayEnabled: true,
+    });
   });
 });

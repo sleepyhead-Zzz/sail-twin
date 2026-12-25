@@ -2,18 +2,108 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "@/store";
 import { ImportModal } from "./components/ImportModal";
+import { LiveBar } from "./components/LiveBar";
+import { LiveConnectModal, liveStatusDotClass } from "./components/LiveConnectModal";
 import { DatasetSourceBadge, ModeSwitchBar } from "./components/ModeSwitchBar";
 import { RecordBar } from "./components/RecordBar";
-import { SimControlPanel } from "./components/SimControlPanel";
+import { SimControlPanel, applySeaStatePreset } from "./components/SimControlPanel";
+import { TacticalChart2D } from "./components/TacticalChart2D";
 import { TelemetryHud } from "./components/TelemetryHud";
 import { TimelineBar } from "./components/TimelineBar";
+import { VoyageChartsDrawer } from "./components/VoyageChartsDrawer";
+import { VoyageLibraryDrawer } from "./components/VoyageLibraryDrawer";
 import { FOCUS_RING } from "./components/controls";
 import { useBootstrapBuiltinTrack } from "./hooks/useBootstrapBuiltinTrack";
+import { useVoyageLibrary } from "./hooks/useVoyageLibrary";
 import { setAppLocale } from "./i18n";
-import { switchMode } from "./recording";
+import { liveController } from "./liveController";
+import { selectTrackDataset, switchMode } from "./recording";
 
 const HEADER_BUTTON_BASE = `pointer-events-auto h-7 cursor-pointer rounded-lg border bg-slate-950/72 text-xs font-medium whitespace-nowrap backdrop-blur-md transition-colors hover:text-white ${FOCUS_RING}`;
 const HEADER_BUTTON = `${HEADER_BUTTON_BASE} border-white/10 px-2.5 text-slate-200`;
+const HEADER_BUTTON_ACTIVE = `${HEADER_BUTTON_BASE} border-cyan-300/40 bg-cyan-400/15 px-2.5 text-cyan-100`;
+
+export type DemoPackId = "regatta" | "live" | "simulation";
+
+/** Launches one of the 3 curated offline-ready client demonstration packs atomically. */
+export function launchDemoPack(pack: DemoPackId): void {
+  const store = useAppStore.getState();
+  if (pack === "regatta") {
+    const builtinId = store.builtinDataset?.meta.id;
+    if (builtinId) selectTrackDataset(builtinId);
+    else switchMode("replay");
+    useAppStore.getState().setTacticalChartOpen(true);
+    useAppStore.getState().setAnalyticsDrawerOpen(true);
+    useAppStore.getState().setVoyageLibraryOpen(false);
+    return;
+  }
+  if (pack === "live") {
+    useAppStore.getState().setAnalyticsDrawerOpen(false);
+    useAppStore.getState().setVoyageLibraryOpen(false);
+    useAppStore.getState().setTacticalChartOpen(true);
+    liveController.startSimulated(5);
+    return;
+  }
+  store.setVesselProfileId("racer-11m");
+  useAppStore.getState().setAnalyticsDrawerOpen(false);
+  useAppStore.getState().setVoyageLibraryOpen(false);
+  useAppStore.getState().setTacticalChartOpen(true);
+  switchMode("simulation");
+  applySeaStatePreset("moderate");
+}
+
+function DemoPacksMenu() {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+
+  const items: readonly {
+    readonly id: DemoPackId;
+    readonly titleKey: "header.demoRegatta" | "header.demoLive" | "header.demoSim";
+    readonly descKey: "header.demoRegattaDesc" | "header.demoLiveDesc" | "header.demoSimDesc";
+  }[] = [
+    { id: "regatta", titleKey: "header.demoRegatta", descKey: "header.demoRegattaDesc" },
+    { id: "live", titleKey: "header.demoLive", descKey: "header.demoLiveDesc" },
+    { id: "simulation", titleKey: "header.demoSim", descKey: "header.demoSimDesc" },
+  ];
+
+  return (
+    <div className="pointer-events-auto relative">
+      <button
+        type="button"
+        data-testid="btn-demo-packs"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={open ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+      >
+        {t("header.demoPacks")}
+      </button>
+      {open && (
+        <div
+          role="menu"
+          data-testid="demo-packs-menu"
+          className="absolute top-9 left-0 z-30 w-72 rounded-xl border border-white/10 bg-slate-950/92 p-1.5 shadow-2xl backdrop-blur-xl"
+        >
+          {items.map(({ id, titleKey, descKey }) => (
+            <button
+              key={id}
+              type="button"
+              role="menuitem"
+              data-testid={`btn-demo-${id}`}
+              onClick={() => {
+                launchDemoPack(id);
+                setOpen(false);
+              }}
+              className={`block w-full cursor-pointer rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-white/10 ${FOCUS_RING}`}
+            >
+              <span className="block text-xs font-medium text-slate-100">{t(titleKey)}</span>
+              <span className="mt-0.5 block text-[11px] text-slate-400">{t(descKey)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function AudioToggle() {
   const { t } = useTranslation();
@@ -90,7 +180,7 @@ function PhysicsEngineStatusPill() {
       >
         <span
           aria-hidden="true"
-          className="size-2.5 rounded-full border-2 border-cyan-300/30 border-t-cyan-300 animate-spin motion-reduce:animate-none"
+          className="size-2.5 animate-spin rounded-full border-2 border-cyan-300/30 border-t-cyan-300 motion-reduce:animate-none"
         />
         <span>{t("physics.loading")}</span>
       </div>
@@ -120,25 +210,84 @@ function PhysicsEngineStatusPill() {
   );
 }
 
+function TrainingPreviewPill() {
+  const { t } = useTranslation();
+  return (
+    <div
+      role="status"
+      data-testid="training-preview-pill"
+      className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-amber-300/30 bg-slate-950/78 px-3.5 py-1 text-[11px] font-medium text-amber-100 shadow-lg backdrop-blur-md"
+    >
+      <span className="size-1.5 rounded-full bg-amber-300" />
+      <span>{t("training.previewBanner")}</span>
+    </div>
+  );
+}
+
 export function HudRoot() {
   useBootstrapBuiltinTrack();
+  const libraryStatus = useVoyageLibrary();
   const { t } = useTranslation();
   const [importing, setImporting] = useState(false);
-  const simulating = useAppStore(
-    (state) => state.mode === "simulation" || state.mode === "training",
-  );
+  const [liveModalOpen, setLiveModalOpen] = useState(false);
+
+  const mode = useAppStore((state) => state.mode);
+  const simulating = mode === "simulation" || mode === "training";
   const hudVisible = useAppStore((state) => state.layers.hud);
   const setLayers = useAppStore((state) => state.setLayers);
+  const liveStatus = useAppStore((state) => state.liveStatus);
+  const voyageCount = useAppStore((state) => state.datasetRegistry.length);
+  const voyageLibraryOpen = useAppStore((state) => state.voyageLibraryOpen);
+  const setVoyageLibraryOpen = useAppStore((state) => state.setVoyageLibraryOpen);
+  const analyticsDrawerOpen = useAppStore((state) => state.analyticsDrawerOpen);
+  const setAnalyticsDrawerOpen = useAppStore((state) => state.setAnalyticsDrawerOpen);
+  const tacticalChartOpen = useAppStore((state) => state.tacticalChartOpen);
+  const setTacticalChartOpen = useAppStore((state) => state.setTacticalChartOpen);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col gap-3 p-4">
-      <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-4">
-        <span className="text-sm font-semibold tracking-wide text-slate-100 text-shadow-md">
-          VELA-SIM
-        </span>
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <span className="text-sm font-semibold tracking-wide text-slate-100 text-shadow-md">
+            VELA-SIM
+          </span>
+          <DemoPacksMenu />
+        </div>
+
         <ModeSwitchBar />
-        <div className="flex items-center justify-end gap-2">
+
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
           <DatasetSourceBadge />
+          <button
+            type="button"
+            data-testid="btn-toggle-voyages"
+            aria-pressed={voyageLibraryOpen}
+            onClick={() => setVoyageLibraryOpen(!voyageLibraryOpen)}
+            className={voyageLibraryOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+          >
+            {t("header.voyages")}
+            {voyageCount > 0 && (
+              <span className="ml-1 font-mono text-[10px] opacity-75">{voyageCount}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            data-testid="btn-toggle-analytics"
+            aria-pressed={analyticsDrawerOpen}
+            onClick={() => setAnalyticsDrawerOpen(!analyticsDrawerOpen)}
+            className={analyticsDrawerOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+          >
+            {t("header.analytics")}
+          </button>
+          <button
+            type="button"
+            data-testid="btn-toggle-chart"
+            aria-pressed={tacticalChartOpen}
+            onClick={() => setTacticalChartOpen(!tacticalChartOpen)}
+            className={tacticalChartOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+          >
+            {t("header.chart")}
+          </button>
           <button
             type="button"
             data-testid="btn-open-import"
@@ -147,6 +296,15 @@ export function HudRoot() {
           >
             {t("header.import")}
           </button>
+          <button
+            type="button"
+            data-testid="btn-open-live-connect"
+            onClick={() => setLiveModalOpen(true)}
+            className={`${liveStatus !== "disconnected" ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON} inline-flex items-center gap-1.5`}
+          >
+            <span className={`size-1.5 rounded-full ${liveStatusDotClass(liveStatus)}`} />
+            {t("header.live")}
+          </button>
           <AudioToggle />
           <LocaleToggle />
         </div>
@@ -154,13 +312,17 @@ export function HudRoot() {
 
       <div className="relative min-h-0 flex-1">
         {simulating && (
-          <div className="pointer-events-none absolute top-0 left-1/2 z-10 -translate-x-1/2">
+          <div className="pointer-events-none absolute top-0 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5">
             <PhysicsEngineStatusPill />
+            {mode === "training" && <TrainingPreviewPill />}
           </div>
         )}
-        <div className="absolute top-0 left-0 flex max-h-full">
+
+        <div className="absolute top-0 left-0 flex max-h-full gap-3">
           <TelemetryHud />
+          {voyageLibraryOpen && <VoyageLibraryDrawer persistent={libraryStatus.persistent} />}
         </div>
+
         {!hudVisible && (
           <button
             type="button"
@@ -171,16 +333,30 @@ export function HudRoot() {
             {t("header.showHud")}
           </button>
         )}
-        {simulating && (
-          <div className="absolute top-0 right-0 flex max-h-full">
-            <SimControlPanel />
+
+        <div className="absolute top-0 right-0 bottom-0 flex max-h-full flex-col items-end justify-between gap-2">
+          <div className="flex min-h-0 flex-1 flex-col items-end">
+            {simulating && <SimControlPanel />}
           </div>
+          <div className="shrink-0">
+            <TacticalChart2D />
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-col items-center gap-2">
+        <VoyageChartsDrawer />
+        {mode === "live" ? (
+          <LiveBar onConfigure={() => setLiveModalOpen(true)} />
+        ) : simulating ? (
+          <RecordBar />
+        ) : (
+          <TimelineBar />
         )}
       </div>
 
-      <div className="flex justify-center">{simulating ? <RecordBar /> : <TimelineBar />}</div>
-
       {importing && <ImportModal onClose={() => setImporting(false)} />}
+      {liveModalOpen && <LiveConnectModal onClose={() => setLiveModalOpen(false)} />}
     </div>
   );
 }

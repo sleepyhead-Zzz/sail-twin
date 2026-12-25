@@ -88,7 +88,14 @@ describe("recording", () => {
     const state = useAppStore.getState();
     expect(state.mode).toBe("replay");
     expect(state.activeDataset).toBe(recorded);
-    expect(state.playback).toEqual({ isPlaying: true, timeSec: 0, speed: 1, durationSec: 1.5 });
+    expect(state.playback).toEqual({
+      isPlaying: true,
+      timeSec: 0,
+      speed: 1,
+      durationSec: 1.5,
+      loop: true,
+      seekGeneration: 0,
+    });
     expect(telemetryChannel.getLiveFrame()).toEqual(recorded.frames[0]);
   });
 

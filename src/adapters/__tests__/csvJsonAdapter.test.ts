@@ -25,8 +25,15 @@ import {
   createBuiltinTrackGenerator,
   createCsvJsonParser,
   createSampleDirtyCsv,
+  createSampleGpx,
+  createSampleNmea,
+  detectCsvDelimiter,
+  detectTelemetryFormat,
   exportJson,
   extractRawTable,
+  inspectTelemetryAsync,
+  MAX_TELEMETRY_FILE_BYTES,
+  parseTelemetryAsync,
   suggestFieldMapping,
   type TelemetryImportReport,
 } from "../index";
@@ -411,13 +418,46 @@ describe("§4.3 velocity, SOG and COG", () => {
     }
   });
 
-  it("projects SOG along the heading when both are measured, whatever the positions say", () => {
+  it("projects SOG along the heading when positions are stationary and both are measured", () => {
     const headingRad = 2.1;
-    const frames = framesOf(straight(1, 1, { sogMps: 4, headingRad }));
+    const frames = framesOf(straight(0, 0, { sogMps: 4, headingRad }));
     for (const frame of frames) {
       expect(frame.vx).toBeCloseTo(4 * Math.sin(headingRad), 12);
       expect(frame.vz).toBeCloseTo(-4 * Math.cos(headingRad), 12);
       expect(frame.cogRad).toBeCloseTo(headingRad, 12);
+    }
+  });
+
+  it("derives unmeasured COG from real GPS/position displacement instead of overwriting with heading", () => {
+    // Boat pointing due east (90 deg) with 10 deg leeway -> actual GPS course over ground is 100 deg.
+    const headingRad = 90 * DEG_TO_RAD;
+    const gpsCog = 100 * DEG_TO_RAD;
+    const speedMps = 4;
+    const dir = headingToForwardXZ(gpsCog);
+    const startLat = 36.05;
+    const startLon = 120.4;
+    const cosLat0 = Math.cos(startLat * DEG_TO_RAD);
+    const mPerDeg = EARTH_RADIUS_M * DEG_TO_RAD;
+    const rows = Array.from({ length: 6 }, (_, i) => {
+      const t = i * 1;
+      const x = speedMps * dir.x * t;
+      const z = speedMps * dir.z * t;
+      return {
+        timestampSec: t,
+        lat: startLat - z / mPerDeg,
+        lon: startLon + x / (mPerDeg * cosLat0),
+        sogMps: speedMps,
+        headingRad,
+      };
+    });
+    const report = importRows(rows);
+    const dataset = accept(report);
+    expect(dataset.fieldProvenance.cogRad).toBe("derived");
+    expect(dataset.fieldProvenance.headingRad).toBe("measured");
+    for (const frame of dataset.frames) {
+      expect(frame.headingRad).toBeCloseTo(headingRad, 6);
+      expect(Math.abs(frame.cogRad - gpsCog)).toBeLessThan(0.02);
+      expect(frame.sogMps).toBeCloseTo(speedMps, 6);
     }
   });
 
@@ -864,5 +904,125 @@ describe("whole files", () => {
     expect(dataset!.meta).toMatchObject({ name: "harbor.csv", frameCount: 2 });
     expect(errors).toEqual(["position-missing: 1 row(s), first at data row 2"]);
     expect(warnings).toEqual(["cells-derived (sogMps): 1 row(s), first at data row 3"]);
+  });
+});
+
+describe("M2 CSV upgrades: delimiters, comments, per-column units, antimeridian, and worker client", () => {
+  it("auto-detects semicolon and tab delimiters and skips leading # comment metadata lines", () => {
+    const semiCsv = [
+      "# Exported by B&G Zeus",
+      "# Vessel: Racer 11m",
+      "time;x;z;sog;note",
+      "0;0;0;5;wind, gusty",
+      "1;3;0;5;clear",
+    ].join("\n");
+    expect(detectCsvDelimiter(semiCsv)).toBe(";");
+    const semiTable = extractRawTable(semiCsv, "csv");
+    expect(semiTable.headers).toEqual(["time", "x", "z", "sog", "note"]);
+    expect(semiTable.rows).toHaveLength(2);
+    expect(semiTable.rows[0]).toMatchObject({ time: "0", sog: "5", note: "wind, gusty" });
+
+    const tsv = ["# comment", "time\tx\tz\tsog", "0\t0\t0\t4", "1\t2\t0\t4"].join("\r\n");
+    expect(detectCsvDelimiter(tsv)).toBe("\t");
+    const tsvTable = extractRawTable(tsv, "csv");
+    expect(tsvTable.headers).toEqual(["time", "x", "z", "sog"]);
+    expect(tsvTable.rows).toHaveLength(2);
+
+    const onlyComments = "# only metadata\n# no header\n";
+    const emptyReport = flat.parseWithIssues(onlyComments, "csv", { columns: {}, units: {} });
+    expect(emptyReport.dataset).toBeNull();
+    expect(codes(emptyReport)).toEqual(["empty"]);
+  });
+
+  it("applies per-column unit overrides (columnUnits) over global units", () => {
+    const csv = [
+      "time_ms,x,z,sog_kn,tws_mps,hdg_deg,roll_rad",
+      "1000,0,0,10,8,90,-0.25",
+      "2000,5,0,10,8,90,-0.25",
+    ].join("\n");
+    const table = extractRawTable(csv, "csv");
+    const suggested = suggestFieldMapping(table.headers, table.rows);
+    expect(suggested.units).toMatchObject({ speed: "knots", angle: "deg", time: "ms" });
+    expect(suggested.columnUnits).toEqual({
+      trueWindSpeedMps: "mps",
+      rollRad: "rad",
+    });
+
+    const report = flat.parseWithIssues(csv, "csv", suggested);
+    const dataset = accept(report);
+    expect(report.issues).toEqual([]);
+    expect(dataset.frames[0]!.sogMps).toBeCloseTo(10 * KNOTS_TO_MPS, 9);
+    expect(dataset.frames[0]!.trueWindSpeedMps).toBeCloseTo(8, 9);
+    expect(dataset.frames[0]!.headingRad).toBeCloseTo(Math.PI / 2, 9);
+    expect(dataset.frames[0]!.rollRad).toBeCloseTo(-0.25, 9);
+    expect(dataset.frames[1]!.timestampSec).toBeCloseTo(1, 9);
+  });
+
+  it("handles ±180° antimeridian crossings cleanly without a globe-spanning jump", () => {
+    const lat = 0;
+    const report = importRows([
+      { timestampSec: 0, lat, lon: 179.999 },
+      { timestampSec: 100, lat, lon: -179.999 },
+    ]);
+    const dataset = accept(report);
+    const expectedDx = EARTH_RADIUS_M * 0.002 * DEG_TO_RAD;
+    expect(dataset.frames[0]!.x).toBeCloseTo(0, 6);
+    expect(dataset.frames[1]!.x).toBeCloseTo(expectedDx, 3);
+    expect(dataset.frames[1]!.x).toBeGreaterThan(0);
+    expect(dataset.frames[1]!.x).toBeLessThan(300);
+    expect(dataset.frames[1]!.cogRad).toBeCloseTo(Math.PI / 2, 4);
+  });
+
+  it("detects formats, parses asynchronously via workerClient fallback, and enforces 50 MB size limit", async () => {
+    expect(detectTelemetryFormat("voyage.gpx")).toBe("gpx");
+    expect(detectTelemetryFormat("track.nmea")).toBe("nmea");
+    expect(detectTelemetryFormat("dump.ndjson")).toBe("json");
+    expect(detectTelemetryFormat("export.tsv")).toBe("csv");
+    expect(detectTelemetryFormat("unknown.dat", createSampleGpx())).toBe("gpx");
+    expect(detectTelemetryFormat("unknown.dat", createSampleNmea())).toBe("nmea");
+
+    const inspected = await inspectTelemetryAsync({
+      text: createSampleDirtyCsv(),
+      format: "csv",
+    });
+    expect(inspected.tooLarge).toBe(false);
+    expect(inspected.detectedDelimiter).toBe(",");
+    expect(inspected.suggestedMapping).not.toBeNull();
+
+    const parsedCsv = await parseTelemetryAsync({
+      text: createSampleDirtyCsv(),
+      format: "csv",
+      name: "demo.csv",
+    });
+    expect(parsedCsv.dataset?.meta.frameCount).toBe(91);
+
+    const parsedNmea = await parseTelemetryAsync({
+      text: createSampleNmea(),
+      format: "nmea",
+    });
+    expect(parsedNmea.dataset?.meta.source).toBe("imported-nmea");
+
+    const parsedGpx = await parseTelemetryAsync({
+      text: createSampleGpx(),
+      format: "gpx",
+    });
+    expect(parsedGpx.dataset?.meta.source).toBe("imported-gpx");
+
+    const tooLargeInspect = await inspectTelemetryAsync({
+      text: "t,x,z\n0,0,0\n",
+      format: "csv",
+      byteSize: MAX_TELEMETRY_FILE_BYTES + 1,
+    });
+    expect(tooLargeInspect.tooLarge).toBe(true);
+
+    const tooLargeParse = await parseTelemetryAsync({
+      text: "t,x,z\n0,0,0\n",
+      format: "csv",
+      byteSize: MAX_TELEMETRY_FILE_BYTES + 1,
+    });
+    expect(tooLargeParse.dataset).toBeNull();
+    expect(tooLargeParse.issues).toEqual([
+      { severity: "error", code: "file-too-large", rows: 0, firstRow: 0 },
+    ]);
   });
 });

@@ -9,8 +9,35 @@ import {
 import { buildRecordedDataset, createTelemetryExporter } from "@/adapters";
 import { deriveSeaStateFromWind } from "@/domain";
 import { collisionChannel, recordingBuffer, telemetryChannel, useAppStore } from "@/store";
+import { persistVoyage } from "./voyageLibrary";
 
 let autoStopUnsubscribe: (() => void) | null = null;
+let beforeLeaveLiveHandler: (() => void) | null = null;
+let datasetIdCounter = 0;
+
+const GENERIC_DATASET_IDS = new Set([
+  "imported-csv",
+  "imported-json",
+  "imported-nmea",
+  "imported-gpx",
+  "recorded",
+]);
+
+/** Registers cleanup invoked when switching out of Live mode without introducing circular imports. */
+export function registerBeforeLeaveLive(handler: (() => void) | null): void {
+  beforeLeaveLiveHandler = handler;
+}
+
+/** Assigns a unique `meta.id` when a dataset still carries a generic adapter default ID. */
+export function assignUniqueDatasetId(dataset: TelemetryDataset): TelemetryDataset {
+  if (!GENERIC_DATASET_IDS.has(dataset.meta.id)) return dataset;
+  datasetIdCounter++;
+  const uniqueId = `${dataset.meta.source}-${Date.now()}-${datasetIdCounter}`;
+  return {
+    ...dataset,
+    meta: { ...dataset.meta, id: uniqueId },
+  };
+}
 
 function shouldFinalizeCapacityAutoStop(): boolean {
   const state = useAppStore.getState();
@@ -74,9 +101,15 @@ export function finishRecording(): void {
   const frames = recordingBuffer.stop();
   setRecording(false);
   if (frames.length === 0) return;
-  setRecordedDataset(
-    buildRecordedDataset(frames, { originGeo: activeDataset?.meta.originGeo ?? null }),
-  );
+  datasetIdCounter++;
+  const stamp = new Date().toISOString().slice(11, 19);
+  const recorded = buildRecordedDataset(frames, {
+    id: `recorded-${Date.now()}-${datasetIdCounter}`,
+    name: `Recorded simulation ${stamp}`,
+    originGeo: activeDataset?.meta.originGeo ?? null,
+  });
+  setRecordedDataset(recorded);
+  void persistVoyage(recorded);
 }
 
 /** A reset rewinds the simulation clock, so a running take has to end first. */
@@ -135,17 +168,24 @@ export function switchMode(mode: AppMode): void {
   const state = useAppStore.getState();
   // Re-entering replay would reload the dataset and rewind the clock.
   if (mode === state.mode) return;
-  if (state.isRecording) finishRecording();
+  if (state.mode === "live") {
+    // Disconnect live stream first so active live takes finalize via `stopLiveRecording()`.
+    beforeLeaveLiveHandler?.();
+  }
+  if (useAppStore.getState().isRecording) finishRecording();
   if (mode === "simulation" || mode === "training") {
     enterSimulationWithCoupledSeaState(mode);
     return;
   }
-  state.setMode(mode);
+  useAppStore.getState().setMode(mode);
 }
 
 export function replayRecording(dataset: TelemetryDataset): boolean {
   const firstFrame = dataset.frames[0];
   if (!firstFrame) return false;
+  if (useAppStore.getState().mode === "live") {
+    beforeLeaveLiveHandler?.();
+  }
   const { setActiveDataset, setMode, setPlayback } = useAppStore.getState();
   // setMode and setActiveDataset both rewind and pause, so playback has to start last.
   setMode("replay");
@@ -161,7 +201,10 @@ export function selectTrackDataset(id: string): boolean {
   const target = state.datasetRegistry.find((entry) => entry.meta.id === id);
   const firstFrame = target?.frames[0];
   if (!target || !firstFrame) return false;
-  if (state.isRecording) finishRecording();
+  if (state.mode === "live") {
+    beforeLeaveLiveHandler?.();
+  }
+  if (useAppStore.getState().isRecording) finishRecording();
   if (useAppStore.getState().mode !== "replay") {
     useAppStore.getState().setMode("replay");
   }
@@ -178,8 +221,11 @@ export function selectTrackDataset(id: string): boolean {
 /** A running take is saved first, as on any other way out of the simulation. */
 export function loadImported(dataset: TelemetryDataset): boolean {
   if (dataset.frames.length === 0) return false;
+  const unique = assignUniqueDatasetId(dataset);
   switchMode("replay");
-  return replayRecording(dataset);
+  const ok = replayRecording(unique);
+  if (ok) void persistVoyage(unique);
+  return ok;
 }
 
 export function downloadRecording(dataset: TelemetryDataset): void {

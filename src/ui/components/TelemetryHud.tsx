@@ -11,7 +11,7 @@ import {
   type TelemetryDataset,
   type TelemetryFieldKey,
 } from "@/contracts";
-import { computeVmgMps } from "@/domain";
+import { computePointPolarMetrics, computeVmgMps, getVesselProfile } from "@/domain";
 import {
   collisionChannel,
   telemetryChannel,
@@ -36,6 +36,12 @@ const COLLISION_POLL_HZ = 12;
 const COLLISION_TOAST_MS = 4500;
 
 export type VmgDirection = "upwind" | "downwind" | "neutral";
+
+/** Formats %Polar efficiency, returning an em-dash when null (dead calm or no-go zone). */
+export function formatPolarEfficiency(polarEfficiencyPct: number | null): string {
+  if (polarEfficiencyPct === null || !Number.isFinite(polarEfficiencyPct)) return "—";
+  return `${polarEfficiencyPct.toFixed(1)}%`;
+}
 
 /** Resolves the sea state displayed by the HUD and CompassRose for the current mode. */
 export function resolveDisplayedSeaState(
@@ -382,12 +388,22 @@ export function TelemetryHud() {
   const mode = useAppStore((state) => state.mode);
   const activeDataset = useAppStore((state) => state.activeDataset);
   const simSeaState = useAppStore((state) => state.seaState);
+  const vesselProfileId = useAppStore((state) => state.vesselProfileId);
   const seaState = resolveDisplayedSeaState(mode, activeDataset, simSeaState);
   const frame = useThrottledTelemetry(telemetryChannel, 12);
   const { collision, dismiss } = useLatestCollision();
   const showCollision = collision !== null && (mode === "simulation" || mode === "training");
   const heel = formatSidedDeg(frame.rollRad);
   const vmg = formatVmgReadout(frame);
+  const polar = computePointPolarMetrics(frame, getVesselProfile(vesselProfileId));
+  const polarToneClass =
+    polar.polarEfficiencyPct === null
+      ? "text-slate-400"
+      : polar.polarEfficiencyPct >= 95
+        ? "text-emerald-300"
+        : polar.polarEfficiencyPct >= 75
+          ? "text-cyan-300"
+          : "text-amber-300";
 
   return (
     <aside
@@ -452,6 +468,21 @@ export function TelemetryHud() {
               )}
               {vmg.knots}
               <Unit>kn</Unit>
+            </dd>
+          </div>
+          <div data-testid="hud-polar" className="mt-1 flex items-baseline justify-between">
+            <dt className="text-xs text-slate-300">{t("hud.polarEff")}</dt>
+            <dd className="flex items-baseline gap-1.5 font-mono text-sm leading-tight font-medium tabular-nums">
+              {polar.targetSpeedMps >= 0.25 && (
+                <span className="text-[10px] font-normal text-slate-400">
+                  {t("hud.polarTarget", { speed: formatKnots(polar.targetSpeedMps) })}
+                </span>
+              )}
+              <span data-testid="hud-polar-value" className={polarToneClass}>
+                {polar.polarEfficiencyPct === null
+                  ? t("hud.polarNa")
+                  : formatPolarEfficiency(polar.polarEfficiencyPct)}
+              </span>
             </dd>
           </div>
         </dl>

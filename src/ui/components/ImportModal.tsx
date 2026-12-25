@@ -1,22 +1,27 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  createCsvJsonParser,
+  MAX_TELEMETRY_FILE_BYTES,
   createSampleDirtyCsv,
-  extractRawTable,
-  suggestFieldMapping,
-  type ImportFormat,
+  createSampleGpx,
+  createSampleNmea,
+  detectTelemetryFormat,
+  inspectTelemetryAsync,
+  parseTelemetryAsync,
   type TelemetryImportIssue,
+  type TelemetryImportReport,
 } from "@/adapters";
 import {
   TELEMETRY_FIELD_KEYS,
   type FieldMappingSpec,
+  type FieldUnitOverride,
   type TelemetryDataset,
   type TelemetryFieldKey,
+  type TelemetryFormat,
 } from "@/contracts";
 import { useAppStore } from "@/store";
 import { formatBearing, formatClock, formatKnots, formatSignedDeg } from "../format";
-import { attachDatasetSeaState, loadImported } from "../recording";
+import { assignUniqueDatasetId, attachDatasetSeaState, loadImported } from "../recording";
 import { FOCUS_RING } from "./controls";
 
 const PREVIEW_ROWS = 5;
@@ -74,11 +79,47 @@ const UNIT_PICKERS = [
   },
 ] as const;
 
+const SPEED_FIELDS = new Set<TelemetryFieldKey>([
+  "sogMps",
+  "vx",
+  "vy",
+  "vz",
+  "trueWindSpeedMps",
+  "apparentWindSpeedMps",
+]);
+
+const ANGLE_FIELDS = new Set<TelemetryFieldKey>([
+  "headingRad",
+  "pitchRad",
+  "rollRad",
+  "cogRad",
+  "trueWindDirRad",
+  "apparentWindAngleRad",
+  "rudderAngleRad",
+  "mainSailAngleRad",
+  "jibSailAngleRad",
+]);
+
+type UnitOptionLabel = (typeof UNIT_PICKERS)[number]["options"][number]["label"];
+
+interface UnitOption {
+  readonly value: FieldUnitOverride;
+  readonly label: UnitOptionLabel;
+}
+
+function fieldUnitOptions(field: TelemetryFieldKey): readonly UnitOption[] | null {
+  if (field === "timestampSec") return UNIT_PICKERS[2].options;
+  if (SPEED_FIELDS.has(field)) return UNIT_PICKERS[1].options;
+  if (ANGLE_FIELDS.has(field)) return UNIT_PICKERS[0].options;
+  return null;
+}
+
 interface Source {
   readonly name: string;
   readonly text: string;
-  readonly format: ImportFormat;
+  readonly format: TelemetryFormat;
   readonly headers: readonly string[];
+  readonly byteSize?: number;
 }
 
 function mapColumn(
@@ -90,6 +131,17 @@ function mapColumn(
   if (column === "") delete columns[field];
   else columns[field] = column;
   return { ...mapping, columns };
+}
+
+function mapColumnUnit(
+  mapping: FieldMappingSpec,
+  field: TelemetryFieldKey,
+  unit: string,
+): FieldMappingSpec {
+  const columnUnits = { ...mapping.columnUnits };
+  if (unit === "") delete columnUnits[field];
+  else columnUnits[field] = unit as FieldUnitOverride;
+  return { ...mapping, columnUnits };
 }
 
 function mapGeoColumn(
@@ -112,20 +164,28 @@ function ColumnSelect({
   emptyLabel,
   headers,
   value,
+  unitOverride,
+  unitOptions,
   onChange,
+  onUnitChange,
 }: {
   id: string;
   label: string;
   emptyLabel: string;
   headers: readonly string[];
   value: string | undefined;
+  unitOverride?: FieldUnitOverride | undefined;
+  unitOptions?: readonly UnitOption[] | null;
   onChange: (column: string) => void;
+  onUnitChange?: (unit: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
-    <label className="grid grid-cols-[8.5rem_1fr] items-center gap-2 text-xs text-slate-300">
-      {label}
+    <div className="grid grid-cols-[8.25rem_1fr_auto] items-center gap-1.5 text-xs text-slate-300">
+      <span className="truncate">{label}</span>
       <select
         data-testid={`map-${id}`}
+        aria-label={label}
         value={value ?? ""}
         onChange={(event) => onChange(event.currentTarget.value)}
         className={`${SELECT} ${value ? "text-slate-50" : "text-slate-400"}`}
@@ -137,7 +197,26 @@ function ColumnSelect({
           </option>
         ))}
       </select>
-    </label>
+      {unitOptions && onUnitChange ? (
+        <select
+          data-testid={`col-unit-${id}`}
+          aria-label={`${label} unit`}
+          disabled={!value}
+          value={unitOverride ?? ""}
+          onChange={(event) => onUnitChange(event.currentTarget.value)}
+          className={`h-8 w-16 cursor-pointer rounded-lg border border-white/10 bg-slate-900 px-1 text-[11px] text-slate-200 disabled:cursor-default disabled:opacity-35 ${FOCUS_RING}`}
+        >
+          <option value="">{t("import.columnUnitDefault")}</option>
+          {unitOptions.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {t(opt.label)}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <span className="w-16" aria-hidden="true" />
+      )}
+    </div>
   );
 }
 
@@ -237,9 +316,13 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   /** The newest open request, so a slower file read cannot replace a later choice. */
   const requestIdRef = useRef(0);
+  const parseIdRef = useRef(0);
   const seaState = useAppStore((state) => state.seaState);
   const [source, setSource] = useState<Source | null>(null);
   const [mapping, setMapping] = useState<FieldMappingSpec>({ columns: {}, units: {} });
+  const [report, setReport] = useState<TelemetryImportReport | null>(null);
+  const [parsing, setParsing] = useState(false);
+  const [readError, setReadError] = useState<string | null>(null);
 
   // A modal dialog brings Escape, focus containment and an inert page behind it.
   // StrictMode runs this twice; closing in a cleanup instead would fire onClose.
@@ -248,34 +331,110 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
     if (dialog && !dialog.open) dialog.showModal();
   }, []);
 
-  const report = useMemo(
-    () =>
-      source &&
-      createCsvJsonParser({ seaState, name: source.name }).parseWithIssues(
-        source.text,
-        source.format,
-        mapping,
-      ),
-    [source, mapping, seaState],
-  );
+  useEffect(() => {
+    if (!source) return;
+    const currentParseId = ++parseIdRef.current;
+    let active = true;
+    const isTabular = source.format === "csv" || source.format === "json";
+
+    void (async () => {
+      try {
+        const nextReport = await parseTelemetryAsync({
+          text: source.text,
+          format: source.format,
+          name: source.name,
+          seaState,
+          ...(isTabular ? { mapping } : {}),
+          ...(source.byteSize !== undefined ? { byteSize: source.byteSize } : {}),
+        });
+        if (!active || currentParseId !== parseIdRef.current) return;
+        setReport(nextReport);
+      } catch (error) {
+        if (!active || currentParseId !== parseIdRef.current) return;
+        const message = error instanceof Error ? error.message : String(error);
+        setReadError(t("import.readError", { message }));
+        setReport(null);
+      } finally {
+        if (active && currentParseId === parseIdRef.current) {
+          setParsing(false);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [source, mapping, seaState, t]);
+
   const dataset = report?.dataset ?? null;
 
-  function openText(name: string, text: string, format: ImportFormat) {
-    const { headers, rows } = extractRawTable(text, format);
-    setSource({ name, text, format, headers });
-    setMapping(suggestFieldMapping(headers, rows));
+  async function openText(name: string, text: string, format: TelemetryFormat, byteSize?: number) {
+    const requestId = ++requestIdRef.current;
+    setReadError(null);
+    setParsing(true);
+    setReport(null);
+    try {
+      const inspected = await inspectTelemetryAsync({
+        text,
+        format,
+        ...(byteSize !== undefined ? { byteSize } : {}),
+      });
+      if (requestId !== requestIdRef.current) return;
+      if (inspected.tooLarge) {
+        setReadError(t("import.fileTooLarge"));
+        setSource(null);
+        setParsing(false);
+        return;
+      }
+      setSource({
+        name,
+        text,
+        format,
+        headers: inspected.headers,
+        ...(byteSize !== undefined ? { byteSize } : {}),
+      });
+      setMapping(inspected.suggestedMapping ?? { columns: {}, units: {} });
+    } catch (error) {
+      if (requestId !== requestIdRef.current) return;
+      const message = error instanceof Error ? error.message : String(error);
+      setReadError(t("import.readError", { message }));
+      setParsing(false);
+    }
   }
 
   async function openFile(file: File) {
     const requestId = ++requestIdRef.current;
-    const text = await file.text();
-    if (requestId !== requestIdRef.current) return;
-    openText(file.name, text, /\.(json|jsonl|ndjson)$/i.test(file.name) ? "json" : "csv");
+    setReadError(null);
+    if (file.size > MAX_TELEMETRY_FILE_BYTES) {
+      setReadError(t("import.fileTooLarge"));
+      setSource(null);
+      setReport(null);
+      return;
+    }
+    setParsing(true);
+    try {
+      const text = await file.text();
+      if (requestId !== requestIdRef.current) return;
+      const format = detectTelemetryFormat(file.name, text);
+      await openText(file.name, text, format, file.size);
+    } catch (error) {
+      if (requestId !== requestIdRef.current) return;
+      const message = error instanceof Error ? error.message : String(error);
+      setReadError(t("import.readError", { message }));
+      setParsing(false);
+    }
   }
 
-  function openSample() {
-    requestIdRef.current++;
-    openText("sample-voyage.csv", createSampleDirtyCsv(), "csv");
+  function openSampleCsv() {
+    void openText("sample-voyage.csv", createSampleDirtyCsv(), "csv");
+  }
+
+  function openSampleNmea() {
+    void openText("sample-coastal.nmea", createSampleNmea(), "nmea");
+  }
+
+  function openSampleGpx() {
+    void openText("sample-coastal.gpx", createSampleGpx(), "gpx");
   }
 
   function emptyLabel(field: TelemetryFieldKey): string {
@@ -286,6 +445,7 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
   const measured = dataset
     ? TELEMETRY_FIELD_KEYS.filter((key) => dataset.fieldProvenance[key] === "measured").length
     : 0;
+  const isTabular = source?.format === "csv" || source?.format === "json";
 
   return (
     <dialog
@@ -304,13 +464,20 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
         const file = event.dataTransfer.files[0];
         if (file) void openFile(file);
       }}
-      className="pointer-events-auto m-auto w-[min(56rem,calc(100vw-2rem))] rounded-2xl border border-white/10 bg-slate-950/85 text-slate-100 shadow-2xl backdrop-blur-xl backdrop:bg-slate-950/50"
+      className="pointer-events-auto m-auto w-[min(60rem,calc(100vw-2rem))] rounded-2xl border border-white/10 bg-slate-950/88 text-slate-100 shadow-2xl backdrop-blur-xl backdrop:bg-slate-950/50"
     >
       <div className="flex max-h-[calc(100dvh-4rem)] flex-col">
         <header className="flex items-center justify-between border-b border-white/10 px-5 py-3">
-          <h2 id="import-title" className="text-sm font-semibold">
-            {t("import.title")}
-          </h2>
+          <div className="flex items-center gap-2.5">
+            <h2 id="import-title" className="text-sm font-semibold">
+              {t("import.title")}
+            </h2>
+            {source && (
+              <span className="rounded-md border border-cyan-300/30 bg-cyan-400/10 px-2 py-0.5 font-mono text-[10px] font-medium text-cyan-200 uppercase">
+                {t("import.formatDetected", { format: source.format.toUpperCase() })}
+              </span>
+            )}
+          </div>
           <button
             type="button"
             data-testid="btn-import-close"
@@ -325,7 +492,7 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
         </header>
 
         <div className="min-h-0 space-y-4 overflow-y-auto px-5 py-4">
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-white/20 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-white/20 px-4 py-3">
             <span
               data-testid="import-source-name"
               className="min-w-0 flex-1 truncate text-xs text-slate-300"
@@ -339,7 +506,7 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
               <input
                 type="file"
                 data-testid="input-import-file"
-                accept=".csv,.json,.jsonl,.ndjson"
+                accept=".csv,.tsv,.json,.jsonl,.ndjson,.nmea,.nma,.log,.txt,.gpx"
                 className="sr-only"
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0];
@@ -352,16 +519,64 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               data-testid="btn-load-sample"
-              onClick={openSample}
+              onClick={openSampleCsv}
               className={SECONDARY_BUTTON}
             >
               {t("import.loadSample")}
             </button>
+            <button
+              type="button"
+              data-testid="btn-load-sample-nmea"
+              onClick={openSampleNmea}
+              className={SECONDARY_BUTTON}
+            >
+              {t("import.loadSampleNmea")}
+            </button>
+            <button
+              type="button"
+              data-testid="btn-load-sample-gpx"
+              onClick={openSampleGpx}
+              className={SECONDARY_BUTTON}
+            >
+              {t("import.loadSampleGpx")}
+            </button>
           </div>
 
-          {report && <IssueList issues={report.issues} />}
+          {readError && (
+            <div
+              role="alert"
+              data-testid="import-error"
+              className="rounded-lg border border-red-400/40 bg-red-500/15 px-3 py-2 text-xs text-red-100"
+            >
+              {readError}
+            </div>
+          )}
 
-          {source && source.headers.length > 0 && (
+          {parsing && (
+            <div
+              role="status"
+              data-testid="import-parsing"
+              className="flex items-center gap-2 rounded-lg border border-cyan-300/25 bg-cyan-400/10 px-3 py-2 text-xs text-cyan-100"
+            >
+              <span
+                aria-hidden="true"
+                className="size-3 animate-spin rounded-full border-2 border-cyan-300/30 border-t-cyan-300 motion-reduce:animate-none"
+              />
+              {t("import.parsing")}
+            </div>
+          )}
+
+          {report && report.issues.length > 0 && <IssueList issues={report.issues} />}
+
+          {source && !isTabular && (
+            <div className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-xs text-slate-300">
+              {t("import.directFormatNote", { format: source.format.toUpperCase() })}
+            </div>
+          )}
+
+          {dataset && <Preview dataset={dataset} />}
+
+          {source && isTabular && source.headers.length > 0 && (
             <>
               <fieldset>
                 <legend className="mb-2 text-xs font-medium text-slate-400">
@@ -374,12 +589,13 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
                       <select
                         data-testid={`unit-${unit}`}
                         value={mapping.units[unit]}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          setParsing(true);
                           setMapping({
                             ...mapping,
                             units: { ...mapping.units, [unit]: event.currentTarget.value },
-                          })
-                        }
+                          });
+                        }}
                         className={`${SELECT} text-slate-50`}
                       >
                         {options.map((option) => (
@@ -392,8 +608,6 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
                   ))}
                 </div>
               </fieldset>
-
-              {dataset && <Preview dataset={dataset} />}
 
               <div className="grid gap-x-6 gap-y-4 md:grid-cols-2">
                 {FIELD_GROUPS.map(({ title, fields }) => (
@@ -408,7 +622,16 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
                           emptyLabel={emptyLabel(field)}
                           headers={source.headers}
                           value={mapping.columns[field]}
-                          onChange={(column) => setMapping(mapColumn(mapping, field, column))}
+                          unitOverride={mapping.columnUnits?.[field]}
+                          unitOptions={fieldUnitOptions(field)}
+                          onChange={(column) => {
+                            setParsing(true);
+                            setMapping(mapColumn(mapping, field, column));
+                          }}
+                          onUnitChange={(unit) => {
+                            setParsing(true);
+                            setMapping(mapColumnUnit(mapping, field, unit));
+                          }}
                         />
                       ))}
                       {title === "import.groupTime" &&
@@ -420,7 +643,10 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
                             emptyLabel={t("import.unmappedPosition")}
                             headers={source.headers}
                             value={mapping[key]}
-                            onChange={(column) => setMapping(mapGeoColumn(mapping, key, column))}
+                            onChange={(column) => {
+                              setParsing(true);
+                              setMapping(mapGeoColumn(mapping, key, column));
+                            }}
                           />
                         ))}
                     </div>
@@ -445,10 +671,10 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             data-testid="btn-import-load"
-            disabled={dataset === null}
+            disabled={dataset === null || parsing}
             onClick={() => {
               if (!dataset) return;
-              loadImported(attachDatasetSeaState(dataset, seaState));
+              loadImported(assignUniqueDatasetId(attachDatasetSeaState(dataset, seaState)));
               onClose();
             }}
             className={`h-9 cursor-pointer rounded-lg bg-slate-100 px-4 text-xs font-semibold whitespace-nowrap text-slate-950 transition-colors hover:bg-white disabled:cursor-default disabled:opacity-40 ${FOCUS_RING}`}

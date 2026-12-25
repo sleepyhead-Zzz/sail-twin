@@ -7,10 +7,9 @@ import {
   type TelemetryDataset,
   type TelemetryDatasetMeta,
   type TelemetryExporter,
-  type TelemetryRecorder,
 } from "@/contracts";
 
-export type { TelemetryExporter, TelemetryRecorder } from "@/contracts";
+export type { TelemetryExporter } from "@/contracts";
 
 function isRecord(value: unknown, size: number): value is Record<string, unknown> {
   return (
@@ -116,23 +115,6 @@ export function buildRecordedDataset(
   } satisfies TelemetryDataset;
   assertRecording(dataset);
   return dataset;
-}
-
-export function createTelemetryRecorder(): TelemetryRecorder {
-  let frames: CanonicalTelemetryFrame[] | null = null;
-  return {
-    start() {
-      frames = [];
-    },
-    append(frame) {
-      frames?.push({ ...frame });
-    },
-    stop() {
-      const dataset = buildRecordedDataset(frames ?? []);
-      frames = null;
-      return dataset;
-    },
-  };
 }
 
 export function exportJson(dataset: TelemetryDataset): string {

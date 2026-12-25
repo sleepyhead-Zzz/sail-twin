@@ -34,7 +34,13 @@ export type MutableTelemetryFrame = Record<TelemetryFieldKey, number> & {
   readonly [writableFrame]: true;
 };
 export type RawTelemetryRecord = Readonly<Record<string, string | number | null | undefined>>;
-export type DatasetSourceKind = "builtin" | "recorded" | "imported-csv" | "imported-json";
+export type DatasetSourceKind =
+  | "builtin"
+  | "recorded"
+  | "imported-csv"
+  | "imported-json"
+  | "imported-nmea"
+  | "imported-gpx";
 
 export interface DatasetSeaState {
   readonly waveHeightM: number;

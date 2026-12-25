@@ -1,4 +1,10 @@
-export type { TelemetryParser } from "@/contracts";
+export type { TelemetryParser, TelemetryStreamPort, VoyageRepository } from "@/contracts";
 export * from "./csvJsonAdapter";
 export * from "./builtinTrack";
 export * from "./recorder";
+export * from "./nmeaAdapter";
+export * from "./gpxAdapter";
+export * from "./workerClient";
+export * from "./storage/indexedDbRepository";
+export * from "./live/simulatedVesselFeed";
+export * from "./live/liveStreamClient";
