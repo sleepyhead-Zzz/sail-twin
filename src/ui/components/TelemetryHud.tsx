@@ -8,6 +8,7 @@ import {
   type CanonicalTelemetryFrame,
   type CollisionEvent,
   type SeaStateParams,
+  type SpeedUnit,
   type TelemetryDataset,
   type TelemetryFieldKey,
 } from "@/contracts";
@@ -20,11 +21,14 @@ import {
   type CollisionChannel,
 } from "@/store";
 import {
-  formatBearing,
+  formatBearingWithRef,
   formatClock,
   formatKnots,
   formatSidedDeg,
   formatSignedDeg,
+  formatSpeed,
+  formatSpeedWithUnit,
+  speedUnitLabel,
 } from "../format";
 import { DerivedBadge } from "./DerivedBadge";
 import { Sparklines } from "./Sparklines";
@@ -123,6 +127,17 @@ export function formatVmgReadout(
   const knots = formatKnots(Math.abs(vmgMps));
   if (Number(knots) === 0) return { knots, direction: "neutral" };
   return { knots, direction: vmgMps > 0 ? "upwind" : "downwind" };
+}
+
+/** Formats velocity made good in the active display speed unit. */
+export function formatVmgInUnit(
+  frame: Pick<CanonicalTelemetryFrame, "vx" | "vz" | "trueWindDirRad">,
+  speedUnit: SpeedUnit,
+): { readonly value: string; readonly direction: VmgDirection } {
+  const vmgMps = computeVmgMps(frame);
+  const value = formatSpeed(Math.abs(vmgMps), speedUnit);
+  if (Number(value) === 0) return { value, direction: "neutral" };
+  return { value, direction: vmgMps > 0 ? "upwind" : "downwind" };
 }
 
 function formatSignedMeters(meters: number): string {
@@ -272,6 +287,7 @@ function WindRow({
   label,
   swatchClass,
   speedMps,
+  speedUnit,
   speedField,
   directionField,
   children,
@@ -279,6 +295,7 @@ function WindRow({
   label: string;
   swatchClass: string;
   speedMps: number;
+  speedUnit: SpeedUnit;
   speedField: TelemetryFieldKey;
   directionField: TelemetryFieldKey;
   children: ReactNode;
@@ -291,8 +308,8 @@ function WindRow({
       </dt>
       <dd className="flex flex-col items-end font-mono text-base leading-5">
         <span>
-          {formatKnots(speedMps)}
-          <Unit>kn</Unit>
+          {formatSpeed(speedMps, speedUnit)}
+          <Unit>{speedUnitLabel(speedUnit)}</Unit>
         </span>
         <DerivedBadge field={speedField} />
       </dd>
@@ -335,6 +352,7 @@ function CollisionNotice({
 }) {
   const { t } = useTranslation();
   const activeCourse = useAppStore((state) => state.activeCourse);
+  const speedUnit = useAppStore((state) => state.speedUnit);
   const { event, totalCount } = snapshot;
   const targetLabel =
     activeCourse.marks.find((mark) => mark.id === event.targetId)?.label ??
@@ -360,7 +378,9 @@ function CollisionNotice({
         <div className="flex items-baseline justify-between gap-2">
           <span className="font-medium text-amber-100">{t(`collisionKind.${event.kind}`)}</span>
           <span className="font-mono text-[11px] tabular-nums text-amber-200">
-            {t("hud.collisionImpact", { speed: formatKnots(event.impactSpeedMps) })}
+            {t("hud.collisionImpact", {
+              speed: formatSpeedWithUnit(event.impactSpeedMps, speedUnit),
+            })}
           </span>
         </div>
         <div className="mt-0.5 flex items-baseline justify-between gap-2 text-[11px] text-amber-200/80">
@@ -389,12 +409,15 @@ export function TelemetryHud() {
   const activeDataset = useAppStore((state) => state.activeDataset);
   const simSeaState = useAppStore((state) => state.seaState);
   const vesselProfileId = useAppStore((state) => state.vesselProfileId);
+  const speedUnit = useAppStore((state) => state.speedUnit);
+  const magneticVariationDeg = useAppStore((state) => state.magneticVariationDeg);
   const seaState = resolveDisplayedSeaState(mode, activeDataset, simSeaState);
   const frame = useThrottledTelemetry(telemetryChannel, 12);
   const { collision, dismiss } = useLatestCollision();
   const showCollision = collision !== null && (mode === "simulation" || mode === "training");
   const heel = formatSidedDeg(frame.rollRad);
-  const vmg = formatVmgReadout(frame);
+  const vmg = formatVmgInUnit(frame, speedUnit);
+  const unitLabel = speedUnitLabel(speedUnit);
   const polar = computePointPolarMetrics(frame, getVesselProfile(vesselProfileId));
   const polarToneClass =
     polar.polarEfficiencyPct === null
@@ -429,17 +452,19 @@ export function TelemetryHud() {
             <div data-testid="hud-speed">
               <FieldLabel label={t("hud.speed")} field="sogMps" />
               <dd className="font-mono text-3xl leading-tight font-medium tabular-nums">
-                {formatKnots(frame.sogMps)}
-                <Unit>kn</Unit>
+                {formatSpeed(frame.sogMps, speedUnit)}
+                <Unit>{unitLabel}</Unit>
               </dd>
               <dd className="font-mono text-xs tabular-nums text-slate-400">
-                {frame.sogMps.toFixed(2)} m/s
+                {speedUnit === "mps"
+                  ? formatSpeedWithUnit(frame.sogMps, "knots")
+                  : `${frame.sogMps.toFixed(2)} m/s`}
               </dd>
             </div>
             <div data-testid="hud-heading">
               <FieldLabel label={t("hud.heading")} field="headingRad" />
               <dd className="font-mono text-2xl leading-tight font-medium tabular-nums">
-                {formatBearing(frame.headingRad)}°
+                {formatBearingWithRef(frame.headingRad, magneticVariationDeg)}
               </dd>
             </div>
           </dl>
@@ -466,8 +491,8 @@ export function TelemetryHud() {
                   {vmg.direction === "upwind" ? "↑" : "↓"}
                 </span>
               )}
-              {vmg.knots}
-              <Unit>kn</Unit>
+              {vmg.value}
+              <Unit>{unitLabel}</Unit>
             </dd>
           </div>
           <div data-testid="hud-polar" className="mt-1 flex items-baseline justify-between">
@@ -475,7 +500,9 @@ export function TelemetryHud() {
             <dd className="flex items-baseline gap-1.5 font-mono text-sm leading-tight font-medium tabular-nums">
               {polar.targetSpeedMps >= 0.25 && (
                 <span className="text-[10px] font-normal text-slate-400">
-                  {t("hud.polarTarget", { speed: formatKnots(polar.targetSpeedMps) })}
+                  {t("hud.polarTarget", {
+                    speed: formatSpeedWithUnit(polar.targetSpeedMps, speedUnit),
+                  })}
                 </span>
               )}
               <span data-testid="hud-polar-value" className={polarToneClass}>
@@ -515,8 +542,9 @@ export function TelemetryHud() {
             directionField="trueWindDirRad"
             swatchClass="bg-amber-500"
             speedMps={frame.trueWindSpeedMps}
+            speedUnit={speedUnit}
           >
-            {formatBearing(frame.trueWindDirRad)}°
+            {formatBearingWithRef(frame.trueWindDirRad, magneticVariationDeg)}
           </WindRow>
           <WindRow
             label={t("hud.apparentWind")}
@@ -524,6 +552,7 @@ export function TelemetryHud() {
             directionField="apparentWindAngleRad"
             swatchClass="bg-sky-400"
             speedMps={frame.apparentWindSpeedMps}
+            speedUnit={speedUnit}
           >
             <SidedAngle rad={frame.apparentWindAngleRad} fractionDigits={0} />
           </WindRow>
@@ -546,7 +575,7 @@ export function TelemetryHud() {
               <DerivedBadge field="waveHeightM" />
             </dd>
             <dd className="flex flex-col items-end font-mono text-base leading-5">
-              <span>{formatBearing(seaState.waveDirRad)}°</span>
+              <span>{formatBearingWithRef(seaState.waveDirRad, magneticVariationDeg)}</span>
               <span className="font-mono text-[10px] leading-tight text-slate-400">
                 {seaState.wavePeriodSec.toFixed(1)} s
               </span>

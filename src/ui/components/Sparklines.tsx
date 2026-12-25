@@ -1,7 +1,12 @@
 import { useTranslation } from "react-i18next";
-import { MPS_TO_KNOTS, RAD_TO_DEG, type CanonicalTelemetryFrame } from "@/contracts";
-import { telemetryChannel } from "@/store";
-import { formatKnots, formatSidedDeg, formatSignedDeg } from "../format";
+import { RAD_TO_DEG, type CanonicalTelemetryFrame } from "@/contracts";
+import { telemetryChannel, useAppStore } from "@/store";
+import {
+  convertSpeedFromMps,
+  formatSidedDeg,
+  formatSignedDeg,
+  formatSpeedWithUnit,
+} from "../format";
 
 const MAX_POINTS = 64;
 /** Short histories enter from the right edge instead of being stretched to the full width. */
@@ -110,10 +115,11 @@ function Trend({
 /** Redrawn by its parent's throttled telemetry tick, so curves and readings stay in step. */
 export function Sparklines({ frame }: { frame: CanonicalTelemetryFrame }) {
   const { t } = useTranslation();
+  const speedUnit = useAppStore((state) => state.speedUnit);
   const { magnitude, side } = formatSidedDeg(frame.rollRad);
   const samples = readTrend();
   const times = samples.map(({ timestampSec }) => timestampSec);
-  const speed = samples.map(({ sogMps }) => sogMps * MPS_TO_KNOTS);
+  const speed = samples.map(({ sogMps }) => convertSpeedFromMps(sogMps, speedUnit));
   const heel = samples.map(({ rollRad }) => rollRad * RAD_TO_DEG);
   const pitch = samples.map(({ pitchRad }) => pitchRad * RAD_TO_DEG);
   return (
@@ -121,7 +127,7 @@ export function Sparklines({ frame }: { frame: CanonicalTelemetryFrame }) {
       <Trend
         id="sog"
         label={t("hud.trendSpeed")}
-        valueText={`${formatKnots(frame.sogMps)} kn`}
+        valueText={formatSpeedWithUnit(frame.sogMps, speedUnit)}
         times={times}
         values={speed}
         scale={speedScale(speed)}

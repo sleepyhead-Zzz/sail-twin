@@ -1,4 +1,10 @@
-import { DEG_TO_RAD, type CanonicalTelemetryFrame, type SeaStateParams } from "@/contracts";
+import {
+  DEG_TO_RAD,
+  type CanonicalTelemetryFrame,
+  type CollisionKind,
+  type SeaStateParams,
+  type WeatherPresetId,
+} from "@/contracts";
 
 /** Matches the visual luff zone in sailShader.ts (36° onset to 14° full luff). */
 const LUFF_ONSET_RAD = 36 * DEG_TO_RAD;
@@ -10,6 +16,8 @@ const WIND_MAX_GAIN = 0.38;
 const SWELL_MAX_GAIN = 0.46;
 const WAKE_MAX_GAIN = 0.3;
 const LUFF_MAX_GAIN = 0.28;
+const RAIN_BASE_GAIN = 0.22;
+const RAIN_WIND_GAIN = 0.14;
 
 export interface OceanAudioMix {
   masterGain: number;
@@ -22,6 +30,22 @@ export interface OceanAudioMix {
   luffGain: number;
   luffFreqHz: number;
   luffRateHz: number;
+  rainGain: number;
+  rainFreqHz: number;
+}
+
+export interface OceanAudioMixOptions {
+  /** Master volume multiplier in [0, 1] (default 1). */
+  readonly volume?: number;
+  /** Active weather preset driving squall rain ambience. */
+  readonly weatherPreset?: WeatherPresetId;
+}
+
+export interface CollisionThudParams {
+  readonly gain: number;
+  readonly startFreqHz: number;
+  readonly endFreqHz: number;
+  readonly durationSec: number;
 }
 
 export function createSilentOceanAudioMix(): OceanAudioMix {
@@ -36,6 +60,8 @@ export function createSilentOceanAudioMix(): OceanAudioMix {
     luffGain: 0,
     luffFreqHz: 140,
     luffRateHz: 4.5,
+    rainGain: 0,
+    rainFreqHz: 2600,
   };
 }
 
@@ -48,20 +74,39 @@ function smoothstep01(t: number): number {
   return x * x * (3 - 2 * x);
 }
 
+/** Synthesizes damped low-frequency hull/buoy/dock impact thud envelope parameters. */
+export function computeCollisionThudParams(
+  kind: CollisionKind,
+  impactSpeedMps: number,
+  volume = 1,
+): CollisionThudParams {
+  const speedNorm = clamp01(Math.max(0, impactSpeedMps) / 7);
+  const vol = clamp01(volume);
+  const baseGain = kind === "breakwater" || kind === "dock" ? 0.55 : kind === "buoy" ? 0.42 : 0.22;
+  const gain = clamp01(baseGain * (0.35 + 0.65 * speedNorm) * vol);
+  const startFreqHz = kind === "buoy" ? 135 : kind === "boundary" ? 180 : 95;
+  const endFreqHz = kind === "buoy" ? 48 : kind === "boundary" ? 90 : 34;
+  const durationSec = kind === "breakwater" || kind === "dock" ? 0.32 : 0.22;
+  return { gain, startFreqHz, endFreqHz, durationSec };
+}
+
 /**
- * Pure four-layer acoustic mix for the procedural ocean soundscape:
+ * Pure five-layer acoustic mix for the procedural ocean soundscape:
  *  1) Wind rush (apparent wind speed -> bandpass pink noise)
  *  2) Ocean swell / surf (sea state + live heave -> lowpass brown-weighted noise)
  *  3) Bow water / wake hiss (SOG + bow pitch plunge -> highpass spray noise)
  *  4) Sail luffing flutter (head-to-wind zone -> LFO-modulated resonant noise)
+ *  5) Squall rain ambience (bandpass rain sheen active in `"squall"` weather)
  */
 export function computeOceanAudioMix(
   frame: CanonicalTelemetryFrame,
   seaState: SeaStateParams,
   active: boolean,
   out: OceanAudioMix = createSilentOceanAudioMix(),
+  options?: OceanAudioMixOptions,
 ): OceanAudioMix {
-  if (!active) {
+  const volume = clamp01(options?.volume ?? 1);
+  if (!active || volume === 0) {
     out.masterGain = 0;
     out.windGain = 0;
     out.windFreqHz = 260;
@@ -72,6 +117,8 @@ export function computeOceanAudioMix(
     out.luffGain = 0;
     out.luffFreqHz = 140;
     out.luffRateHz = 4.5;
+    out.rainGain = 0;
+    out.rainFreqHz = 2600;
     return out;
   }
 
@@ -106,7 +153,11 @@ export function computeOceanAudioMix(
   const luffFreqHz = 140 + 180 * luffWindFactor;
   const luffRateHz = 4.5 + 7.5 * luffWindFactor;
 
-  out.masterGain = MASTER_ACTIVE_GAIN;
+  const isSquall = options?.weatherPreset === "squall";
+  const rainGain = isSquall ? RAIN_BASE_GAIN + RAIN_WIND_GAIN * windNorm : 0;
+  const rainFreqHz = isSquall ? 2400 + 1400 * windNorm : 2600;
+
+  out.masterGain = MASTER_ACTIVE_GAIN * volume;
   out.windGain = windGain;
   out.windFreqHz = windFreqHz;
   out.swellGain = swellGain;
@@ -116,5 +167,7 @@ export function computeOceanAudioMix(
   out.luffGain = luffGain;
   out.luffFreqHz = luffFreqHz;
   out.luffRateHz = luffRateHz;
+  out.rainGain = rainGain;
+  out.rainFreqHz = rainFreqHz;
   return out;
 }

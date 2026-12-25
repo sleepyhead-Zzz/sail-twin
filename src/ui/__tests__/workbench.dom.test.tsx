@@ -1,0 +1,516 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { I18nextProvider } from "react-i18next";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getDefaultVoyageRepository } from "@/adapters";
+import {
+  DEFAULT_PERSISTED_SETTINGS,
+  DEG_TO_RAD,
+  createDefaultFieldProvenance,
+  createNeutralTelemetryFrame,
+  type TelemetryDataset,
+} from "@/contracts";
+import { getCoursePreset } from "@/domain";
+import { collisionChannel, telemetryChannel, useAppStore } from "@/store";
+import { HudRoot } from "../HudRoot";
+import { ImportModal } from "../components/ImportModal";
+import { ScorecardModal } from "../components/ScorecardModal";
+import { TelemetryHud } from "../components/TelemetryHud";
+import { TimelineBar } from "../components/TimelineBar";
+import { TrainingMissionPanel } from "../components/TrainingMissionPanel";
+import { i18next } from "../i18n";
+import { SETTINGS_STORAGE_KEY } from "../settingsPersistence";
+import { trainingController } from "../trainingController";
+
+function renderWithI18n(ui: React.ReactElement) {
+  return render(<I18nextProvider i18n={i18next}>{ui}</I18nextProvider>);
+}
+
+function makeTestDataset(overrides?: {
+  id?: string;
+  derivedSog?: boolean;
+  durationSec?: number;
+}): TelemetryDataset {
+  const durationSec = overrides?.durationSec ?? 60;
+  const prov = createDefaultFieldProvenance("measured");
+  const fieldProvenance = overrides?.derivedSog
+    ? { ...prov, sogMps: "derived" as const, vx: "derived" as const, vz: "derived" as const }
+    : prov;
+
+  const f0 = createNeutralTelemetryFrame();
+  f0.timestampSec = 0;
+  f0.sogMps = 5.0;
+  f0.headingRad = 45 * DEG_TO_RAD;
+  f0.trueWindSpeedMps = 8.0;
+  f0.trueWindDirRad = 90 * DEG_TO_RAD;
+
+  const f1 = createNeutralTelemetryFrame();
+  f1.timestampSec = durationSec;
+  f1.sogMps = 5.5;
+  f1.headingRad = 45 * DEG_TO_RAD;
+  f1.trueWindSpeedMps = 8.0;
+  f1.trueWindDirRad = 90 * DEG_TO_RAD;
+
+  return {
+    meta: {
+      id: overrides?.id ?? "test-track-dom",
+      name: "DOM Test Track",
+      source: "builtin",
+      durationSec,
+      frameCount: 2,
+      originGeo: null,
+    },
+    fieldProvenance,
+    frames: [f0, f1],
+  };
+}
+
+function resetWorkbenchState() {
+  trainingController.reset();
+  telemetryChannel.reset();
+  collisionChannel.reset();
+  window.localStorage.clear();
+
+  const ds = makeTestDataset();
+  useAppStore.setState((state) => ({
+    ...state,
+    mode: "replay",
+    builtinDataset: ds,
+    activeDataset: ds,
+    datasetRegistry: [ds],
+    comparisonTracks: [],
+    ghostDatasetId: null,
+    cameraPreset: "chase",
+    layers: { track: true, windVectors: true, laylines: false, courseOverlay: true, hud: true },
+    playback: {
+      isPlaying: false,
+      timeSec: 10,
+      durationSec: ds.meta.durationSec,
+      speed: 1,
+      loop: false,
+      seekGeneration: 0,
+    },
+    audioEnabled: false,
+    audioStatus: "muted",
+    presentationMode: false,
+    settingsModalOpen: false,
+    shortcutHelpOpen: false,
+    analyticsDrawerOpen: false,
+    tacticalChartOpen: false,
+    voyageLibraryOpen: false,
+    courseEditorOpen: false,
+    trainingPanelOpen: false,
+    scorecardModalOpen: false,
+    activeScorecard: null,
+    activeMissionId: null,
+    missionStatus: "idle",
+    scorecardHistory: [],
+    gamepadConnected: false,
+    gamepadName: null,
+    ...DEFAULT_PERSISTED_SETTINGS,
+  }));
+}
+
+beforeEach(async () => {
+  await i18next.changeLanguage("en");
+  resetWorkbenchState();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("SettingsModal + localStorage persistence", () => {
+  it("updates store and persists speed unit, magnetic variation, weather, quality, and volume to localStorage", async () => {
+    renderWithI18n(<HudRoot />);
+
+    fireEvent.click(screen.getByTestId("btn-open-settings"));
+    expect(screen.getByTestId("settings-modal")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("btn-setting-speed-kmh"));
+    fireEvent.click(screen.getByTestId("btn-setting-weather-dusk"));
+    fireEvent.click(screen.getByTestId("btn-setting-quality-low"));
+    fireEvent.change(screen.getByTestId("slider-setting-volume"), { target: { value: "0.4" } });
+    fireEvent.change(screen.getByTestId("slider-setting-magvar"), { target: { value: "12" } });
+
+    const store = useAppStore.getState();
+    expect(store.speedUnit).toBe("kmh");
+    expect(store.weatherPreset).toBe("dusk");
+    expect(store.graphicsQuality).toBe("low");
+    expect(store.audioVolume).toBeCloseTo(0.4, 5);
+    expect(store.magneticVariationDeg).toBe(12);
+
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    expect(raw).not.toBeNull();
+    const persisted = JSON.parse(raw!) as Record<string, unknown>;
+    expect(persisted).toMatchObject({
+      speedUnit: "kmh",
+      weatherPreset: "dusk",
+      graphicsQuality: "low",
+      audioVolume: 0.4,
+      magneticVariationDeg: 12,
+    });
+
+    // Reflects real audioStatus blocked warning inside SettingsModal & header button.
+    useAppStore.getState().setAudioStatus("blocked");
+    await waitFor(() => {
+      const statusEl = screen.getByTestId("setting-audio-status");
+      expect(statusEl.getAttribute("data-audio-status")).toBe("blocked");
+      expect(statusEl.textContent).toContain("Blocked");
+    });
+    expect(screen.getByTestId("btn-toggle-audio").getAttribute("data-audio-status")).toBe(
+      "blocked",
+    );
+
+    // Seed a persisted scorecard and custom course, then verify Clear Local Data deletes them too.
+    const repo = getDefaultVoyageRepository();
+    const customCourse = {
+      ...getCoursePreset("windward-leeward"),
+      id: "custom-clear-test",
+      name: "Clear Test Course",
+      presetId: "custom" as const,
+    };
+    await repo.saveCourse(customCourse);
+    await repo.saveScorecard({
+      id: "sc-clear-test",
+      missionId: "tack-drill",
+      courseId: customCourse.id,
+      vesselProfileId: "trainer-7m",
+      completedAtMs: 1000,
+      durationSec: 1,
+      distanceM: 0,
+      completionStatus: "incomplete",
+      baseScore: 40,
+      totalPenaltyPoints: 0,
+      totalScore: 40,
+      grade: "Incomplete",
+      meanPolarEfficiencyPct: null,
+      validPolarRatio: 0,
+      maxAbsRollRad: 0,
+      dimensions: [],
+      objectives: [],
+      penalties: [],
+    });
+    expect((await repo.listCourses()).length).toBeGreaterThan(0);
+    expect((await repo.listScorecards()).length).toBeGreaterThan(0);
+
+    // Clear saved voyages & reset settings removes persisted localStorage, scorecards, and courses.
+    fireEvent.click(screen.getByTestId("btn-setting-clear-data"));
+    await waitFor(async () => {
+      expect(useAppStore.getState().speedUnit).toBe("knots");
+      expect(useAppStore.getState().weatherPreset).toBe("golden");
+      expect(useAppStore.getState().magneticVariationDeg).toBe(0);
+      expect(await repo.listScorecards()).toEqual([]);
+      expect(await repo.listCourses()).toEqual([]);
+    });
+    expect(window.localStorage.getItem(SETTINGS_STORAGE_KEY)).toBeNull();
+  });
+
+  it("hydrates persisted settings from localStorage on mount and applies speedUnit + magnetic variation in TelemetryHud", async () => {
+    window.localStorage.setItem(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({
+        speedUnit: "mps",
+        magneticVariationDeg: 10,
+        graphicsQuality: "high",
+        audioVolume: 0.25,
+        weatherPreset: "squall",
+      }),
+    );
+
+    const frame = createNeutralTelemetryFrame();
+    frame.sogMps = 5.0;
+    frame.headingRad = 45 * DEG_TO_RAD;
+    telemetryChannel.publishFrame(frame);
+
+    renderWithI18n(<HudRoot />);
+
+    await waitFor(() => {
+      const state = useAppStore.getState();
+      expect(state.speedUnit).toBe("mps");
+      expect(state.magneticVariationDeg).toBe(10);
+      expect(state.weatherPreset).toBe("squall");
+      expect(state.audioVolume).toBeCloseTo(0.25, 5);
+    });
+
+    // 45°T with +10°E variation -> 035°M
+    expect(screen.getByTestId("hud-heading").textContent).toContain("035°M");
+    expect(screen.getByTestId("hud-speed").textContent).toContain("5.0m/s");
+  });
+});
+
+describe("TimelineBar DOM interactions", () => {
+  it("toggles Play/Pause, Loop, speed, and scrubs playback position via seekPlayback", () => {
+    renderWithI18n(<TimelineBar />);
+
+    const playBtn = screen.getByTestId("btn-play-pause");
+    fireEvent.click(playBtn);
+    expect(useAppStore.getState().playback.isPlaying).toBe(true);
+
+    fireEvent.click(playBtn);
+    expect(useAppStore.getState().playback.isPlaying).toBe(false);
+
+    const loopBtn = screen.getByTestId("btn-toggle-loop");
+    expect(loopBtn.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(loopBtn);
+    expect(useAppStore.getState().playback.loop).toBe(true);
+    expect(loopBtn.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(screen.getByTestId("btn-speed-2"));
+    expect(useAppStore.getState().playback.speed).toBe(2);
+
+    const genBefore = useAppStore.getState().playback.seekGeneration;
+    const scrubber = screen.getByTestId("timeline-scrubber");
+    fireEvent.change(scrubber, { target: { value: "42.5" } });
+    expect(useAppStore.getState().playback.timeSec).toBeCloseTo(42.5, 5);
+    expect(useAppStore.getState().playback.seekGeneration).toBe(genBefore + 1);
+  });
+});
+
+describe("ImportModal DOM interactions", () => {
+  it("loads Sample CSV, Sample NMEA, and Sample GPX with preview, then loads GPX into Replay", async () => {
+    const onClose = vi.fn();
+    renderWithI18n(<ImportModal onClose={onClose} />);
+
+    // Sample CSV
+    fireEvent.click(screen.getByTestId("btn-load-sample"));
+    await waitFor(() => {
+      expect(screen.getByTestId("import-source-name").textContent).toBe("sample-voyage.csv");
+      expect(screen.getByTestId("import-preview")).toBeTruthy();
+      expect((screen.getByTestId("btn-import-load") as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    // Sample NMEA
+    fireEvent.click(screen.getByTestId("btn-load-sample-nmea"));
+    await waitFor(() => {
+      expect(screen.getByTestId("import-source-name").textContent).toBe("sample-coastal.nmea");
+      expect(screen.getByTestId("import-preview")).toBeTruthy();
+      expect((screen.getByTestId("btn-import-load") as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    // Sample GPX + Load into Replay
+    fireEvent.click(screen.getByTestId("btn-load-sample-gpx"));
+    await waitFor(() => {
+      expect(screen.getByTestId("import-source-name").textContent).toBe("sample-coastal.gpx");
+      expect(screen.getByTestId("import-preview")).toBeTruthy();
+      expect((screen.getByTestId("btn-import-load") as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    fireEvent.click(screen.getByTestId("btn-import-load"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const active = useAppStore.getState().activeDataset;
+    expect(active).not.toBeNull();
+    expect(active!.meta.source).toBe("imported-gpx");
+    expect(active!.frames.length).toBeGreaterThan(0);
+    expect(useAppStore.getState().mode).toBe("replay");
+  });
+});
+
+describe("TrainingMissionPanel + ScorecardModal DOM interactions", () => {
+  it("starts a mission, renders live objectives, finishes early, and opens Incomplete ScorecardModal with 5 dimensions", async () => {
+    useAppStore.getState().setTrainingPanelOpen(true);
+    renderWithI18n(
+      <>
+        <TrainingMissionPanel />
+        <ScorecardModal />
+      </>,
+    );
+
+    expect(screen.getByTestId("training-mission-hall")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("btn-start-mission-tack-drill"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("training-mission-hud")).toBeTruthy();
+      expect(screen.getByTestId("training-objectives")).toBeTruthy();
+    });
+    expect(useAppStore.getState().mode).toBe("training");
+    expect(useAppStore.getState().activeMissionId).toBe("tack-drill");
+
+    fireEvent.click(screen.getByTestId("btn-finish-mission"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("scorecard-modal")).toBeTruthy();
+    });
+
+    expect(screen.getByTestId("scorecard-status").textContent).toContain("Incomplete");
+    const totalScore = Number.parseFloat(
+      screen.getByTestId("scorecard-total-score").textContent ?? "100",
+    );
+    expect(totalScore).toBeLessThanOrEqual(59.9);
+
+    const modalText = screen.getByTestId("scorecard-modal").textContent ?? "";
+    expect(modalText).toContain("Course Completion");
+    expect(modalText).toContain("Polar Efficiency");
+    expect(modalText).toContain("VMG & Pacing");
+    expect(modalText).toContain("Safety & Heel Control");
+    expect(modalText).toContain("Maneuver Quality");
+  });
+});
+
+describe("useWorkbenchShortcuts + ShortcutHelpModal + Presentation Mode", () => {
+  it("handles P/Esc presentation toggle, 1-4 cameras, ? help modal, Replay-only Space/[/], and ignores focused inputs", async () => {
+    renderWithI18n(<HudRoot />);
+
+    // Enter Presentation Mode with P
+    fireEvent.keyDown(window, { key: "p" });
+    await waitFor(() => {
+      expect(screen.getByTestId("presentation-watermark")).toBeTruthy();
+      expect(screen.getByTestId("btn-exit-presentation")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("hud-panel")).toBeNull();
+
+    // Exit Presentation Mode with Escape
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.getByTestId("hud-panel")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("presentation-watermark")).toBeNull();
+
+    // Camera presets 1-4
+    fireEvent.keyDown(window, { key: "2" });
+    expect(useAppStore.getState().cameraPreset).toBe("stern");
+    fireEvent.keyDown(window, { key: "3" });
+    expect(useAppStore.getState().cameraPreset).toBe("cockpit");
+    fireEvent.keyDown(window, { key: "4" });
+    expect(useAppStore.getState().cameraPreset).toBe("overview");
+    fireEvent.keyDown(window, { key: "1" });
+    expect(useAppStore.getState().cameraPreset).toBe("chase");
+
+    // Panel/audio toggles H, T, G, M
+    fireEvent.keyDown(window, { key: "h" });
+    expect(useAppStore.getState().layers.hud).toBe(false);
+    fireEvent.keyDown(window, { key: "h" });
+    expect(useAppStore.getState().layers.hud).toBe(true);
+    fireEvent.keyDown(window, { key: "t" });
+    expect(useAppStore.getState().tacticalChartOpen).toBe(true);
+    fireEvent.keyDown(window, { key: "g" });
+    expect(useAppStore.getState().analyticsDrawerOpen).toBe(true);
+    fireEvent.keyDown(window, { key: "m" });
+    expect(useAppStore.getState().audioEnabled).toBe(true);
+
+    // Shortcut help modal with ? and close with Escape
+    fireEvent.keyDown(window, { key: "?" });
+    await waitFor(() => {
+      expect(screen.getByTestId("shortcut-help-modal")).toBeTruthy();
+    });
+    // Background shortcuts are suppressed while dialog is open
+    fireEvent.keyDown(window, { key: "2" });
+    expect(useAppStore.getState().cameraPreset).toBe("chase");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByTestId("shortcut-help-modal")).toBeNull();
+    });
+
+    // Replay-only Space toggles Play/Pause and [ / ] step ±1s
+    fireEvent.keyDown(window, { key: " ", code: "Space" });
+    expect(useAppStore.getState().playback.isPlaying).toBe(true);
+    fireEvent.keyDown(window, { key: " ", code: "Space" });
+    expect(useAppStore.getState().playback.isPlaying).toBe(false);
+
+    // Space on a focused <button> or role="switch" MUST NOT hijack Tab+Space activation
+    const btn = document.createElement("button");
+    document.body.appendChild(btn);
+    btn.focus();
+    const btnSpaceEv = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    btn.dispatchEvent(btnSpaceEv);
+    expect(btnSpaceEv.defaultPrevented).toBe(false);
+    expect(useAppStore.getState().playback.isPlaying).toBe(false);
+    document.body.removeChild(btn);
+
+    const switchEl = document.createElement("div");
+    switchEl.setAttribute("role", "switch");
+    switchEl.tabIndex = 0;
+    document.body.appendChild(switchEl);
+    switchEl.focus();
+    const switchSpaceEv = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    switchEl.dispatchEvent(switchSpaceEv);
+    expect(switchSpaceEv.defaultPrevented).toBe(false);
+    expect(useAppStore.getState().playback.isPlaying).toBe(false);
+    document.body.removeChild(switchEl);
+
+    useAppStore.getState().seekPlayback(20);
+    fireEvent.keyDown(window, { key: "]" });
+    expect(useAppStore.getState().playback.timeSec).toBeCloseTo(21, 5);
+    fireEvent.keyDown(window, { key: "[" });
+    expect(useAppStore.getState().playback.timeSec).toBeCloseTo(20, 5);
+
+    // In Simulation mode, Space MUST NOT hijack Play/Pause (reserved for rudder center)
+    useAppStore.getState().setMode("simulation");
+    fireEvent.keyDown(window, { key: " ", code: "Space" });
+    expect(useAppStore.getState().playback.isPlaying).toBe(false);
+
+    // Shortcuts dispatched inside a focused <input> MUST be ignored
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.focus();
+    fireEvent.keyDown(input, { key: "p" });
+    fireEvent.keyDown(input, { key: "?" });
+    fireEvent.keyDown(input, { key: "3" });
+    expect(useAppStore.getState().presentationMode).toBe(false);
+    expect(useAppStore.getState().shortcutHelpOpen).toBe(false);
+    expect(useAppStore.getState().cameraPreset).toBe("chase");
+    document.body.removeChild(input);
+  });
+
+  it("keeps the 12Hz training mission ticker running while in Presentation Mode", async () => {
+    const tickSpy = vi.spyOn(trainingController, "tickMission");
+    renderWithI18n(<HudRoot />);
+
+    trainingController.startMission("tack-drill", { useCoachGhost: false });
+    fireEvent.keyDown(window, { key: "p" });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("presentation-watermark")).toBeTruthy();
+      expect(screen.queryByTestId("training-mission-hud")).toBeNull();
+    });
+
+    tickSpy.mockClear();
+    await waitFor(
+      () => {
+        expect(tickSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+      },
+      { timeout: 1000 },
+    );
+  });
+});
+
+describe("DerivedBadge keyboard & click accessibility", () => {
+  it("reveals the provenance formula popover on keyboard focus and toggles on click", () => {
+    const derivedDs = makeTestDataset({ derivedSog: true });
+    useAppStore.setState({ mode: "replay", activeDataset: derivedDs });
+
+    renderWithI18n(<TelemetryHud />);
+
+    const badge = screen.getByTestId("badge-derived-sogMps");
+    expect(badge.tagName).toBe("BUTTON");
+    expect(screen.queryByTestId("tooltip-derived-sogMps")).toBeNull();
+
+    // Keyboard focus opens tooltip with formula
+    fireEvent.focus(badge);
+    const tooltip = screen.getByTestId("tooltip-derived-sogMps");
+    expect(tooltip.getAttribute("role")).toBe("tooltip");
+    expect(tooltip.textContent).toContain("hypot(vx, vz)");
+
+    // Blur dismisses tooltip
+    fireEvent.blur(badge);
+    expect(screen.queryByTestId("tooltip-derived-sogMps")).toBeNull();
+
+    // Touch / click toggles pinned tooltip
+    fireEvent.click(badge);
+    expect(screen.getByTestId("tooltip-derived-sogMps").textContent).toContain("hypot(vx, vz)");
+    fireEvent.click(badge);
+    expect(screen.queryByTestId("tooltip-derived-sogMps")).toBeNull();
+  });
+});

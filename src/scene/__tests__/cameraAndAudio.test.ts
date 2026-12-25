@@ -5,7 +5,12 @@ import {
   createNeutralTelemetryFrame,
   type SeaStateParams,
 } from "@/contracts";
-import { computeOceanAudioMix, createSilentOceanAudioMix } from "../audio/audioMix";
+import { resolveAudioStatus } from "../audio/OceanAudio";
+import {
+  computeCollisionThudParams,
+  computeOceanAudioMix,
+  createSilentOceanAudioMix,
+} from "../audio/audioMix";
 import {
   CAMERA_WAVE_CLEARANCE_M,
   COCKPIT_MAX_ROLL_RAD,
@@ -290,5 +295,53 @@ describe("computeOceanAudioMix", () => {
     expect(returned).toBe(out);
     expect(out.masterGain).toBeGreaterThan(0);
     expect(out.windGain).toBeGreaterThan(0);
+  });
+
+  it("scales masterGain by audioVolume and enables rain ambience strictly in squall weather", () => {
+    const frame = createNeutralTelemetryFrame({ apparentWindSpeedMps: 12, sogMps: 5 });
+    const full = computeOceanAudioMix(frame, DEFAULT_SEA_STATE, true, undefined, {
+      volume: 1,
+      weatherPreset: "golden",
+    });
+    const half = computeOceanAudioMix(frame, DEFAULT_SEA_STATE, true, undefined, {
+      volume: 0.5,
+      weatherPreset: "golden",
+    });
+    const mutedVol = computeOceanAudioMix(frame, DEFAULT_SEA_STATE, true, undefined, {
+      volume: 0,
+      weatherPreset: "squall",
+    });
+    const squall = computeOceanAudioMix(frame, DEFAULT_SEA_STATE, true, undefined, {
+      volume: 0.8,
+      weatherPreset: "squall",
+    });
+
+    expect(half.masterGain).toBeCloseTo(full.masterGain * 0.5, 10);
+    expect(mutedVol.masterGain).toBe(0);
+    expect(mutedVol.rainGain).toBe(0);
+    expect(full.rainGain).toBe(0);
+    expect(squall.rainGain).toBeGreaterThan(0.2);
+    expect(squall.rainFreqHz).toBeGreaterThan(2400);
+  });
+
+  it("computes stronger low-frequency collision thuds for dock/breakwater vs buoy and scales with impact speed", () => {
+    const gentleBuoy = computeCollisionThudParams("buoy", 1.0, 1);
+    const hardBuoy = computeCollisionThudParams("buoy", 6.0, 1);
+    const hardWall = computeCollisionThudParams("breakwater", 6.0, 1);
+    const muted = computeCollisionThudParams("dock", 6.0, 0);
+
+    expect(hardBuoy.gain).toBeGreaterThan(gentleBuoy.gain);
+    expect(hardWall.gain).toBeGreaterThan(hardBuoy.gain);
+    expect(hardWall.startFreqHz).toBeLessThan(hardBuoy.startFreqHz);
+    expect(muted.gain).toBe(0);
+  });
+
+  it("maps Web Audio states accurately to muted, unsupported, blocked, and active AudioStatus", () => {
+    expect(resolveAudioStatus(false, true, "running", false)).toBe("muted");
+    expect(resolveAudioStatus(false, false, null, false)).toBe("muted");
+    expect(resolveAudioStatus(true, false, null, false)).toBe("unsupported");
+    expect(resolveAudioStatus(true, true, "suspended", true)).toBe("blocked");
+    expect(resolveAudioStatus(true, true, "suspended", false)).toBe("blocked");
+    expect(resolveAudioStatus(true, true, "running", false)).toBe("active");
   });
 });

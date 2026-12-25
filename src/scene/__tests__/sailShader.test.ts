@@ -2,13 +2,17 @@ import { describe, expect, it } from "vitest";
 import { Vector3 } from "three";
 import { DEG_TO_RAD, createNeutralTelemetryFrame } from "@/contracts";
 import { createWindModel } from "@/domain";
+import { getVesselLivery } from "../boat/glbMaterials";
 import { PROCEDURAL_RIG, createGlbRig, createSailGeometry } from "../boat/sailGeometry";
 import {
   LUFF_ONSET_RAD,
   SAIL_SHAPE_GLSL,
   assembleSailUniforms,
   computeSailVisualState,
+  createIndependentRigSailMotion,
   createSailUniforms,
+  getReefHoistScale,
+  updateRigSailUniforms,
 } from "../boat/sailShader";
 
 const SETTLED = Number.POSITIVE_INFINITY;
@@ -234,5 +238,116 @@ describe("rig layout", () => {
         expect(tangents.getY(i)).toBeCloseTo(acrossChord, 4);
       }
     }
+  });
+});
+
+describe("independent main/jib trim, reefing, and vessel liveries", () => {
+  it("changes main uCamber and uLuff when manually trimming main 10° -> 70° without affecting jib uniforms", () => {
+    const mainUniformsTight = createSailUniforms();
+    const jibUniformsTight = createSailUniforms();
+    const motionTight = createIndependentRigSailMotion();
+
+    // Starboard beam reach (AWA = +70°, AWS = 9 m/s), jib fixed at -25°, main tight (-10°).
+    const tightFrame = createNeutralTelemetryFrame({
+      timestampSec: 5,
+      apparentWindAngleRad: 70 * DEG_TO_RAD,
+      apparentWindSpeedMps: 9,
+      mainSailAngleRad: -10 * DEG_TO_RAD,
+      jibSailAngleRad: -25 * DEG_TO_RAD,
+    });
+    updateRigSailUniforms(
+      tightFrame,
+      0.56,
+      motionTight,
+      mainUniformsTight,
+      jibUniformsTight,
+      SETTLED,
+    );
+
+    const mainUniformsLoose = createSailUniforms();
+    const jibUniformsLoose = createSailUniforms();
+    const motionLoose = createIndependentRigSailMotion();
+
+    // Same AWA & jib (-25°), but main eased all the way out to -70° (aligned with AWA -> luffing!).
+    const looseFrame = createNeutralTelemetryFrame({
+      timestampSec: 5,
+      apparentWindAngleRad: 70 * DEG_TO_RAD,
+      apparentWindSpeedMps: 9,
+      mainSailAngleRad: -70 * DEG_TO_RAD,
+      jibSailAngleRad: -25 * DEG_TO_RAD,
+    });
+    updateRigSailUniforms(
+      looseFrame,
+      0.56,
+      motionLoose,
+      mainUniformsLoose,
+      jibUniformsLoose,
+      SETTLED,
+    );
+
+    // Counterexample guard (§6.2): manual main trim MUST materially change main uCamber & uLuff.
+    expect(mainUniformsTight.uCamber.value).not.toBeCloseTo(mainUniformsLoose.uCamber.value, 2);
+    expect(Math.abs(mainUniformsTight.uCamber.value)).toBeGreaterThan(
+      Math.abs(mainUniformsLoose.uCamber.value) + 0.3,
+    );
+    expect(mainUniformsLoose.uLuff.value).toBeGreaterThan(mainUniformsTight.uLuff.value + 0.4);
+
+    // Jib uniforms must remain strictly independent of main trim changes.
+    expect(jibUniformsLoose.uCamber.value).toBeCloseTo(jibUniformsTight.uCamber.value, 10);
+    expect(jibUniformsLoose.uLuff.value).toBeCloseTo(jibUniformsTight.uLuff.value, 10);
+  });
+
+  it("changes jib uniforms independently of main trim", () => {
+    const mainA = createSailUniforms();
+    const jibA = createSailUniforms();
+    const mainB = createSailUniforms();
+    const jibB = createSailUniforms();
+
+    const base = {
+      timestampSec: 12,
+      apparentWindAngleRad: 65 * DEG_TO_RAD,
+      apparentWindSpeedMps: 8,
+      mainSailAngleRad: -20 * DEG_TO_RAD,
+    };
+    updateRigSailUniforms(
+      createNeutralTelemetryFrame({ ...base, jibSailAngleRad: -15 * DEG_TO_RAD }),
+      0.56,
+      createIndependentRigSailMotion(),
+      mainA,
+      jibA,
+      SETTLED,
+    );
+    updateRigSailUniforms(
+      createNeutralTelemetryFrame({ ...base, jibSailAngleRad: -65 * DEG_TO_RAD }),
+      0.56,
+      createIndependentRigSailMotion(),
+      mainB,
+      jibB,
+      SETTLED,
+    );
+
+    expect(jibA.uCamber.value).not.toBeCloseTo(jibB.uCamber.value, 2);
+    expect(jibB.uLuff.value).toBeGreaterThan(jibA.uLuff.value + 0.4);
+    expect(mainA.uCamber.value).toBeCloseTo(mainB.uCamber.value, 10);
+    expect(mainA.uLuff.value).toBeCloseTo(mainB.uLuff.value, 10);
+  });
+
+  it("reduces mainsail hoist cleanly across reef levels and gives each vessel class a distinct livery", () => {
+    expect(getReefHoistScale(0)).toBe(1);
+    expect(getReefHoistScale(1)).toBeLessThan(getReefHoistScale(0));
+    expect(getReefHoistScale(2)).toBeLessThan(getReefHoistScale(1));
+    expect(getReefHoistScale(2)).toBeGreaterThan(0.4);
+
+    const trainer = getVesselLivery("trainer-7m");
+    const racer = getVesselLivery("racer-11m");
+    const cruiser = getVesselLivery("cruiser-13m");
+    expect(
+      new Set([
+        trainer.proceduralBootstripe,
+        racer.proceduralBootstripe,
+        cruiser.proceduralBootstripe,
+      ]).size,
+    ).toBe(3);
+    expect(new Set([trainer.gelcoatTint, racer.gelcoatTint, cruiser.gelcoatTint]).size).toBe(3);
   });
 });

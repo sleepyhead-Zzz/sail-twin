@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createDemoComparisonTrack } from "@/adapters";
-import { useAppStore } from "@/store";
+import type { WeatherPresetId } from "@/contracts";
+import { computePointPolarMetrics, getVesselProfile } from "@/domain";
+import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { CourseEditorModal } from "./components/CourseEditorModal";
 import { ImportModal } from "./components/ImportModal";
 import { LiveBar } from "./components/LiveBar";
@@ -9,26 +11,67 @@ import { LiveConnectModal, liveStatusDotClass } from "./components/LiveConnectMo
 import { DatasetSourceBadge, ModeSwitchBar } from "./components/ModeSwitchBar";
 import { RecordBar } from "./components/RecordBar";
 import { ScorecardModal } from "./components/ScorecardModal";
+import { SettingsModal } from "./components/SettingsModal";
+import { ShortcutHelpModal } from "./components/ShortcutHelpModal";
 import { SimControlPanel } from "./components/SimControlPanel";
 import { TacticalChart2D } from "./components/TacticalChart2D";
-import { TelemetryHud } from "./components/TelemetryHud";
+import { TelemetryHud, formatPolarEfficiency } from "./components/TelemetryHud";
 import { TimelineBar } from "./components/TimelineBar";
 import { TrainingMissionPanel } from "./components/TrainingMissionPanel";
 import { VoyageChartsDrawer } from "./components/VoyageChartsDrawer";
 import { VoyageLibraryDrawer } from "./components/VoyageLibraryDrawer";
 import { FOCUS_RING } from "./components/controls";
+import { formatBearingWithRef, formatSpeedWithUnit } from "./format";
 import { useBootstrapBuiltinTrack } from "./hooks/useBootstrapBuiltinTrack";
 import { useVoyageLibrary } from "./hooks/useVoyageLibrary";
+import { useWorkbenchShortcuts } from "./hooks/useWorkbenchShortcuts";
 import { setAppLocale } from "./i18n";
 import { liveController } from "./liveController";
 import { selectTrackDataset, switchMode } from "./recording";
+import {
+  loadPersistedSettings,
+  savePersistedSettings,
+  snapshotStoreSettings,
+} from "./settingsPersistence";
 import { trainingController } from "./trainingController";
 
 const HEADER_BUTTON_BASE = `pointer-events-auto h-7 cursor-pointer rounded-lg border bg-slate-950/72 text-xs font-medium whitespace-nowrap backdrop-blur-md transition-colors hover:text-white ${FOCUS_RING}`;
 const HEADER_BUTTON = `${HEADER_BUTTON_BASE} border-white/10 px-2.5 text-slate-200`;
 const HEADER_BUTTON_ACTIVE = `${HEADER_BUTTON_BASE} border-cyan-300/40 bg-cyan-400/15 px-2.5 text-cyan-100`;
 
+const WEATHER_PRESETS: readonly WeatherPresetId[] = ["midday", "golden", "squall", "dusk"];
+
 export type DemoPackId = "regatta" | "live" | "simulation";
+
+/** Hydrates and auto-persists user workbench settings to localStorage safely. */
+function useSettingsPersistence(): void {
+  useEffect(() => {
+    const saved = loadPersistedSettings();
+    if (Object.keys(saved).length > 0) {
+      useAppStore.getState().applyPersistedSettings(saved);
+    }
+    let last = snapshotStoreSettings();
+    return useAppStore.subscribe((state) => {
+      if (
+        state.speedUnit === last.speedUnit &&
+        state.magneticVariationDeg === last.magneticVariationDeg &&
+        state.graphicsQuality === last.graphicsQuality &&
+        state.audioVolume === last.audioVolume &&
+        state.weatherPreset === last.weatherPreset
+      ) {
+        return;
+      }
+      last = {
+        speedUnit: state.speedUnit,
+        magneticVariationDeg: state.magneticVariationDeg,
+        graphicsQuality: state.graphicsQuality,
+        audioVolume: state.audioVolume,
+        weatherPreset: state.weatherPreset,
+      };
+      savePersistedSettings(last);
+    });
+  }, []);
+}
 
 /** Launches one of the 3 curated offline-ready client demonstration packs atomically. */
 export function launchDemoPack(pack: DemoPackId): void {
@@ -124,21 +167,54 @@ function DemoPacksMenu() {
   );
 }
 
+function WeatherQuickSelect() {
+  const { t } = useTranslation();
+  const weatherPreset = useAppStore((state) => state.weatherPreset);
+  const setWeatherPreset = useAppStore((state) => state.setWeatherPreset);
+  return (
+    <select
+      data-testid="header-weather-select"
+      aria-label={t("header.weather")}
+      value={weatherPreset}
+      onChange={(event) => setWeatherPreset(event.currentTarget.value as WeatherPresetId)}
+      className={`${HEADER_BUTTON} cursor-pointer px-2`}
+    >
+      {WEATHER_PRESETS.map((id) => (
+        <option key={id} value={id} className="bg-slate-900 text-slate-100">
+          {t(`weather.${id}`)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 function AudioToggle() {
   const { t } = useTranslation();
   const audioEnabled = useAppStore((state) => state.audioEnabled);
+  const audioStatus = useAppStore((state) => state.audioStatus);
   const setAudioEnabled = useAppStore((state) => state.setAudioEnabled);
-  const label = t(audioEnabled ? "header.muteAudio" : "header.enableAudio");
+  const blocked = audioStatus === "blocked";
+  const unsupported = audioStatus === "unsupported";
+  const label = blocked
+    ? t("header.audioBlocked")
+    : unsupported
+      ? t("header.audioUnsupported")
+      : t(audioEnabled ? "header.muteAudio" : "header.enableAudio");
   return (
     <button
       type="button"
       data-testid="btn-toggle-audio"
-      aria-pressed={audioEnabled}
+      data-audio-status={audioStatus}
+      aria-pressed={audioEnabled && !blocked && !unsupported}
       aria-label={label}
       title={label}
       onClick={() => setAudioEnabled(!audioEnabled)}
-      className={`${HEADER_BUTTON_BASE} inline-flex items-center justify-center px-2 ${
-        audioEnabled ? "border-cyan-300/40 text-cyan-200" : "border-white/10 text-slate-400"
+      className={`${HEADER_BUTTON_BASE} relative inline-flex items-center justify-center px-2 ${
+        blocked || unsupported
+          ? "border-amber-400/50 text-amber-200"
+          : audioEnabled
+            ? "border-cyan-300/40 text-cyan-200"
+            : "border-white/10 text-slate-400"
       }`}
     >
       <svg
@@ -150,7 +226,7 @@ function AudioToggle() {
         aria-hidden="true"
       >
         <path d="M2.5 6h2.75L8.5 3.25v9.5L5.25 10H2.5z" />
-        {audioEnabled ? (
+        {audioEnabled && !blocked && !unsupported ? (
           <>
             <path d="M10.75 5.75a3.2 3.2 0 0 1 0 4.5" />
             <path d="M12.75 3.75a6 6 0 0 1 0 8.5" />
@@ -162,6 +238,12 @@ function AudioToggle() {
           </>
         )}
       </svg>
+      {(blocked || unsupported) && (
+        <span
+          aria-hidden="true"
+          className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-amber-400"
+        />
+      )}
     </button>
   );
 }
@@ -229,14 +311,94 @@ function PhysicsEngineStatusPill() {
   );
 }
 
+/** Ultra-minimal corner telemetry watermark shown in full-bleed Presentation / Kiosk Mode. */
+function PresentationOverlay() {
+  const { t } = useTranslation();
+  const frame = useThrottledTelemetry(telemetryChannel, 12);
+  const speedUnit = useAppStore((state) => state.speedUnit);
+  const magVarDeg = useAppStore((state) => state.magneticVariationDeg);
+  const vesselProfileId = useAppStore((state) => state.vesselProfileId);
+  const setPresentationMode = useAppStore((state) => state.setPresentationMode);
+  const polar = computePointPolarMetrics(frame, getVesselProfile(vesselProfileId));
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-5">
+      <div className="flex items-start justify-between">
+        <span className="text-sm font-semibold tracking-widest text-slate-100/80 text-shadow-md">
+          VELA-SIM
+        </span>
+        <button
+          type="button"
+          data-testid="btn-exit-presentation"
+          onClick={() => setPresentationMode(false)}
+          className={`pointer-events-auto h-7 cursor-pointer rounded-full border border-white/15 bg-slate-950/65 px-3 text-[11px] font-medium text-slate-200 backdrop-blur-md transition-colors hover:border-cyan-300/40 hover:text-white ${FOCUS_RING}`}
+        >
+          {t("header.exitPresentation")}
+        </button>
+      </div>
+
+      <div className="flex justify-start">
+        <div
+          data-testid="presentation-watermark"
+          className="pointer-events-none inline-flex items-baseline gap-4 rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 font-mono tabular-nums shadow-xl backdrop-blur-md"
+        >
+          <div>
+            <span className="block font-sans text-[10px] text-slate-400">{t("hud.speed")}</span>
+            <span className="text-xl font-semibold text-slate-50">
+              {formatSpeedWithUnit(frame.sogMps, speedUnit)}
+            </span>
+          </div>
+          <div className="h-6 w-px bg-white/10" />
+          <div>
+            <span className="block font-sans text-[10px] text-slate-400">{t("hud.heading")}</span>
+            <span className="text-xl font-semibold text-slate-50">
+              {formatBearingWithRef(frame.headingRad, magVarDeg)}
+            </span>
+          </div>
+          <div className="h-6 w-px bg-white/10" />
+          <div>
+            <span className="block font-sans text-[10px] text-slate-400">{t("hud.polarEff")}</span>
+            <span className="text-xl font-semibold text-cyan-200">
+              {polar.polarEfficiencyPct === null
+                ? t("hud.polarNa")
+                : formatPolarEfficiency(polar.polarEfficiencyPct)}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Drives the pure training mission state machine at 12Hz even while in Presentation Mode. */
+function useTrainingMissionTicker(): void {
+  const mode = useAppStore((state) => state.mode);
+  const activeMissionId = useAppStore((state) => state.activeMissionId);
+  const missionStatus = useAppStore((state) => state.missionStatus);
+
+  useEffect(() => {
+    if (mode !== "training" || activeMissionId === null) return;
+    if (missionStatus !== "running" && missionStatus !== "completed") return;
+    const interval = setInterval(() => {
+      trainingController.tickMission();
+    }, 1000 / 12);
+    return () => clearInterval(interval);
+  }, [mode, activeMissionId, missionStatus]);
+}
+
 export function HudRoot() {
   useBootstrapBuiltinTrack();
+  useSettingsPersistence();
+  useWorkbenchShortcuts();
+  useTrainingMissionTicker();
   const libraryStatus = useVoyageLibrary();
   const { t } = useTranslation();
   const [importing, setImporting] = useState(false);
   const [liveModalOpen, setLiveModalOpen] = useState(false);
 
   const mode = useAppStore((state) => state.mode);
+  const presentationMode = useAppStore((state) => state.presentationMode);
+  const setPresentationMode = useAppStore((state) => state.setPresentationMode);
   const simulating = mode === "simulation" || mode === "training";
   const hudVisible = useAppStore((state) => state.layers.hud);
   const setLayers = useAppStore((state) => state.setLayers);
@@ -253,15 +415,30 @@ export function HudRoot() {
   const scorecardModalOpen = useAppStore((state) => state.scorecardModalOpen);
   const trainingPanelOpen = useAppStore((state) => state.trainingPanelOpen);
   const setTrainingPanelOpen = useAppStore((state) => state.setTrainingPanelOpen);
+  const settingsModalOpen = useAppStore((state) => state.settingsModalOpen);
+  const setSettingsModalOpen = useAppStore((state) => state.setSettingsModalOpen);
+  const shortcutHelpOpen = useAppStore((state) => state.shortcutHelpOpen);
+  const setShortcutHelpOpen = useAppStore((state) => state.setShortcutHelpOpen);
+
+  if (presentationMode) {
+    return (
+      <>
+        <PresentationOverlay />
+        {shortcutHelpOpen && <ShortcutHelpModal />}
+        {settingsModalOpen && <SettingsModal />}
+      </>
+    );
+  }
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col gap-3 p-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <span className="text-sm font-semibold tracking-wide text-slate-100 text-shadow-md">
             VELA-SIM
           </span>
           <DemoPacksMenu />
+          <WeatherQuickSelect />
         </div>
 
         <ModeSwitchBar />
@@ -333,6 +510,36 @@ export function HudRoot() {
             <span className={`size-1.5 rounded-full ${liveStatusDotClass(liveStatus)}`} />
             {t("header.live")}
           </button>
+          <button
+            type="button"
+            data-testid="btn-toggle-presentation"
+            aria-label={t("header.presentation")}
+            title={t("header.presentation")}
+            onClick={() => setPresentationMode(true)}
+            className={`${HEADER_BUTTON_BASE} border-white/10 px-2 text-slate-300`}
+          >
+            P
+          </button>
+          <button
+            type="button"
+            data-testid="btn-open-shortcuts"
+            aria-label={t("header.shortcuts")}
+            title={t("header.shortcuts")}
+            onClick={() => setShortcutHelpOpen(!shortcutHelpOpen)}
+            className={`${shortcutHelpOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON} px-2 font-mono`}
+          >
+            ?
+          </button>
+          <button
+            type="button"
+            data-testid="btn-open-settings"
+            aria-label={t("header.settings")}
+            title={t("header.settings")}
+            onClick={() => setSettingsModalOpen(!settingsModalOpen)}
+            className={settingsModalOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+          >
+            {t("header.settings")}
+          </button>
           <AudioToggle />
           <LocaleToggle />
         </div>
@@ -385,6 +592,8 @@ export function HudRoot() {
       {liveModalOpen && <LiveConnectModal onClose={() => setLiveModalOpen(false)} />}
       {scorecardModalOpen && <ScorecardModal />}
       {courseEditorOpen && <CourseEditorModal />}
+      {settingsModalOpen && <SettingsModal />}
+      {shortcutHelpOpen && <ShortcutHelpModal />}
     </div>
   );
 }

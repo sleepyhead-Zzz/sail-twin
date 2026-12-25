@@ -1,12 +1,40 @@
 import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { BufferAttribute, BufferGeometry, ShaderMaterial, Vector4, type Mesh } from "three";
-import { BOAT_RIG_DIMENSIONS } from "@/contracts";
+import { BOAT_RIG_DIMENSIONS, type GraphicsQuality, type Vec3 } from "@/contracts";
 import { telemetryChannel, useAppStore } from "@/store";
-import { SEA_COLOR, SKY_GLSL, glslColor } from "../sky/atmosphere";
+import { SKY_GLSL, atmosphereUniforms } from "../sky/atmosphere";
 import { BLACK_TEXEL, FLAT_NORMAL_TEXEL, TextureUniform } from "../TextureUniform";
 import { useDisposable } from "../useDisposable";
 import { OCEAN_HALF_SIZE_M, WAVE_GLSL, oceanWaves, resolveEffectiveSeaState } from "./waveUniforms";
+
+/** Maps graphics quality tier to fragment shader detail octave count (0=low, 1=medium, 2=high). */
+export function detailQualityLevel(quality: GraphicsQuality): 0 | 1 | 2 {
+  switch (quality) {
+    case "low":
+      return 0;
+    case "medium":
+      return 1;
+    case "high":
+      return 2;
+  }
+}
+
+/**
+ * Horizontal XZ offset of a shadow cast onto y=0 by a rig point at `heightM` above the waterline.
+ * Matches `boatWaterShadow()` in the ocean fragment shader (clamped at low grazing elevations).
+ */
+export function computeProjectedShadowOffsetXZ(
+  sunDir: Vec3,
+  heightM: number,
+): { readonly dx: number; readonly dz: number } {
+  const horiz = Math.hypot(sunDir.x, sunDir.z);
+  const elev = Math.max(sunDir.y, 0.22);
+  const ratio = Math.min(3.6, horiz / elev);
+  if (horiz < 1e-6 || heightM <= 0) return { dx: 0, dz: 0 };
+  const scale = (-heightM * ratio) / horiz;
+  return { dx: sunDir.x * scale, dz: sunDir.z * scale };
+}
 
 /** The outermost flat skirt reaches far enough for haze to hide its edge. */
 const HORIZON_HALF_SIZE_M = 1300;
@@ -34,6 +62,7 @@ varying vec3 vWorld;
 uniform float uTime;
 uniform float uWaveTotalAmplitude;
 uniform float uSeaEnergy;
+uniform float uDetailQuality;
 uniform vec4 uBoat;
 uniform vec4 uBoatMotion;
 uniform sampler2D uDetailNormals;
@@ -41,7 +70,6 @@ uniform sampler2D uFoam;
 ${WAVE_GLSL}
 ${SKY_GLSL}
 
-const vec3 DEEP = ${glslColor(SEA_COLOR)};
 const vec3 SHALLOW = vec3(0.012, 0.175, 0.235);
 const vec3 SSS_COLOR = vec3(0.035, 0.42, 0.38);
 const float HALF_LENGTH = ${(BOAT_RIG_DIMENSIONS.loaM / 2).toFixed(3)};
@@ -76,12 +104,38 @@ vec2 detailSlope(vec2 uv) {
   return -n.xy / max(n.z, 0.2);
 }
 
-/** Soft contact shade that seats the hull in the water. */
-float hullShade(vec2 world) {
-  vec2 d = world - uBoat.xy;
-  float along = dot(d, vec2(uBoat.z, -uBoat.w)) / HALF_LENGTH;
-  float across = dot(d, vec2(uBoat.w, uBoat.z)) / HALF_BEAM;
-  return smoothstep(0.7, 1.7, length(vec2(along, across)));
+/** Contact shade plus directional sun-projected hull & sail shadow across the ocean surface. */
+float boatWaterShadow(vec2 world) {
+  vec2 fwd = vec2(uBoat.z, -uBoat.w);
+  vec2 stbd = vec2(uBoat.w, uBoat.z);
+  vec2 d0 = world - uBoat.xy;
+  float along0 = dot(d0, fwd) / HALF_LENGTH;
+  float across0 = dot(d0, stbd) / HALF_BEAM;
+  float contact = smoothstep(0.65, 1.45, length(vec2(along0, across0)));
+
+  // Project shadow opposite SUN_DIR.xz, clamped at low elevations so twilight stays bounded.
+  float horiz = max(length(SUN_DIR.xz), 1e-5);
+  float ratio = min(3.6, horiz / max(SUN_DIR.y, 0.22));
+  vec2 shadowStep = -(SUN_DIR.xz / horiz) * ratio;
+
+  // Projected hull freeboard shadow (height ~1.1m).
+  vec2 dh = world - (uBoat.xy + shadowStep * 1.1);
+  float alongH = dot(dh, fwd) / (HALF_LENGTH * 1.05);
+  float acrossH = dot(dh, stbd) / (HALF_BEAM * 1.12);
+  float hullCast = smoothstep(0.62, 1.38, length(vec2(alongH, acrossH)));
+
+  // Projected mast & sail plan shadow sampled at lower, mid, and upper rig heights.
+  vec2 ds1 = world - (uBoat.xy + shadowStep * 4.2);
+  vec2 ds2 = world - (uBoat.xy + shadowStep * 8.2);
+  vec2 ds3 = world - (uBoat.xy + shadowStep * 12.2);
+  float sail1 = smoothstep(1.3, 3.6, length(ds1));
+  float sail2 = smoothstep(1.1, 3.3, length(ds2));
+  float sail3 = smoothstep(0.75, 2.7, length(ds3));
+  float rigCast = min(sail1, min(sail2, sail3));
+
+  float castStrength = (1.0 - 0.80 * uOvercast) * (1.0 - 0.72 * uNightMix);
+  float projected = mix(1.0, min(hullCast, mix(0.45, 1.0, rigCast)), castStrength);
+  return min(mix(0.55, 1.0, contact), projected);
 }
 
 /** Waterline contact foam collar and bow wave shoulder foam right on the displaced surface. */
@@ -169,12 +223,15 @@ void main() {
   vec2 slope = baseSlope * mix(0.42, 1.0, exp(-dist * 0.0055));
   float rippleAmp = 0.75 + 0.45 * uSeaEnergy;
   slope += rippleAmp * 0.070 * exp(-dist * 0.010) * rippleSlope(vWorld.xz * 0.55 - drift * 0.45);
-  slope += rippleAmp * 0.060 * exp(-dist * 0.022) * rippleSlope(vWorld.zx * 1.45 + drift.yx * 0.50);
-  slope += rippleAmp * 0.042 * exp(-dist * 0.052) * rippleSlope(vWorld.xz * 4.10 - drift * 1.30);
-  slope += rippleAmp * 0.040 * exp(-dist * 0.088) * rippleSlope(vWorld.zx * 9.70 - drift.yx * 2.10);
-  // Two scales sliding against each other never read as one scrolling sheet.
-  slope += 0.28 * exp(-dist * 0.012) * detailSlope(vWorld.xz / 13.0 - drift * 0.021);
-  slope += 0.22 * exp(-dist * 0.035) * detailSlope(vWorld.zx / 4.70 + drift.yx * 0.034);
+  if (uDetailQuality >= 0.5) {
+    slope += rippleAmp * 0.060 * exp(-dist * 0.022) * rippleSlope(vWorld.zx * 1.45 + drift.yx * 0.50);
+    slope += 0.28 * exp(-dist * 0.012) * detailSlope(vWorld.xz / 13.0 - drift * 0.021);
+  }
+  if (uDetailQuality >= 1.5) {
+    slope += rippleAmp * 0.042 * exp(-dist * 0.052) * rippleSlope(vWorld.xz * 4.10 - drift * 1.30);
+    slope += rippleAmp * 0.040 * exp(-dist * 0.088) * rippleSlope(vWorld.zx * 9.70 - drift.yx * 2.10);
+    slope += 0.22 * exp(-dist * 0.035) * detailSlope(vWorld.zx / 4.70 + drift.yx * 0.034);
+  }
   vec3 normal = normalize(vec3(-slope.x, 1.0, -slope.y));
 
   float facing = clamp(dot(normal, view), 0.0, 1.0);
@@ -196,8 +253,10 @@ void main() {
   float rimThrough = 0.30 + 0.70 * omf2;
   float sssStrength = (crest * 0.85 + fold * 0.45 * wavePresent) * (0.22 + 0.95 * backLight * rimThrough);
 
-  vec3 body = mix(DEEP, SHALLOW, 0.20 + 0.28 * smoothstep(-0.8, 0.9, height) + 0.22 * facing);
-  body += SSS_COLOR * sssStrength * (0.45 + 0.55 * uSeaEnergy);
+  vec3 shallowTint = SHALLOW * mix(1.0, 0.28, uNightMix);
+  vec3 body = mix(uSeaColor, shallowTint, 0.20 + 0.28 * smoothstep(-0.8, 0.9, height) + 0.22 * facing);
+  float sssWeather = (1.0 - 0.75 * uOvercast) * (1.0 - 0.85 * uNightMix);
+  body += SSS_COLOR * sssStrength * sssWeather * (0.45 + 0.55 * uSeaEnergy);
 
   // Layered scrolling foam texture shared by whitecaps, wind streaks, and hull collar.
   float foamCoarse = texture2D(uFoam, vWorld.xz / 11.0 - drift * 0.045).r;
@@ -225,10 +284,11 @@ void main() {
 
   vec3 halfVec = normalize(view + SUN_DIR + vec3(0.0, 1e-5, 0.0));
   float highlight = max(dot(normal, halfVec), 1e-5);
-  float glint = (4.0 * pow(highlight, 1000.0) + 0.09 * pow(highlight, 80.0)) * (1.0 - totalFoam);
+  float glintWeather = (1.0 - 0.82 * uOvercast) * mix(1.0, 0.35, uNightMix);
+  float glint = (4.0 * pow(highlight, 1000.0) + 0.09 * pow(highlight, 80.0)) * glintWeather * (1.0 - totalFoam);
 
   vec3 waterColor = mix(body, skyRadiance(reflected), fresnel) + SUN_TINT * glint;
-  waterColor *= mix(0.32, 1.0, hullShade(vWorld.xz));
+  waterColor *= mix(0.32, 1.0, boatWaterShadow(vWorld.xz));
 
   // Sunlit foam stays strictly below the 1.15 bloom threshold so whitecaps never glow.
   float foamSun = max(dot(normal, SUN_DIR), 0.0);
@@ -358,6 +418,8 @@ function createOceanMaterial(): ShaderMaterial {
   return new ShaderMaterial({
     uniforms: {
       ...oceanWaves.uniforms,
+      ...atmosphereUniforms.uniforms,
+      uDetailQuality: { value: 2 },
       // Boat x, z, then the sine and cosine of its heading.
       uBoat: { value: new Vector4(0, 0, 0, 1) },
       // Boat sogMps, pitchRad, rollRad, normalized bowPlunge.
@@ -381,10 +443,11 @@ export function OceanSurface() {
     // The telemetry clock drives the sea, so it matches the recorded heave and freezes on pause.
     const { x, y, z, headingRad, pitchRad, rollRad, sogMps, waveHeightM, timestampSec } =
       telemetryChannel.getLiveFrame();
-    const { mode, seaState, activeDataset } = useAppStore.getState();
+    const { mode, seaState, activeDataset, graphicsQuality } = useAppStore.getState();
     oceanWaves.update(x, z, timestampSec, resolveEffectiveSeaState(mode, seaState, activeDataset));
     const center = oceanWaves.uniforms.uWaveCenter.value;
     mesh.position.set(center.x, 0, center.y);
+    mesh.material.uniforms.uDetailQuality!.value = detailQualityLevel(graphicsQuality);
     const boat = mesh.material.uniforms.uBoat!.value as Vector4;
     boat.set(x, z, Math.sin(headingRad), Math.cos(headingRad));
     const bowY = y + 4.75 * Math.sin(pitchRad);

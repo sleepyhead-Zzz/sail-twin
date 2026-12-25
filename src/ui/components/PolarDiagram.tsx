@@ -14,7 +14,8 @@ import {
   samplePolarSpeedMps,
   type VoyageAnalyticsPoint,
 } from "@/domain";
-import { formatKnots } from "../format";
+import { useAppStore } from "@/store";
+import { formatSpeed, formatSpeedWithUnit, speedUnitLabel } from "../format";
 import { formatPolarEfficiency } from "./TelemetryHud";
 
 const SVG_RADIUS = 84;
@@ -97,6 +98,7 @@ export function PolarDiagram({
   compact?: boolean;
 }) {
   const { t } = useTranslation();
+  const speedUnit = useAppStore((state) => state.speedUnit);
   const maxKn = useMemo(() => maxVesselSpeedKnots(vessel), [vessel]);
   const maxSpeedMps = maxKn * KNOTS_TO_MPS;
   const ringStepKn = maxKn > 12 ? 4 : 3;
@@ -212,7 +214,8 @@ export function PolarDiagram({
                 strokeDasharray="2 3"
               />
               <text x="3" y={-r + 9} className="fill-slate-500 font-mono" fontSize="7.5">
-                {kn}kn
+                {formatSpeed(kn * KNOTS_TO_MPS, speedUnit, 0)}
+                {speedUnitLabel(speedUnit)}
               </text>
             </g>
           );
@@ -338,11 +341,13 @@ export function PolarDiagram({
       <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-mono text-[10px] tabular-nums text-slate-300">
         <div className="flex justify-between">
           <span className="text-slate-400">{t("polar.target")}</span>
-          <span>{hasWind ? `${formatKnots(metrics.targetSpeedMps)} kn` : t("polar.noWind")}</span>
+          <span>
+            {hasWind ? formatSpeedWithUnit(metrics.targetSpeedMps, speedUnit) : t("polar.noWind")}
+          </span>
         </div>
         <div className="flex justify-between">
           <span className="text-slate-400">{t("polar.actual")}</span>
-          <span>{formatKnots(frame.sogMps)} kn</span>
+          <span>{formatSpeedWithUnit(frame.sogMps, speedUnit)}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-amber-300/90">{t("polar.upwindVmg")}</span>

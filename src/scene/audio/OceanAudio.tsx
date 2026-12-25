@@ -1,16 +1,35 @@
 import { useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
-import { telemetryChannel, useAppStore } from "@/store";
+import type { AudioStatus, CollisionKind, WeatherPresetId } from "@/contracts";
+import { collisionChannel, telemetryChannel, useAppStore } from "@/store";
 import { resolveEffectiveSeaState } from "../ocean/waveUniforms";
-import { computeOceanAudioMix, createSilentOceanAudioMix } from "./audioMix";
+import {
+  computeCollisionThudParams,
+  computeOceanAudioMix,
+  createSilentOceanAudioMix,
+} from "./audioMix";
 
 const NOISE_DURATION_SEC = 4;
 const LOOP_CROSSFADE_SEC = 0.08;
 const RAMP_TIME_SEC = 0.08;
 const SUSPEND_DELAY_MS = 320;
-const LAYER_OFFSETS_SEC = [0, 1.07, 2.19, 3.13] as const;
+const LAYER_OFFSETS_SEC = [0, 1.07, 2.19, 3.13, 0.53] as const;
 
 type AudioContextCtor = new () => AudioContext;
+
+/** Maps store toggle + Web Audio capability/state into canonical `AudioStatus`. */
+export function resolveAudioStatus(
+  audioEnabled: boolean,
+  supported: boolean,
+  contextState: AudioContextState | null,
+  resumeBlocked = false,
+): AudioStatus {
+  if (!audioEnabled) return "muted";
+  if (!supported) return "unsupported";
+  if (resumeBlocked) return "blocked";
+  if (contextState === "running") return "active";
+  return "blocked";
+}
 
 interface OceanAudioGraph {
   readonly context: AudioContext;
@@ -24,10 +43,12 @@ interface OceanAudioGraph {
   readonly wakeFilter: BiquadFilterNode;
   readonly wakeAirFilter: BiquadFilterNode;
   readonly luffFilter: BiquadFilterNode;
+  readonly rainFilter: BiquadFilterNode;
   readonly windGain: GainNode;
   readonly swellGain: GainNode;
   readonly wakeGain: GainNode;
   readonly luffGain: GainNode;
+  readonly rainGain: GainNode;
   readonly masterGain: GainNode;
 }
 
@@ -79,7 +100,6 @@ function createSeamlessNoiseBuffer(context: AudioContext): AudioBuffer {
     let b5 = 0;
     let b6 = 0;
 
-    // Warm up the pink-noise filter so sample 0 starts in steady state.
     for (let i = 0; i < 256; i++) {
       const white = rand() * 2 - 1;
       b0 = 0.99886 * b0 + white * 0.0555179;
@@ -120,7 +140,8 @@ function createGraph(): OceanAudioGraph | null {
   let context: AudioContext;
   try {
     context = new Ctor();
-  } catch {
+  } catch (error) {
+    console.warn("Web Audio initialization unavailable", error);
     return null;
   }
 
@@ -194,9 +215,19 @@ function createGraph(): OceanAudioGraph | null {
   luffGain.gain.value = 0;
   luffSource.connect(luffFilter).connect(luffModGain).connect(luffGain).connect(masterGain);
 
+  // Layer 5: squall rain ambience (high-bandpass rain sheen).
+  const rainSource = makeSource(LAYER_OFFSETS_SEC[4]);
+  const rainFilter = context.createBiquadFilter();
+  rainFilter.type = "bandpass";
+  rainFilter.frequency.value = 2600;
+  rainFilter.Q.value = 0.65;
+  const rainGain = context.createGain();
+  rainGain.gain.value = 0;
+  rainSource.connect(rainFilter).connect(rainGain).connect(masterGain);
+
   return {
     context,
-    sources: [windSource, swellSource, wakeSource, luffSource],
+    sources: [windSource, swellSource, wakeSource, luffSource, rainSource],
     luffLfo,
     luffLfoDepth,
     luffModGain,
@@ -206,11 +237,43 @@ function createGraph(): OceanAudioGraph | null {
     wakeFilter,
     wakeAirFilter,
     luffFilter,
+    rainFilter,
     windGain,
     swellGain,
     wakeGain,
     luffGain,
+    rainGain,
     masterGain,
+  };
+}
+
+/** Synthesizes a one-shot low-frequency hull/buoy/dock impact thud into the live audio graph. */
+function triggerCollisionThud(
+  graph: OceanAudioGraph,
+  kind: CollisionKind,
+  impactSpeedMps: number,
+  volume: number,
+): void {
+  const params = computeCollisionThudParams(kind, impactSpeedMps, volume);
+  if (params.gain <= 0.005) return;
+  const { context } = graph;
+  const now = context.currentTime;
+  const osc = context.createOscillator();
+  const env = context.createGain();
+  osc.type = "triangle";
+  osc.frequency.setValueAtTime(params.startFreqHz, now);
+  osc.frequency.exponentialRampToValueAtTime(
+    Math.max(20, params.endFreqHz),
+    now + params.durationSec,
+  );
+  env.gain.setValueAtTime(params.gain, now);
+  env.gain.exponentialRampToValueAtTime(0.0001, now + params.durationSec);
+  osc.connect(env).connect(context.destination);
+  osc.start(now);
+  osc.stop(now + params.durationSec + 0.02);
+  osc.onended = () => {
+    osc.disconnect();
+    env.disconnect();
   };
 }
 
@@ -229,21 +292,28 @@ function disposeGraph(graph: OceanAudioGraph) {
   graph.wakeFilter.disconnect();
   graph.wakeAirFilter.disconnect();
   graph.luffFilter.disconnect();
+  graph.rainFilter.disconnect();
   graph.windGain.disconnect();
   graph.swellGain.disconnect();
   graph.wakeGain.disconnect();
   graph.luffGain.disconnect();
+  graph.rainGain.disconnect();
   graph.masterGain.disconnect();
   if (graph.context.state !== "closed") {
     ignoreRejectedAudioOp(graph.context.close());
   }
 }
 
-/** Procedural Web Audio ocean soundscape driven by the 60fps telemetry channel. */
+/** Procedural Web Audio ocean soundscape driven by the 60fps telemetry & collision channels. */
 export function OceanAudio() {
   const audioEnabled = useAppStore((state) => state.audioEnabled);
   const graphRef = useRef<OceanAudioGraph | null>(null);
   const mixRef = useRef(createSilentOceanAudioMix());
+  const mixOptsRef = useRef<{ volume: number; weatherPreset: WeatherPresetId }>({
+    volume: 0.75,
+    weatherPreset: "golden",
+  });
+  const lastCollisionRevRef = useRef(collisionChannel.revision);
   const suspendTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -252,39 +322,69 @@ export function OceanAudio() {
       suspendTimerRef.current = null;
     }
 
-    if (audioEnabled) {
-      if (!graphRef.current) graphRef.current = createGraph();
-      const graph = graphRef.current;
-      if (graph && graph.context.state === "suspended") {
-        ignoreRejectedAudioOp(
-          graph.context.resume().then(() => {
-            if (
-              graphRef.current === graph &&
-              !useAppStore.getState().audioEnabled &&
-              graph.context.state === "running"
-            ) {
-              graph.masterGain.gain.setTargetAtTime(0, graph.context.currentTime, RAMP_TIME_SEC);
-              return graph.context.suspend();
-            }
-          }),
-        );
+    const syncStatus = (status: AudioStatus) => {
+      if (useAppStore.getState().audioStatus !== status) {
+        useAppStore.getState().setAudioStatus(status);
       }
+    };
+
+    if (!audioEnabled) {
+      syncStatus("muted");
+      const graph = graphRef.current;
+      if (!graph || graph.context.state !== "running") return;
+      graph.masterGain.gain.setTargetAtTime(0, graph.context.currentTime, RAMP_TIME_SEC);
+      suspendTimerRef.current = window.setTimeout(() => {
+        suspendTimerRef.current = null;
+        if (
+          graphRef.current === graph &&
+          !useAppStore.getState().audioEnabled &&
+          graph.context.state === "running"
+        ) {
+          ignoreRejectedAudioOp(graph.context.suspend());
+        }
+      }, SUSPEND_DELAY_MS);
       return;
     }
 
+    if (!graphRef.current) graphRef.current = createGraph();
     const graph = graphRef.current;
-    if (!graph || graph.context.state !== "running") return;
-    graph.masterGain.gain.setTargetAtTime(0, graph.context.currentTime, RAMP_TIME_SEC);
-    suspendTimerRef.current = window.setTimeout(() => {
-      suspendTimerRef.current = null;
-      if (
-        graphRef.current === graph &&
-        !useAppStore.getState().audioEnabled &&
-        graph.context.state === "running"
-      ) {
-        ignoreRejectedAudioOp(graph.context.suspend());
-      }
-    }, SUSPEND_DELAY_MS);
+    if (!graph) {
+      syncStatus("unsupported");
+      return;
+    }
+
+    const onStateChange = () => {
+      const enabled = useAppStore.getState().audioEnabled;
+      syncStatus(resolveAudioStatus(enabled, true, graph.context.state, false));
+    };
+    graph.context.addEventListener("statechange", onStateChange);
+
+    syncStatus(resolveAudioStatus(true, true, graph.context.state, false));
+    if (graph.context.state === "suspended") {
+      void graph.context.resume().then(
+        () => {
+          if (graphRef.current !== graph) return;
+          if (!useAppStore.getState().audioEnabled) {
+            if (graph.context.state === "running") {
+              graph.masterGain.gain.setTargetAtTime(0, graph.context.currentTime, RAMP_TIME_SEC);
+              ignoreRejectedAudioOp(graph.context.suspend());
+            }
+            syncStatus("muted");
+            return;
+          }
+          syncStatus(resolveAudioStatus(true, true, graph.context.state, false));
+        },
+        () => {
+          if (graphRef.current === graph && useAppStore.getState().audioEnabled) {
+            syncStatus("blocked");
+          }
+        },
+      );
+    }
+
+    return () => {
+      graph.context.removeEventListener("statechange", onStateChange);
+    };
   }, [audioEnabled]);
 
   useEffect(() => {
@@ -302,19 +402,31 @@ export function OceanAudio() {
 
   useFrame(() => {
     const graph = graphRef.current;
-    if (!graph || graph.context.state !== "running") return;
     const state = useAppStore.getState();
+
+    // Advance collision cursor even when muted so enabling audio later doesn't replay stale hits.
+    const collRev = collisionChannel.revision;
+    const hasNewCollision = collRev !== lastCollisionRevRef.current;
+    lastCollisionRevRef.current = collRev;
+
+    if (!graph || graph.context.state !== "running") return;
+
     const active =
       state.audioEnabled &&
       (state.mode === "simulation" ||
         state.mode === "training" ||
         state.mode === "live" ||
         state.playback.isPlaying);
+
+    mixOptsRef.current.volume = state.audioVolume;
+    mixOptsRef.current.weatherPreset = state.weatherPreset;
+
     const mix = computeOceanAudioMix(
       telemetryChannel.getLiveFrame(),
       resolveEffectiveSeaState(state.mode, state.seaState, state.activeDataset),
       active,
       mixRef.current,
+      mixOptsRef.current,
     );
     const now = graph.context.currentTime;
     graph.masterGain.gain.setTargetAtTime(mix.masterGain, now, RAMP_TIME_SEC);
@@ -327,6 +439,15 @@ export function OceanAudio() {
     graph.luffGain.gain.setTargetAtTime(mix.luffGain, now, RAMP_TIME_SEC);
     graph.luffFilter.frequency.setTargetAtTime(mix.luffFreqHz, now, RAMP_TIME_SEC);
     graph.luffLfo.frequency.setTargetAtTime(mix.luffRateHz, now, RAMP_TIME_SEC);
+    graph.rainGain.gain.setTargetAtTime(mix.rainGain, now, RAMP_TIME_SEC);
+    graph.rainFilter.frequency.setTargetAtTime(mix.rainFreqHz, now, RAMP_TIME_SEC);
+
+    if (hasNewCollision && active && state.audioVolume > 0) {
+      const latest = collisionChannel.getLatest();
+      if (latest) {
+        triggerCollisionThud(graph, latest.kind, latest.impactSpeedMps, state.audioVolume);
+      }
+    }
   });
 
   return null;

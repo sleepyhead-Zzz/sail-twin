@@ -1,5 +1,43 @@
-import { BufferAttribute, MeshPhysicalMaterial, MeshStandardMaterial } from "three";
+import { BufferAttribute, Color, MeshPhysicalMaterial, MeshStandardMaterial } from "three";
 import type { BufferGeometry, Material } from "three";
+import type { VesselProfileId } from "@/contracts";
+
+export interface VesselLivery {
+  readonly gelcoatTint: string;
+  readonly proceduralHull: string;
+  readonly proceduralBootstripe: string;
+  readonly proceduralBottom: string;
+  readonly sparTint: string;
+}
+
+/** Distinct marine hull & bootstripe palettes distinguishing the 7m, 11m, and 13m vessel classes. */
+export const VESSEL_LIVERIES: Readonly<Record<VesselProfileId, VesselLivery>> = {
+  "trainer-7m": {
+    gelcoatTint: "#dbeeff",
+    proceduralHull: "#e8f3fa",
+    proceduralBootstripe: "#0284c7",
+    proceduralBottom: "#173247",
+    sparTint: "#cfd6dc",
+  },
+  "racer-11m": {
+    gelcoatTint: "#ffffff",
+    proceduralHull: "#f3f5f4",
+    proceduralBootstripe: "#b3262e",
+    proceduralBottom: "#1d3a4d",
+    sparTint: "#2a3138",
+  },
+  "cruiser-13m": {
+    gelcoatTint: "#b9cadc",
+    proceduralHull: "#223b56",
+    proceduralBootstripe: "#d4a84b",
+    proceduralBottom: "#132333",
+    sparTint: "#d5d8dc",
+  },
+};
+
+export function getVesselLivery(id: VesselProfileId): VesselLivery {
+  return VESSEL_LIVERIES[id];
+}
 
 /*
  * sailboat.glb bakes one half-matt dielectric over the whole boat. Its colour and normal maps stay;
@@ -100,10 +138,15 @@ export function createFinishes(source: Material) {
     clearcoat: 0.6,
     clearcoatRoughness: 0.18,
   });
+  const liveryColor = new Color();
   return {
     hull: [gelcoat, stainless, deck],
     gelcoat,
     carbon,
+    applyLivery(vesselId: VesselProfileId) {
+      const livery = VESSEL_LIVERIES[vesselId];
+      gelcoat.color.copy(liveryColor.set(livery.gelcoatTint));
+    },
     dispose() {
       for (const material of [gelcoat, stainless, deck, carbon]) material.dispose();
     },

@@ -7,7 +7,12 @@ import {
   type TelemetryDataset,
 } from "@/contracts";
 import { createWaveFieldSampler } from "@/domain";
-import { createOceanGeometry } from "../ocean/OceanSurface";
+import {
+  computeProjectedShadowOffsetXZ,
+  createOceanGeometry,
+  detailQualityLevel,
+} from "../ocean/OceanSurface";
+import { WEATHER_PRESETS } from "../sky/atmosphere";
 import {
   WAVE_COMPONENT_COUNT,
   createWaveUniforms,
@@ -354,5 +359,36 @@ describe("resolveEffectiveSeaState", () => {
     expect(resolveEffectiveSeaState("simulation", simSea, ds)).toBe(simSea);
     expect(resolveEffectiveSeaState("training", simSea, ds)).toBe(simSea);
     expect(resolveEffectiveSeaState("live", simSea, ds)).toBe(simSea);
+  });
+});
+
+describe("sun-projected ocean shadow & quality detail", () => {
+  it("projects hull & rig shadow strictly opposite sun direction and shortens at high midday sun", () => {
+    const midday = WEATHER_PRESETS.midday.sunDirection;
+    const golden = WEATHER_PRESETS.golden.sunDirection;
+    const dusk = WEATHER_PRESETS.dusk.sunDirection;
+
+    const midShadow = computeProjectedShadowOffsetXZ(midday, 10);
+    const goldShadow = computeProjectedShadowOffsetXZ(golden, 10);
+    const duskShadow = computeProjectedShadowOffsetXZ(dusk, 10);
+
+    // Opposite the horizontal sun ray (dot product strictly negative).
+    expect(midShadow.dx * midday.x + midShadow.dz * midday.z).toBeLessThan(0);
+    expect(goldShadow.dx * golden.x + goldShadow.dz * golden.z).toBeLessThan(0);
+    expect(duskShadow.dx * dusk.x + duskShadow.dz * dusk.z).toBeLessThan(0);
+
+    // Higher 58° midday sun casts a significantly shorter shadow than 20° golden hour.
+    const midLen = Math.hypot(midShadow.dx, midShadow.dz);
+    const goldLen = Math.hypot(goldShadow.dx, goldShadow.dz);
+    const duskLen = Math.hypot(duskShadow.dx, duskShadow.dz);
+    expect(midLen).toBeLessThan(goldLen * 0.4);
+    // Low grazing twilight shadow remains clamped/bounded rather than stretching to infinity.
+    expect(duskLen).toBeLessThanOrEqual(36.01);
+  });
+
+  it("maps graphics quality presets to ocean fragment detail tiers", () => {
+    expect(detailQualityLevel("low")).toBe(0);
+    expect(detailQualityLevel("medium")).toBe(1);
+    expect(detailQualityLevel("high")).toBe(2);
   });
 });

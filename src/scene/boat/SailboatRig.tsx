@@ -1,9 +1,11 @@
 import { Suspense } from "react";
 import { BOAT_NODE_NAMES } from "@/contracts";
+import { useAppStore } from "@/store";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { useDisposable } from "../useDisposable";
 import { ArticulatedRig } from "./ArticulatedRig";
-import { GlbSailboatModel } from "./GlbSailboatModel";
+import { CockpitHelmWheel, GlbSailboatModel } from "./GlbSailboatModel";
+import { getVesselLivery } from "./glbMaterials";
 import {
   createBoomGeometry,
   createCoachroofGeometry,
@@ -23,19 +25,21 @@ import { createTeakTexture } from "./surfaceTextures";
 
 function Hull() {
   const hull = useDisposable(createHullGeometry);
+  const vesselProfileId = useAppStore((state) => state.vesselProfileId);
+  const livery = getVesselLivery(vesselProfileId);
   return (
     <mesh name={BOAT_NODE_NAMES.HullMesh} geometry={hull} castShadow receiveShadow>
-      <meshStandardMaterial attach="material-0" color="#1d3a4d" roughness={0.75} />
+      <meshStandardMaterial attach="material-0" color={livery.proceduralBottom} roughness={0.75} />
       <meshPhysicalMaterial
         attach="material-1"
-        color="#b3262e"
+        color={livery.proceduralBootstripe}
         roughness={0.25}
         clearcoat={1}
         clearcoatRoughness={0.08}
       />
       <meshPhysicalMaterial
         attach="material-2"
-        color="#f3f5f4"
+        color={livery.proceduralHull}
         roughness={0.3}
         clearcoat={1}
         clearcoatRoughness={0.06}
@@ -128,6 +132,7 @@ function ProceduralSailboatModel() {
           <Hull />
           <DeckAndFittings />
           <Keel />
+          <CockpitHelmWheel position={[0, 1.38, 3.35]} />
         </>
       }
       rudder={<RudderBlade />}

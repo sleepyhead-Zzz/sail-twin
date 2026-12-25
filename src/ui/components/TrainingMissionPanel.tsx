@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   CoachingCue,
@@ -194,16 +194,6 @@ export function TrainingMissionPanel() {
     trainingController.getRuntime,
     trainingController.getRuntime,
   );
-
-  // Drive pure mission state machine at 12Hz while a training run is active.
-  useEffect(() => {
-    if (mode !== "training" || activeMissionId === null) return;
-    if (missionStatus !== "running" && missionStatus !== "completed") return;
-    const interval = setInterval(() => {
-      trainingController.tickMission();
-    }, 1000 / 12);
-    return () => clearInterval(interval);
-  }, [mode, activeMissionId, missionStatus]);
 
   const showHall = trainingPanelOpen || (mode === "training" && activeMissionId === null);
 

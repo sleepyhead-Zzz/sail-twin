@@ -10,7 +10,7 @@ import {
 import type { HarborObstacleSpec } from "@/contracts";
 import { useAppStore } from "@/store";
 import { WAVE_GLSL, oceanWaves } from "../ocean/waveUniforms";
-import { SKY_GLSL } from "../sky/atmosphere";
+import { SKY_GLSL, atmosphereUniforms, getWeatherAtmosphere } from "../sky/atmosphere";
 import { useDisposable } from "../useDisposable";
 
 /** Deterministic PRNG for procedural stone/timber surface micro-variation. */
@@ -158,7 +158,7 @@ function createHarborMaterials() {
     roughness: 0.25,
   });
   const foamSkirt = new ShaderMaterial({
-    uniforms: { ...oceanWaves.uniforms },
+    uniforms: { ...oceanWaves.uniforms, ...atmosphereUniforms.uniforms },
     vertexShader: FOAM_SKIRT_VERTEX,
     fragmentShader: FOAM_SKIRT_FRAGMENT,
     transparent: true,
@@ -349,9 +349,11 @@ function PierDockStructure({
 function ChannelPostStructure({
   obstacle,
   materials,
+  nightBoost,
 }: {
   readonly obstacle: HarborObstacleSpec;
   readonly materials: HarborMaterials;
+  readonly nightBoost: number;
 }) {
   const radius = Math.max(0.35, Math.min(obstacle.halfWidthM, obstacle.halfLengthM));
   const height = Math.max(2.5, obstacle.heightM);
@@ -361,6 +363,12 @@ function ChannelPostStructure({
       : obstacle.beaconColor === "green"
         ? materials.beaconGreen
         : materials.beaconWhite;
+  const beaconLightColor =
+    obstacle.beaconColor === "red"
+      ? "#ff3333"
+      : obstacle.beaconColor === "green"
+        ? "#22ff77"
+        : "#fff8e6";
 
   return (
     <group
@@ -380,6 +388,15 @@ function ChannelPostStructure({
       <mesh position={[0, height * 0.5 + 0.3, 0]} material={lanternMat}>
         <cylinderGeometry args={[radius * 0.42, radius * 0.42, 0.55, 12]} />
       </mesh>
+      {nightBoost > 0 && (
+        <pointLight
+          position={[0, height * 0.5 + 0.65, 0]}
+          color={beaconLightColor}
+          intensity={5.5 * nightBoost}
+          distance={36}
+          decay={2}
+        />
+      )}
     </group>
   );
 }
@@ -390,9 +407,11 @@ function ChannelPostStructure({
  */
 export function NearshoreHarbor() {
   const obstacles = useAppStore((state) => state.activeCourse.obstacles);
+  const weather = useAppStore((state) => state.weatherPreset);
   const materials = useDisposable(createHarborMaterials);
 
   if (obstacles.length === 0) return null;
+  const nightBoost = getWeatherAtmosphere(weather).navLightStrength;
 
   return (
     <group name="NearshoreHarborRoot">
@@ -404,7 +423,12 @@ export function NearshoreHarbor() {
         }
         if (obstacle.kind === "channel-post") {
           return (
-            <ChannelPostStructure key={obstacle.id} obstacle={obstacle} materials={materials} />
+            <ChannelPostStructure
+              key={obstacle.id}
+              obstacle={obstacle}
+              materials={materials}
+              nightBoost={nightBoost}
+            />
           );
         }
         return <PierDockStructure key={obstacle.id} obstacle={obstacle} materials={materials} />;

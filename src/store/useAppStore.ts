@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  DEFAULT_AUDIO_VOLUME,
   DEFAULT_AUTOPILOT_STATE,
   DEFAULT_CONTROL_INPUTS,
   DEFAULT_COURSE_SPEC,
@@ -11,7 +12,10 @@ import {
   DEFAULT_SEA_STATE,
   DEFAULT_WIND_PARAMS,
   DEFAULT_WIND_VARIATION,
+  MAX_MAGNETIC_VARIATION_DEG,
+  MIN_MAGNETIC_VARIATION_DEG,
   type AppMode,
+  type AudioStatus,
   type AutopilotState,
   type CameraPreset,
   type ComparisonTrackConfig,
@@ -26,11 +30,13 @@ import {
   type MissionId,
   type MissionRunStatus,
   type MissionScorecard,
+  type PersistedSettings,
   type PhysicsEngineStatus,
   type PlaybackState,
   type ReefLevel,
   type SailboatPoseSnapshot,
   type SeaStateParams,
+  type SpeedUnit,
   type TelemetryDataset,
   type TelemetryDatasetMeta,
   type VesselProfileId,
@@ -84,6 +90,15 @@ export interface AppState {
   cameraPreset: CameraPreset;
   layers: LayerVisibility;
   audioEnabled: boolean;
+  audioVolume: number;
+  audioStatus: AudioStatus;
+  speedUnit: SpeedUnit;
+  magneticVariationDeg: number;
+  presentationMode: boolean;
+  settingsModalOpen: boolean;
+  shortcutHelpOpen: boolean;
+  gamepadConnected: boolean;
+  gamepadName: string | null;
   liveStatus: LiveStreamStatus;
   liveConfig: LiveConnectionConfig;
   liveStats: LiveStreamStats;
@@ -138,6 +153,16 @@ export interface AppState {
   setCameraPreset(cameraPreset: CameraPreset): void;
   setLayers(patch: Partial<LayerVisibility>): void;
   setAudioEnabled(audioEnabled: boolean): void;
+  setAudioVolume(audioVolume: number): void;
+  setAudioStatus(audioStatus: AudioStatus): void;
+  setSpeedUnit(speedUnit: SpeedUnit): void;
+  setMagneticVariationDeg(magneticVariationDeg: number): void;
+  setPresentationMode(presentationMode: boolean): void;
+  togglePresentationMode(): void;
+  setSettingsModalOpen(settingsModalOpen: boolean): void;
+  setShortcutHelpOpen(shortcutHelpOpen: boolean): void;
+  setGamepadStatus(connected: boolean, name: string | null): void;
+  applyPersistedSettings(partial: Partial<PersistedSettings>): void;
   setLiveStatus(liveStatus: LiveStreamStatus): void;
   setLiveConfig(patch: Partial<LiveConnectionConfig>): void;
   setLiveStats(patch: Partial<LiveStreamStats>): void;
@@ -201,6 +226,11 @@ function pickNextComparisonColor(existing: readonly ComparisonTrackConfig[]): st
   return COMPARISON_TRACK_COLORS[existing.length % COMPARISON_TRACK_COLORS.length]!;
 }
 
+function clampFinite(value: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, value));
+}
+
 function buildActiveDatasetPatch(dataset: TelemetryDataset | null, loop = true) {
   return {
     activeDataset: dataset,
@@ -258,6 +288,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   cameraPreset: "chase",
   layers: DEFAULT_LAYER_VISIBILITY,
   audioEnabled: false,
+  audioVolume: DEFAULT_AUDIO_VOLUME,
+  audioStatus: "muted",
+  speedUnit: "knots",
+  magneticVariationDeg: 0,
+  presentationMode: false,
+  settingsModalOpen: false,
+  shortcutHelpOpen: false,
+  gamepadConnected: false,
+  gamepadName: null,
   liveStatus: "disconnected",
   liveConfig: DEFAULT_LIVE_CONNECTION_CONFIG,
   liveStats: DEFAULT_LIVE_STREAM_STATS,
@@ -397,6 +436,49 @@ export const useAppStore = create<AppState>((set, get) => ({
   setCameraPreset: (cameraPreset) => set({ cameraPreset }),
   setLayers: (patch) => set(({ layers }) => ({ layers: { ...layers, ...patch } })),
   setAudioEnabled: (audioEnabled) => set({ audioEnabled }),
+  setAudioVolume: (audioVolume) =>
+    set(({ audioVolume: prev }) => ({
+      audioVolume: clampFinite(audioVolume, 0, 1, prev),
+    })),
+  setAudioStatus: (audioStatus) => set({ audioStatus }),
+  setSpeedUnit: (speedUnit) => set({ speedUnit }),
+  setMagneticVariationDeg: (magneticVariationDeg) =>
+    set(({ magneticVariationDeg: prev }) => ({
+      magneticVariationDeg: clampFinite(
+        magneticVariationDeg,
+        MIN_MAGNETIC_VARIATION_DEG,
+        MAX_MAGNETIC_VARIATION_DEG,
+        prev,
+      ),
+    })),
+  setPresentationMode: (presentationMode) => set({ presentationMode }),
+  togglePresentationMode: () =>
+    set(({ presentationMode }) => ({ presentationMode: !presentationMode })),
+  setSettingsModalOpen: (settingsModalOpen) => set({ settingsModalOpen }),
+  setShortcutHelpOpen: (shortcutHelpOpen) => set({ shortcutHelpOpen }),
+  setGamepadStatus: (gamepadConnected, gamepadName) =>
+    set({ gamepadConnected, gamepadName: gamepadConnected ? gamepadName : null }),
+  applyPersistedSettings: (partial) =>
+    set((state) => ({
+      ...(partial.speedUnit !== undefined ? { speedUnit: partial.speedUnit } : {}),
+      ...(partial.magneticVariationDeg !== undefined
+        ? {
+            magneticVariationDeg: clampFinite(
+              partial.magneticVariationDeg,
+              MIN_MAGNETIC_VARIATION_DEG,
+              MAX_MAGNETIC_VARIATION_DEG,
+              state.magneticVariationDeg,
+            ),
+          }
+        : {}),
+      ...(partial.graphicsQuality !== undefined
+        ? { graphicsQuality: partial.graphicsQuality }
+        : {}),
+      ...(partial.audioVolume !== undefined
+        ? { audioVolume: clampFinite(partial.audioVolume, 0, 1, state.audioVolume) }
+        : {}),
+      ...(partial.weatherPreset !== undefined ? { weatherPreset: partial.weatherPreset } : {}),
+    })),
   setLiveStatus: (liveStatus) => set({ liveStatus }),
   setLiveConfig: (patch) => set(({ liveConfig }) => ({ liveConfig: { ...liveConfig, ...patch } })),
   setLiveStats: (patch) => set(({ liveStats }) => ({ liveStats: { ...liveStats, ...patch } })),

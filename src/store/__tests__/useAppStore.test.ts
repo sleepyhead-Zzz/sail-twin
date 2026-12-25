@@ -505,4 +505,73 @@ describe("useAppStore", () => {
     getState().upsertPersistedDataset(updatedPrimary);
     expect(getState().builtinDataset).toBe(updatedPrimary);
   });
+
+  it("manages M4 settings clamping, applyPersistedSettings, presentationMode, audioStatus, and gamepadStatus", () => {
+    expect(getState()).toMatchObject({
+      speedUnit: "knots",
+      magneticVariationDeg: 0,
+      audioVolume: 0.75,
+      audioStatus: "muted",
+      presentationMode: false,
+      settingsModalOpen: false,
+      shortcutHelpOpen: false,
+      gamepadConnected: false,
+      gamepadName: null,
+    });
+
+    getState().setSpeedUnit("kmh");
+    getState().setMagneticVariationDeg(45);
+    expect(getState().magneticVariationDeg).toBe(30);
+    getState().setMagneticVariationDeg(-90);
+    expect(getState().magneticVariationDeg).toBe(-30);
+    getState().setMagneticVariationDeg(Number.NaN);
+    expect(getState().magneticVariationDeg).toBe(-30);
+
+    getState().setAudioVolume(1.8);
+    expect(getState().audioVolume).toBe(1);
+    getState().setAudioVolume(-0.4);
+    expect(getState().audioVolume).toBe(0);
+    getState().setAudioVolume(Number.POSITIVE_INFINITY);
+    expect(getState().audioVolume).toBe(0);
+
+    getState().setAudioStatus("blocked");
+    expect(getState().audioStatus).toBe("blocked");
+
+    getState().togglePresentationMode();
+    expect(getState().presentationMode).toBe(true);
+    getState().setPresentationMode(false);
+    expect(getState().presentationMode).toBe(false);
+
+    getState().setSettingsModalOpen(true);
+    getState().setShortcutHelpOpen(true);
+    expect(getState().settingsModalOpen).toBe(true);
+    expect(getState().shortcutHelpOpen).toBe(true);
+
+    getState().setGamepadStatus(true, "Xbox Wireless Controller");
+    expect(getState().gamepadConnected).toBe(true);
+    expect(getState().gamepadName).toBe("Xbox Wireless Controller");
+    getState().setGamepadStatus(false, "stale-name");
+    expect(getState().gamepadConnected).toBe(false);
+    expect(getState().gamepadName).toBeNull();
+
+    getState().applyPersistedSettings({
+      speedUnit: "mps",
+      magneticVariationDeg: 12.5,
+      graphicsQuality: "low",
+      audioVolume: 0.4,
+      weatherPreset: "dusk",
+    });
+    expect(getState()).toMatchObject({
+      speedUnit: "mps",
+      magneticVariationDeg: 12.5,
+      graphicsQuality: "low",
+      audioVolume: 0.4,
+      weatherPreset: "dusk",
+    });
+
+    // Out-of-range values passed through applyPersistedSettings are clamped safely.
+    getState().applyPersistedSettings({ magneticVariationDeg: -50, audioVolume: 5 });
+    expect(getState().magneticVariationDeg).toBe(-30);
+    expect(getState().audioVolume).toBe(1);
+  });
 });

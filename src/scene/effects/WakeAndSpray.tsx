@@ -16,7 +16,7 @@ import { BLACK_TEXEL, TextureUniform } from "../TextureUniform";
 import { useDisposable } from "../useDisposable";
 import { applyBoatPose } from "../boat/boatPose";
 import { WAVE_GLSL, oceanWaves, resolveEffectiveSeaState } from "../ocean/waveUniforms";
-import { SKY_GLSL } from "../sky/atmosphere";
+import { SKY_GLSL, atmosphereUniforms } from "../sky/atmosphere";
 import { SprayPool, WakeRibbon } from "./wakeBuffers";
 import { computeSprayEmissionRate } from "./wakeMath";
 
@@ -128,14 +128,14 @@ function createEffects() {
   const wake = new WakeRibbon(WAKE_ROWS);
   const spray = new SprayPool(SPRAY_CAPACITY);
   const wakeMaterial = new ShaderMaterial({
-    uniforms: { ...oceanWaves.uniforms, uFoam },
+    uniforms: { ...oceanWaves.uniforms, ...atmosphereUniforms.uniforms, uFoam },
     vertexShader: WAKE_VERTEX,
     fragmentShader: WAKE_FRAGMENT,
     transparent: true,
     depthWrite: false,
   });
   const sprayMaterial = new ShaderMaterial({
-    uniforms: { uFoam, uViewportHeight: { value: 1 } },
+    uniforms: { ...atmosphereUniforms.uniforms, uFoam, uViewportHeight: { value: 1 } },
     vertexShader: SPRAY_VERTEX,
     fragmentShader: SPRAY_FRAGMENT,
     transparent: true,

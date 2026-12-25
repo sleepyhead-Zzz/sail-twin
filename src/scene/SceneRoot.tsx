@@ -4,7 +4,9 @@ import { Canvas, useThree } from "@react-three/fiber";
 import { Bloom, EffectComposer, ToneMapping } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
 import { useTranslation } from "react-i18next";
-import { NoToneMapping } from "three";
+import { ACESFilmicToneMapping, NoToneMapping } from "three";
+import type { GraphicsQuality } from "@/contracts";
+import { useAppStore } from "@/store";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { OceanAudio } from "./audio/OceanAudio";
 import { GhostSailboat } from "./boat/GhostSailboat";
@@ -16,14 +18,33 @@ import { CourseMarks } from "./effects/CourseMarks";
 import { CourseOverlay3D } from "./effects/CourseOverlay3D";
 import { TrackLine } from "./effects/TrackLine";
 import { WakeAndSpray } from "./effects/WakeAndSpray";
+import { WeatherRain } from "./effects/WeatherRain";
 import { WindVectors } from "./effects/WindVectors";
 import { OceanSurface } from "./ocean/OceanSurface";
 import { PhysicsRig } from "./physics/PhysicsRig";
+import { GamepadHelmBridge } from "./physics/useGamepadHelm";
 import { useKeyboardHelm } from "./physics/useKeyboardHelm";
 import { SkyDome } from "./sky/SkyDome";
 import { SunLight } from "./sky/SunLight";
-import { ENVIRONMENT_INTENSITY, FOG_DENSITY, HDRI_YAW_RAD, HORIZON_COLOR } from "./sky/atmosphere";
+import { HDRI_YAW_RAD, getWeatherAtmosphere } from "./sky/atmosphere";
 import { NearshoreHarbor } from "./world/NearshoreHarbor";
+
+export interface GraphicsQualityProfile {
+  readonly dpr: number | [number, number];
+  readonly enablePostProcessing: boolean;
+  readonly composerMultisampling: number;
+}
+
+export function getGraphicsQualityProfile(quality: GraphicsQuality): GraphicsQualityProfile {
+  switch (quality) {
+    case "low":
+      return { dpr: 1, enablePostProcessing: false, composerMultisampling: 0 };
+    case "medium":
+      return { dpr: [1, 1.5], enablePostProcessing: true, composerMultisampling: 0 };
+    case "high":
+      return { dpr: [1, 2], enablePostProcessing: true, composerMultisampling: 4 };
+  }
+}
 
 /** Subscribes a WebGL canvas to context loss/restore events, calling preventDefault on loss. */
 export function bindWebGLContextHandlers(
@@ -58,6 +79,19 @@ function WebGLContextMonitor({
     () => bindWebGLContextHandlers(gl.domElement, onContextLost, onContextRestored),
     [gl, onContextLost, onContextRestored],
   );
+  return null;
+}
+
+/** Switches renderer tone mapping directly when Low quality bypasses EffectComposer. */
+function QualityToneMappingSync({
+  enablePostProcessing,
+}: {
+  readonly enablePostProcessing: boolean;
+}) {
+  const get = useThree((state) => state.get);
+  useEffect(() => {
+    get().gl.toneMapping = enablePostProcessing ? NoToneMapping : ACESFilmicToneMapping;
+  }, [get, enablePostProcessing]);
   return null;
 }
 
@@ -108,19 +142,27 @@ function WebGLContextRecoveryOverlay({ onRetry }: { readonly onRetry: () => void
   );
 }
 
-/** Image-based light from the golden-hour HDRI, or from the procedural sky without it. */
+/** Image-based light from the golden-hour HDRI in golden mode, or from the live procedural sky. */
 function SkyLight() {
+  const weather = useAppStore((state) => state.weatherPreset);
+  const spec = getWeatherAtmosphere(weather);
   const proceduralSky = (
-    <Environment frames={1} resolution={128} environmentIntensity={ENVIRONMENT_INTENSITY}>
-      <SkyDome />
+    <Environment
+      key={weather}
+      frames={1}
+      resolution={128}
+      environmentIntensity={spec.environmentIntensity}
+    >
+      <SkyDome staticPreset={weather} />
     </Environment>
   );
+  if (weather !== "golden") return proceduralSky;
   return (
     <ErrorBoundary fallback={proceduralSky}>
       <Suspense fallback={proceduralSky}>
         <Environment
           files="/env/ocean_golden.hdr"
-          environmentIntensity={ENVIRONMENT_INTENSITY}
+          environmentIntensity={spec.environmentIntensity}
           environmentRotation={[0, HDRI_YAW_RAD, 0]}
         />
       </Suspense>
@@ -128,8 +170,21 @@ function SkyLight() {
   );
 }
 
+function WeatherEnvironmentLights() {
+  const weather = useAppStore((state) => state.weatherPreset);
+  const spec = getWeatherAtmosphere(weather);
+  return (
+    <>
+      <fogExp2 attach="fog" args={[spec.horizonColor, spec.fogDensity]} />
+      <hemisphereLight args={[spec.hemiSkyColor, spec.hemiGroundColor, spec.hemiIntensity]} />
+    </>
+  );
+}
+
 export function SceneRoot() {
   useKeyboardHelm();
+  const quality = useAppStore((state) => state.graphicsQuality);
+  const qualityProfile = getGraphicsQualityProfile(quality);
   const [contextLost, setContextLost] = useState(false);
   const [recoveryKey, setRecoveryKey] = useState(0);
   const handleContextLost = useCallback(() => setContextLost(true), []);
@@ -145,7 +200,7 @@ export function SceneRoot() {
         <Canvas
           key={recoveryKey}
           shadows
-          dpr={[1, 2]}
+          dpr={qualityProfile.dpr}
           gl={{ antialias: false, toneMapping: NoToneMapping }}
           camera={{ fov: 45, near: 0.2, far: 1500, position: [14, 7, 16] }}
         >
@@ -153,12 +208,13 @@ export function SceneRoot() {
             onContextLost={handleContextLost}
             onContextRestored={handleContextRestored}
           />
-          <fogExp2 attach="fog" args={[HORIZON_COLOR, FOG_DENSITY]} />
-          <hemisphereLight args={["#cfe6f7", "#1c5166", 0.2]} />
+          <QualityToneMappingSync enablePostProcessing={qualityProfile.enablePostProcessing} />
+          <WeatherEnvironmentLights />
           <SunLight />
           <SkyDome />
           <SkyLight />
 
+          <GamepadHelmBridge />
           <ReplayDriver />
           <LiveDriver />
           <PhysicsRig />
@@ -167,6 +223,7 @@ export function SceneRoot() {
           <SailboatRig />
           <GhostSailboat />
           <WakeAndSpray />
+          <WeatherRain />
           <CourseMarks />
           <CourseOverlay3D />
           <TrackLine />
@@ -174,16 +231,18 @@ export function SceneRoot() {
           <BoatCameraRig />
           <OceanAudio />
 
-          {/* The scene stays in linear HDR; tone mapping happens once, after bloom. */}
-          <EffectComposer multisampling={4}>
-            <Bloom
-              mipmapBlur
-              luminanceThreshold={1.15}
-              luminanceSmoothing={0.25}
-              intensity={0.32}
-            />
-            <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
-          </EffectComposer>
+          {/* High/Medium keep the scene in linear HDR and tone-map once after bloom; Low uses direct ACES. */}
+          {qualityProfile.enablePostProcessing && (
+            <EffectComposer multisampling={qualityProfile.composerMultisampling}>
+              <Bloom
+                mipmapBlur
+                luminanceThreshold={1.15}
+                luminanceSmoothing={0.25}
+                intensity={0.32}
+              />
+              <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+            </EffectComposer>
+          )}
         </Canvas>
       </ErrorBoundary>
       {contextLost && <WebGLContextRecoveryOverlay onRetry={handleRetry} />}

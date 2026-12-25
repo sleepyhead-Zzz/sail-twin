@@ -137,6 +137,10 @@ describe("dictionaries", () => {
       expect(en.course.presetName[preset]).toBeTruthy();
       expect(zhCN.course.presetName[preset]).toBeTruthy();
     }
+    for (const weather of ["midday", "golden", "squall", "dusk"] as const) {
+      expect(en.weather[weather]).toBeTruthy();
+      expect(zhCN.weather[weather]).toBeTruthy();
+    }
   });
 });
 

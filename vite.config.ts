@@ -22,7 +22,7 @@ export default defineConfig({
             { name: "three", test: /node_modules[\\/]three[\\/]/, priority: 3 },
             {
               name: "react",
-              test: /node_modules[\\/](react|react-dom|scheduler|zustand|i18next|react-i18next)[\\/]/,
+              test: /node_modules[\\/](react|react-dom|scheduler|zustand|use-sync-external-store|i18next|react-i18next|html-parse-stringify|void-elements)[\\/]/,
               priority: 2,
             },
             { name: "r3f", test: /node_modules[\\/]/, priority: 1 },

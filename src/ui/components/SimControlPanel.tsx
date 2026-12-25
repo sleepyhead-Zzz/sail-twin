@@ -10,13 +10,16 @@ import {
   type SeaStateParams,
   type SeaStatePresetId,
   type VesselProfileId,
+  type WeatherPresetId,
   type WindParams,
 } from "@/contracts";
 import { deriveSeaStateFromWind, normalizeAngle2Pi } from "@/domain";
 import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
-import { formatBearing, formatKnots, formatSidedDeg } from "../format";
+import { formatBearingWithRef, formatSidedDeg, formatSpeedWithUnit } from "../format";
 import { resetSimulation } from "../recording";
 import { FOCUS_RING, SegmentedControl } from "./controls";
+
+const WEATHER_PRESET_IDS: readonly WeatherPresetId[] = ["midday", "golden", "squall", "dusk"];
 
 const MAX_RUDDER_DEG = 35;
 const MAX_MAIN_DEG = 80;
@@ -337,12 +340,18 @@ function ToggleSwitch({
   );
 }
 
-function AutopilotTargetReadout({ autopilot }: { autopilot: AutopilotState }) {
+function AutopilotTargetReadout({
+  autopilot,
+  magVarDeg,
+}: {
+  autopilot: AutopilotState;
+  magVarDeg: number;
+}) {
   const { t } = useTranslation();
   if (autopilot.mode === "heading") {
     return (
       <span data-testid="ap-target-readout" className="font-mono text-xs text-cyan-200">
-        {formatBearing(autopilot.targetRad)}°
+        {formatBearingWithRef(autopilot.targetRad, magVarDeg)}
       </span>
     );
   }
@@ -391,6 +400,10 @@ export function SimControlPanel() {
   const { t } = useTranslation();
   const vesselProfileId = useAppStore((state) => state.vesselProfileId);
   const setVesselProfileId = useAppStore((state) => state.setVesselProfileId);
+  const weatherPreset = useAppStore((state) => state.weatherPreset);
+  const setWeatherPreset = useAppStore((state) => state.setWeatherPreset);
+  const speedUnit = useAppStore((state) => state.speedUnit);
+  const magVarDeg = useAppStore((state) => state.magneticVariationDeg);
   const wind = useAppStore((state) => state.wind);
   const windVariation = useAppStore((state) => state.windVariation);
   const setWindVariation = useAppStore((state) => state.setWindVariation);
@@ -487,6 +500,30 @@ export function SimControlPanel() {
                 })}
               </div>
             </div>
+            <div>
+              <div className="mb-1.5 text-xs text-slate-300">{t("weather.label")}</div>
+              <div role="group" aria-label={t("weather.label")} className="grid grid-cols-4 gap-1">
+                {WEATHER_PRESET_IDS.map((id) => {
+                  const active = weatherPreset === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      data-testid={`btn-sim-weather-${id}`}
+                      aria-pressed={active}
+                      onClick={() => setWeatherPreset(id)}
+                      className={`h-7 cursor-pointer rounded-lg px-1 text-[11px] font-medium transition-colors ${FOCUS_RING} ${
+                        active
+                          ? "bg-cyan-300/20 text-cyan-100 ring-1 ring-cyan-300/40 ring-inset"
+                          : "bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      {t(`weather.${id}`)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </section>
 
           <section className="space-y-2 border-t border-white/10 px-4 py-3">
@@ -525,7 +562,11 @@ export function SimControlPanel() {
               max={25}
               step={0.5}
               fillFrom={0}
-              valueText={`${formatKnots(wind.trueWindSpeedMps)} kn · ${wind.trueWindSpeedMps.toFixed(1)} m/s`}
+              valueText={
+                speedUnit === "mps"
+                  ? formatSpeedWithUnit(wind.trueWindSpeedMps, speedUnit)
+                  : `${formatSpeedWithUnit(wind.trueWindSpeedMps, speedUnit)} · ${wind.trueWindSpeedMps.toFixed(1)} m/s`
+              }
               onChange={(trueWindSpeedMps) => updateWindWithCoupling({ trueWindSpeedMps })}
             />
             <SliderRow
@@ -535,7 +576,7 @@ export function SimControlPanel() {
               min={0}
               max={360}
               step={1}
-              valueText={`${formatBearing(wind.trueWindDirRad)}°`}
+              valueText={formatBearingWithRef(wind.trueWindDirRad, magVarDeg)}
               // Bearings live in [0, 2π), so the far end of the slider is north again.
               onChange={(deg) =>
                 updateWindWithCoupling({ trueWindDirRad: (deg % 360) * DEG_TO_RAD })
@@ -559,7 +600,11 @@ export function SimControlPanel() {
                   max={8}
                   step={0.5}
                   fillFrom={0}
-                  valueText={`±${formatKnots(windVariation.gustAmplitudeMps)} kn · ${windVariation.gustAmplitudeMps.toFixed(1)} m/s`}
+                  valueText={
+                    speedUnit === "mps"
+                      ? `±${formatSpeedWithUnit(windVariation.gustAmplitudeMps, speedUnit)}`
+                      : `±${formatSpeedWithUnit(windVariation.gustAmplitudeMps, speedUnit)} · ${windVariation.gustAmplitudeMps.toFixed(1)} m/s`
+                  }
                   onChange={(gustAmplitudeMps) => setWindVariation({ gustAmplitudeMps })}
                 />
                 <SliderRow
@@ -598,7 +643,7 @@ export function SimControlPanel() {
                 </span>
                 <span>
                   <span className="text-slate-400">{t("sim.seaDirShort")}</span>{" "}
-                  {formatBearing(seaState.waveDirRad)}°
+                  {formatBearingWithRef(seaState.waveDirRad, magVarDeg)}
                 </span>
               </div>
             ) : (
@@ -632,7 +677,7 @@ export function SimControlPanel() {
                   min={0}
                   max={360}
                   step={1}
-                  valueText={`${formatBearing(seaState.waveDirRad)}°`}
+                  valueText={formatBearingWithRef(seaState.waveDirRad, magVarDeg)}
                   onChange={(deg) => setSeaState({ waveDirRad: (deg % 360) * DEG_TO_RAD })}
                 />
               </div>
@@ -649,7 +694,11 @@ export function SimControlPanel() {
               max={3}
               step={0.1}
               fillFrom={0}
-              valueText={`${formatKnots(current.speedMps)} kn · ${current.speedMps.toFixed(1)} m/s`}
+              valueText={
+                speedUnit === "mps"
+                  ? formatSpeedWithUnit(current.speedMps, speedUnit)
+                  : `${formatSpeedWithUnit(current.speedMps, speedUnit)} · ${current.speedMps.toFixed(1)} m/s`
+              }
               onChange={(speedMps) => setCurrent({ speedMps })}
             />
             <SliderRow
@@ -659,7 +708,7 @@ export function SimControlPanel() {
               min={0}
               max={360}
               step={1}
-              valueText={`${formatBearing(current.setDirRad)}°`}
+              valueText={formatBearingWithRef(current.setDirRad, magVarDeg)}
               onChange={(deg) => setCurrent({ setDirRad: (deg % 360) * DEG_TO_RAD })}
             />
           </section>
@@ -668,7 +717,9 @@ export function SimControlPanel() {
             <div className="space-y-1.5">
               <div className="flex items-baseline justify-between">
                 <span className="text-xs text-slate-300">{t("sim.autopilot")}</span>
-                {autopilot.mode !== "off" && <AutopilotTargetReadout autopilot={autopilot} />}
+                {autopilot.mode !== "off" && (
+                  <AutopilotTargetReadout autopilot={autopilot} magVarDeg={magVarDeg} />
+                )}
               </div>
               <SegmentedControl
                 label={t("sim.autopilot")}

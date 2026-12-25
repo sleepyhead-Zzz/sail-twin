@@ -15,6 +15,30 @@ export type WeatherPresetId = "midday" | "golden" | "squall" | "dusk";
 export type GraphicsQuality = "low" | "medium" | "high";
 export type ReefLevel = 0 | 1 | 2;
 export type PhysicsEngineStatus = "idle" | "loading" | "ready" | "error";
+export type SpeedUnit = "knots" | "mps" | "kmh";
+export type AudioStatus = "muted" | "active" | "blocked" | "unsupported";
+
+export interface PersistedSettings {
+  readonly speedUnit: SpeedUnit;
+  /** Magnetic declination/variation in degrees, clamped to [-30, 30] (east positive). */
+  readonly magneticVariationDeg: number;
+  readonly graphicsQuality: GraphicsQuality;
+  /** Master ocean/interaction audio volume in [0, 1]. */
+  readonly audioVolume: number;
+  readonly weatherPreset: WeatherPresetId;
+}
+
+export const MIN_MAGNETIC_VARIATION_DEG = -30;
+export const MAX_MAGNETIC_VARIATION_DEG = 30;
+export const DEFAULT_AUDIO_VOLUME = 0.75;
+
+export const DEFAULT_PERSISTED_SETTINGS: PersistedSettings = {
+  speedUnit: "knots",
+  magneticVariationDeg: 0,
+  graphicsQuality: "high",
+  audioVolume: DEFAULT_AUDIO_VOLUME,
+  weatherPreset: "golden",
+};
 
 export type WindParams = Pick<CanonicalTelemetryFrame, "trueWindSpeedMps" | "trueWindDirRad">;
 

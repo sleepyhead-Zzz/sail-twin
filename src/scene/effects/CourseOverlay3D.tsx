@@ -12,7 +12,7 @@ import type { CourseGateSpec, CourseMarkSpec, Vec2, VesselProfileId } from "@/co
 import { computeLaylines, computeOptimalVmgAngles, getVesselProfile } from "@/domain";
 import { telemetryChannel, useAppStore } from "@/store";
 import { WAVE_GLSL, oceanWaves } from "../ocean/waveUniforms";
-import { FOG_DENSITY } from "../sky/atmosphere";
+import { atmosphereUniforms } from "../sky/atmosphere";
 import { useDisposable } from "../useDisposable";
 
 const GATE_SEGMENTS = 24;
@@ -43,6 +43,7 @@ uniform float uOpacity;
 uniform float uDashScale;
 uniform float uPulseSpeed;
 uniform float uTime;
+uniform float uFogDensity;
 varying float vAlong;
 varying float vDistance;
 void main() {
@@ -51,7 +52,7 @@ void main() {
     : 1.0;
   float pulse = uPulseSpeed > 0.0 ? (0.68 + 0.32 * sin(uTime * uPulseSpeed)) : 1.0;
   float edgeFade = uDashScale > 0.0 ? (1.0 - smoothstep(0.75, 1.0, vAlong)) : 1.0;
-  float haze = exp(-pow(${FOG_DENSITY.toFixed(6)} * vDistance, 2.0));
+  float haze = exp(-pow(uFogDensity * vDistance, 2.0));
   gl_FragColor = vec4(uColor, uOpacity * dash * pulse * edgeFade * haze);
   #include <colorspace_fragment>
 }
@@ -67,6 +68,7 @@ function createWaterOverlayMaterial(
   return new ShaderMaterial({
     uniforms: {
       ...oceanWaves.uniforms,
+      uFogDensity: atmosphereUniforms.uniforms.uFogDensity,
       uColor: { value: new Color(color) },
       uOpacity: { value: opacity },
       uLift: { value: lift },

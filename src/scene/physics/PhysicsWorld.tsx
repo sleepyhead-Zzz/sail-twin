@@ -50,6 +50,8 @@ import {
 } from "../drivers/multiVesselStepper";
 import { TetheredBuoyBody, type PhysicsUserData, type SimClock } from "./TetheredBuoyBody";
 import { createPoseReader, estimateAngularVelocityFromHistory, handoffPose } from "./poseHandoff";
+import { gamepadHelmInput } from "./useGamepadHelm";
+import { MAX_JIB_SAIL_RAD, MAX_MAIN_SAIL_RAD } from "./useKeyboardHelm";
 
 const STEP_SEC = 1 / 60;
 const TRIM_BLEND = 1 - Math.exp(-STEP_SEC / 0.4);
@@ -96,6 +98,10 @@ function createSimulation(simClock: SimClock) {
   const fleetStepper = createMultiVesselStepperState();
   let runStartTimeSec = 0;
   let lastBoundaryEventSec = Number.NEGATIVE_INFINITY;
+  let lastStoreMainSailRad = DEFAULT_CONTROL_INPUTS.mainSailAngleRad;
+  let lastStoreJibSailRad = DEFAULT_CONTROL_INPUTS.jibSailAngleRad;
+  let manualMainTargetRad = DEFAULT_CONTROL_INPUTS.mainSailAngleRad;
+  let manualJibTargetRad = DEFAULT_CONTROL_INPUTS.jibSailAngleRad;
   const hydroOptions: {
     vessel: VesselProfile;
     current: CurrentParams;
@@ -147,6 +153,10 @@ function createSimulation(simClock: SimClock) {
     sheets.jibSailAngleRad = atOrigin
       ? live.jibSailAngleRad
       : (state.handoffPose?.jibSailAngleRad ?? live.jibSailAngleRad);
+    lastStoreMainSailRad = state.controls.mainSailAngleRad;
+    lastStoreJibSailRad = state.controls.jibSailAngleRad;
+    manualMainTargetRad = state.controls.mainSailAngleRad;
+    manualJibTargetRad = state.controls.jibSailAngleRad;
 
     if (atOrigin) {
       sheets.rudderAngleRad = state.controls.rudderAngleRad;
@@ -184,6 +194,15 @@ function createSimulation(simClock: SimClock) {
     copyWindField(state);
     evaluateWindAt(windField, hull.timestampSec, hull.x, hull.z, localWind);
 
+    if (state.controls.mainSailAngleRad !== lastStoreMainSailRad) {
+      lastStoreMainSailRad = state.controls.mainSailAngleRad;
+      manualMainTargetRad = state.controls.mainSailAngleRad;
+    }
+    if (state.controls.jibSailAngleRad !== lastStoreJibSailRad) {
+      lastStoreJibSailRad = state.controls.jibSailAngleRad;
+      manualJibTargetRad = state.controls.jibSailAngleRad;
+    }
+
     if (state.controls.autoTrim) {
       windModel.computeApparentWind(localWind, velocity, hull.headingRad, apparent);
       windModel.computeAutoSailTrim(apparent.apparentWindAngleRad, autoTrimTarget);
@@ -191,14 +210,30 @@ function createSimulation(simClock: SimClock) {
         (autoTrimTarget.mainSailAngleRad - sheets.mainSailAngleRad) * TRIM_BLEND;
       sheets.jibSailAngleRad +=
         (autoTrimTarget.jibSailAngleRad - sheets.jibSailAngleRad) * TRIM_BLEND;
+      manualMainTargetRad = state.controls.mainSailAngleRad;
+      manualJibTargetRad = state.controls.jibSailAngleRad;
     } else {
-      sheets.mainSailAngleRad +=
-        (state.controls.mainSailAngleRad - sheets.mainSailAngleRad) * TRIM_BLEND;
-      sheets.jibSailAngleRad +=
-        (state.controls.jibSailAngleRad - sheets.jibSailAngleRad) * TRIM_BLEND;
+      if (gamepadHelmInput.connected && gamepadHelmInput.mainTrimDeltaRad !== 0) {
+        manualMainTargetRad = Math.max(
+          -MAX_MAIN_SAIL_RAD,
+          Math.min(MAX_MAIN_SAIL_RAD, manualMainTargetRad + gamepadHelmInput.mainTrimDeltaRad),
+        );
+      }
+      if (gamepadHelmInput.connected && gamepadHelmInput.jibTrimDeltaRad !== 0) {
+        manualJibTargetRad = Math.max(
+          -MAX_JIB_SAIL_RAD,
+          Math.min(MAX_JIB_SAIL_RAD, manualJibTargetRad + gamepadHelmInput.jibTrimDeltaRad),
+        );
+      }
+      sheets.mainSailAngleRad += (manualMainTargetRad - sheets.mainSailAngleRad) * TRIM_BLEND;
+      sheets.jibSailAngleRad += (manualJibTargetRad - sheets.jibSailAngleRad) * TRIM_BLEND;
     }
 
-    if (state.autopilot.mode !== "off") {
+    if (gamepadHelmInput.connected && gamepadHelmInput.hasRudderInput) {
+      autopilotController.reset();
+      sheets.rudderAngleRad +=
+        (gamepadHelmInput.rudderAngleRad - sheets.rudderAngleRad) * RUDDER_SERVO_BLEND;
+    } else if (state.autopilot.mode !== "off") {
       const targetRudder = autopilotController.computeRudder(
         hull,
         localWind,

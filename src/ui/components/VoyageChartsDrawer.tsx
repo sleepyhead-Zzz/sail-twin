@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { MPS_TO_KNOTS, RAD_TO_DEG } from "@/contracts";
+import { RAD_TO_DEG, type SpeedUnit } from "@/contracts";
 import {
   computeVoyageAnalytics,
   getVesselProfile,
@@ -8,35 +8,45 @@ import {
   type VoyageAnalyticsPoint,
 } from "@/domain";
 import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
-import { formatClock, formatDuration, formatKnots } from "../format";
+import {
+  convertSpeedFromMps,
+  formatClock,
+  formatDuration,
+  formatSpeed,
+  speedUnitLabel,
+} from "../format";
 import { PolarDiagram } from "./PolarDiagram";
 import { formatPolarEfficiency } from "./TelemetryHud";
 import { FOCUS_RING } from "./controls";
 
 export type AnalyticsChannelId = "sog" | "polar" | "vmg" | "heel" | "tws" | "rudder";
 
-interface ChannelDef {
+interface BaseChannelDef {
   readonly id: AnalyticsChannelId;
-  readonly labelKey:
-    | "analytics.chSog"
-    | "analytics.chPolar"
-    | "analytics.chVmg"
-    | "analytics.chHeel"
-    | "analytics.chTws"
-    | "analytics.chRudder";
   readonly color: string;
-  readonly extract: (pt: VoyageAnalyticsPoint) => number | null;
-  readonly format: (value: number) => string;
+  readonly extract: (pt: VoyageAnalyticsPoint, speedUnit: SpeedUnit) => number | null;
+  readonly format: (value: number, speedUnit: SpeedUnit) => string;
   readonly zeroLine?: boolean;
 }
+
+type ChannelDef =
+  | (BaseChannelDef & {
+      readonly usesSpeedUnit: true;
+      readonly labelKey: "analytics.chSog" | "analytics.chVmg" | "analytics.chTws";
+    })
+  | (BaseChannelDef & {
+      readonly usesSpeedUnit?: false;
+      readonly labelKey: "analytics.chPolar" | "analytics.chHeel" | "analytics.chRudder";
+    });
 
 const CHANNELS: readonly ChannelDef[] = [
   {
     id: "sog",
     labelKey: "analytics.chSog",
     color: "#22d3ee",
-    extract: (p) => p.sogMps * MPS_TO_KNOTS,
-    format: (v) => `${v.toFixed(1)} kn`,
+    extract: (p, u) => convertSpeedFromMps(p.sogMps, u),
+    format: (v, u) => `${v.toFixed(1)} ${speedUnitLabel(u)}`,
+    usesSpeedUnit: true,
   },
   {
     id: "polar",
@@ -49,8 +59,9 @@ const CHANNELS: readonly ChannelDef[] = [
     id: "vmg",
     labelKey: "analytics.chVmg",
     color: "#38bdf8",
-    extract: (p) => p.vmgMps * MPS_TO_KNOTS,
-    format: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} kn`,
+    extract: (p, u) => convertSpeedFromMps(p.vmgMps, u),
+    format: (v, u) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} ${speedUnitLabel(u)}`,
+    usesSpeedUnit: true,
     zeroLine: true,
   },
   {
@@ -65,8 +76,9 @@ const CHANNELS: readonly ChannelDef[] = [
     id: "tws",
     labelKey: "analytics.chTws",
     color: "#a78bfa",
-    extract: (p) => p.twsMps * MPS_TO_KNOTS,
-    format: (v) => `${v.toFixed(1)} kn`,
+    extract: (p, u) => convertSpeedFromMps(p.twsMps, u),
+    format: (v, u) => `${v.toFixed(1)} ${speedUnitLabel(u)}`,
+    usesSpeedUnit: true,
   },
   {
     id: "rudder",
@@ -238,7 +250,9 @@ export function VoyageChartsDrawer() {
   const comparisonTracks = useAppStore((state) => state.comparisonTracks);
   const ghostDatasetId = useAppStore((state) => state.ghostDatasetId);
   const vesselProfileId = useAppStore((state) => state.vesselProfileId);
+  const speedUnit = useAppStore((state) => state.speedUnit);
   const seekPlayback = useAppStore((state) => state.seekPlayback);
+  const unitText = speedUnitLabel(speedUnit);
 
   const frame = useThrottledTelemetry(telemetryChannel, 12);
   const vessel = useMemo(() => getVesselProfile(vesselProfileId), [vesselProfileId]);
@@ -352,7 +366,7 @@ export function VoyageChartsDrawer() {
             <KpiCard
               testId="kpi-sog"
               label={t("analytics.kpiAvgSog")}
-              value={`${formatKnots(summary.meanSogMps)} / ${formatKnots(summary.maxSogMps)} kn`}
+              value={`${formatSpeed(summary.meanSogMps, speedUnit)} / ${formatSpeed(summary.maxSogMps, speedUnit)} ${unitText}`}
             />
             <KpiCard
               testId="kpi-heel"
@@ -433,7 +447,7 @@ export function VoyageChartsDrawer() {
                             className="size-1.5 rounded-full"
                             style={{ backgroundColor: ch.color }}
                           />
-                          {t(ch.labelKey)}
+                          {ch.usesSpeedUnit ? t(ch.labelKey, { unit: unitText }) : t(ch.labelKey)}
                         </button>
                       );
                     })}
@@ -478,9 +492,10 @@ export function VoyageChartsDrawer() {
 
                 <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
                   {visibleChannels.map((ch) => {
+                    const extract = (pt: VoyageAnalyticsPoint) => ch.extract(pt, speedUnit);
                     const { pathD, minVal, maxVal } = buildSeriesPaths(
                       analytics.points,
-                      ch.extract,
+                      extract,
                       windowStartSec,
                       windowEndSec,
                     );
@@ -488,13 +503,13 @@ export function VoyageChartsDrawer() {
                       ch.id === "sog" && primaryComparison
                         ? buildSeriesPaths(
                             primaryComparison.analytics.points,
-                            ch.extract,
+                            extract,
                             windowStartSec,
                             windowEndSec,
                           ).pathD
                         : "";
                     const inspected = hoverPoint ?? findPointAtTime(analytics.points, anchorSec);
-                    const inspectedVal = inspected ? ch.extract(inspected) : null;
+                    const inspectedVal = inspected ? extract(inspected) : null;
                     const playX = cursorX(anchorSec);
                     const zeroY =
                       ch.zeroLine && minVal < 0 && maxVal > 0
@@ -509,7 +524,7 @@ export function VoyageChartsDrawer() {
                         className="grid grid-cols-[5.5rem_1fr_4rem] items-center gap-2 rounded-lg border border-white/5 bg-white/[0.02] px-2 py-0.5"
                       >
                         <span className="truncate text-[10px] font-medium text-slate-300">
-                          {t(ch.labelKey)}
+                          {ch.usesSpeedUnit ? t(ch.labelKey, { unit: unitText }) : t(ch.labelKey)}
                         </span>
                         <svg
                           viewBox={`0 0 ${CHART_W} ${CHART_H}`}
@@ -586,7 +601,9 @@ export function VoyageChartsDrawer() {
                           )}
                         </svg>
                         <span className="text-right font-mono text-[11px] tabular-nums text-slate-200">
-                          {inspectedVal === null ? t("hud.polarNa") : ch.format(inspectedVal)}
+                          {inspectedVal === null
+                            ? t("hud.polarNa")
+                            : ch.format(inspectedVal, speedUnit)}
                         </span>
                       </div>
                     );

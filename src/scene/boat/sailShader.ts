@@ -6,9 +6,10 @@ import {
   Vector2,
   type Texture,
 } from "three";
-import { DEG_TO_RAD, type CanonicalTelemetryFrame } from "@/contracts";
+import { DEG_TO_RAD, type CanonicalTelemetryFrame, type ReefLevel } from "@/contracts";
+import { computeRigSailState, type MutableSailAerodynamicState } from "@/domain";
 import { WHITE_TEXEL } from "../TextureUniform";
-import { SKY_GLSL, SUN_INTENSITY } from "../sky/atmosphere";
+import { SKY_GLSL, atmosphereUniforms } from "../sky/atmosphere";
 import { sailChords, type SailPlan } from "./sailGeometry";
 
 /** Luffing starts here and is complete at LUFF_FULL_RAD, close to head to wind. */
@@ -25,6 +26,17 @@ export interface SailVisualState {
   camberSigned: number;
   /** Flogging of the free leech, in [0, 1]. */
   luffIntensity: number;
+}
+
+/** Visual hoist scale applied to the mainsail per reefing level (0=Full, 1=Reef 1, 2=Reef 2). */
+export const REEF_HOIST_SCALES: Readonly<Record<ReefLevel, number>> = {
+  0: 1.0,
+  1: 0.78,
+  2: 0.58,
+};
+
+export function getReefHoistScale(reefLevel: ReefLevel): number {
+  return REEF_HOIST_SCALES[reefLevel];
 }
 
 /**
@@ -50,7 +62,78 @@ export function computeSailVisualState(
   return out;
 }
 
-/** Shared by both sails of a rig, and by their colour and shadow passes. */
+/**
+ * Eases one sail's visual camber & luff from its independent aerodynamic fill/luff targets
+ * computed from actual trim angle vs apparent wind (`computeRigSailState`).
+ */
+export function computeIndependentSailVisualState(
+  fillTarget: number,
+  luffTarget: number,
+  prevCamber: number,
+  dtSec: number,
+  out: SailVisualState = { camberSigned: 0, luffIntensity: 0 },
+): SailVisualState {
+  const target = Math.max(-1, Math.min(1, fillTarget));
+  const settles = dtSec < 0 || dtSec > SEEK_GAP_SEC;
+  const blend = settles ? 1 : 1 - Math.exp(-dtSec / CAMBER_TIME_SEC);
+  out.camberSigned = prevCamber + (target - prevCamber) * blend;
+  out.luffIntensity = Math.max(0, Math.min(1, luffTarget));
+  return out;
+}
+
+export interface IndependentRigSailMotion {
+  readonly main: SailVisualState;
+  readonly jib: SailVisualState;
+  readonly aero: MutableSailAerodynamicState;
+}
+
+export function createIndependentRigSailMotion(): IndependentRigSailMotion {
+  return {
+    main: { camberSigned: 0, luffIntensity: 0 },
+    jib: { camberSigned: 0, luffIntensity: 0 },
+    aero: { mainFill: 0, mainLuff: 0, jibFill: 0, jibLuff: 0 },
+  };
+}
+
+/**
+ * Updates independent mainsail and jib uniforms directly from actual main/jib trim angles vs AWA
+ * (zero allocations per frame).
+ */
+export function updateRigSailUniforms(
+  frame: CanonicalTelemetryFrame,
+  noGoRad: number,
+  motion: IndependentRigSailMotion,
+  mainUniforms: SailUniforms,
+  jibUniforms: SailUniforms,
+  dtSec: number,
+): void {
+  computeRigSailState(
+    frame.apparentWindAngleRad,
+    frame.apparentWindSpeedMps,
+    frame.mainSailAngleRad,
+    frame.jibSailAngleRad,
+    noGoRad,
+    motion.aero,
+  );
+  computeIndependentSailVisualState(
+    motion.aero.mainFill,
+    motion.aero.mainLuff,
+    motion.main.camberSigned,
+    dtSec,
+    motion.main,
+  );
+  computeIndependentSailVisualState(
+    motion.aero.jibFill,
+    motion.aero.jibLuff,
+    motion.jib.camberSigned,
+    dtSec,
+    motion.jib,
+  );
+  assembleSailUniforms(motion.main, frame.timestampSec, mainUniforms);
+  assembleSailUniforms(motion.jib, frame.timestampSec, jibUniforms);
+}
+
+/** Per-sail shader uniforms shared between a sail's colour and shadow-depth passes. */
 export function createSailUniforms() {
   return {
     uCamber: { value: 0 },
@@ -162,7 +245,7 @@ void main() {
   vec3 cloth = weave * 0.80 * (1.0 - layers);
 
   float facing = dot(normal, SUN_DIR);
-  vec3 sun = SUN_TINT * ${(SUN_INTENSITY / Math.PI).toFixed(4)} * getShadowMask();
+  vec3 sun = SUN_TINT * (uSunIntensity / 3.14159265) * getShadowMask();
   vec3 front = cloth * max(facing, 0.0);
   // Backlit cloth glows warm; the thicker ripstop threads and seams stay darker.
   // Looking into the sun, cloth scatters it forward and glows brighter still.
@@ -193,6 +276,7 @@ export function createSailMaterial(plan: SailPlan, shared: SailUniforms, battens
   return new ShaderMaterial({
     uniforms: {
       ...UniformsUtils.clone(UniformsLib.lights),
+      ...atmosphereUniforms.uniforms,
       ...shared,
       uChord: { value: new Vector2(...sailChords(plan)) },
       uBattens: { value: battens ? 1 : 0 },

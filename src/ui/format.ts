@@ -1,15 +1,58 @@
-import { MPS_TO_KNOTS, RAD_TO_DEG } from "@/contracts";
+import { MPS_TO_KNOTS, RAD_TO_DEG, type SpeedUnit } from "@/contracts";
 
 const MINUS = "\u2212";
+const MPS_TO_KMH = 3.6;
+
+export const SPEED_UNIT_LABELS: Readonly<Record<SpeedUnit, string>> = {
+  knots: "kn",
+  mps: "m/s",
+  kmh: "km/h",
+};
+
+export function speedUnitLabel(unit: SpeedUnit): string {
+  return SPEED_UNIT_LABELS[unit];
+}
+
+export function convertSpeedFromMps(mps: number, unit: SpeedUnit = "knots"): number {
+  switch (unit) {
+    case "mps":
+      return mps;
+    case "kmh":
+      return mps * MPS_TO_KMH;
+    default:
+      return mps * MPS_TO_KNOTS;
+  }
+}
+
+export function formatSpeed(mps: number, unit: SpeedUnit = "knots", fractionDigits = 1): string {
+  return convertSpeedFromMps(mps, unit).toFixed(fractionDigits);
+}
+
+export function formatSpeedWithUnit(
+  mps: number,
+  unit: SpeedUnit = "knots",
+  fractionDigits = 1,
+): string {
+  return `${formatSpeed(mps, unit, fractionDigits)} ${SPEED_UNIT_LABELS[unit]}`;
+}
 
 export function formatKnots(mps: number): string {
   return (mps * MPS_TO_KNOTS).toFixed(1);
 }
 
-/** Compass bearing as 000–359; values that round up to 360 read as north. */
-export function formatBearing(rad: number): string {
-  const deg = Math.round(rad * RAD_TO_DEG) % 360;
+/**
+ * Compass bearing as 000–359; values that round up to 360 read as north.
+ * When `magneticVariationDeg` is non-zero (+East / -West), converts True -> Magnetic (`M = T - var`).
+ */
+export function formatBearing(rad: number, magneticVariationDeg = 0): string {
+  const deg = Math.round(rad * RAD_TO_DEG - magneticVariationDeg) % 360;
   return String(deg < 0 ? deg + 360 : deg).padStart(3, "0");
+}
+
+/** Formats bearing with `°` for true north (variation === 0) or `°M` when magnetic variation is set. */
+export function formatBearingWithRef(rad: number, magneticVariationDeg = 0): string {
+  const value = formatBearing(rad, magneticVariationDeg);
+  return magneticVariationDeg === 0 ? `${value}°` : `${value}°M`;
 }
 
 export function formatSignedDeg(rad: number): string {

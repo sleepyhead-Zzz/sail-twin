@@ -3,7 +3,7 @@ import { Color, DoubleSide, ShaderMaterial } from "three";
 import type { CanonicalTelemetryFrame, TelemetryDataset } from "@/contracts";
 import { telemetryChannel, useAppStore } from "@/store";
 import { WAVE_GLSL, oceanWaves } from "../ocean/waveUniforms";
-import { FOG_DENSITY } from "../sky/atmosphere";
+import { atmosphereUniforms } from "../sky/atmosphere";
 import { useDisposable } from "../useDisposable";
 import { TrackRibbon } from "./trackRibbon";
 
@@ -31,11 +31,12 @@ uniform vec3 uColor;
 uniform float uOpacity;
 uniform float uTailOpacity;
 uniform float uPointCount;
+uniform float uFogDensity;
 varying float vOrder;
 varying float vDistance;
 void main() {
   float age = clamp(vOrder / max(uPointCount - 1.0, 1.0), 0.0, 1.0);
-  float haze = exp(-pow(${FOG_DENSITY.toFixed(6)} * vDistance, 2.0));
+  float haze = exp(-pow(uFogDensity * vDistance, 2.0));
   gl_FragColor = vec4(uColor, mix(uTailOpacity, uOpacity, age) * haze);
   #include <colorspace_fragment>
 }
@@ -45,6 +46,7 @@ function createRibbonMaterial(color: string, opacity: number, tailOpacity: numbe
   return new ShaderMaterial({
     uniforms: {
       ...oceanWaves.uniforms,
+      uFogDensity: atmosphereUniforms.uniforms.uFogDensity,
       uColor: { value: new Color(color) },
       uOpacity: { value: opacity },
       uTailOpacity: { value: tailOpacity },
