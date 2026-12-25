@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { exportScorecardHtml, exportScorecardJson } from "@/adapters";
 import {
@@ -14,14 +14,15 @@ import {
 } from "@/contracts";
 import { COURSE_PRESETS, computeVoyageAnalytics, getVesselProfile } from "@/domain";
 import { useAppStore } from "@/store";
+import { triggerBlobDownload } from "../download";
 import { formatClock, formatDuration, formatMeters } from "../format";
 import { createReportLocalizer } from "../i18n/reportLocalizer";
 import { resolveCollisionTargetLabel, resolveGradeLabel } from "../i18n/sharedLabels";
-import { useSafeDialogBackdrop } from "../layers";
 import { trainingController } from "../trainingController";
-import { formatPolarEfficiency } from "./TelemetryHud";
+import { ModalDialog } from "./ModalDialog";
 import { resolveObjectiveLabelKey } from "./TrainingMissionPanel";
 import { FOCUS_RING } from "./controls";
+import { formatPolarEfficiency } from "./telemetry/TelemetryHud";
 
 type DimensionI18nKey =
   | "scorecard.dim.courseCompletion"
@@ -91,15 +92,6 @@ export function buildScorecardHtmlReport(
   });
 }
 
-function triggerFileDownload(content: string, mimeType: string, filename: string): void {
-  const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
-
 export function downloadScorecardHtml(
   scorecard: MissionScorecard,
   locale: AppLocale,
@@ -108,7 +100,7 @@ export function downloadScorecardHtml(
 ): void {
   const html = buildScorecardHtmlReport(scorecard, locale, missionTitle, speedUnit);
   const stamp = new Date(scorecard.completedAtMs).toISOString().replaceAll(":", "-").slice(0, 19);
-  triggerFileDownload(
+  triggerBlobDownload(
     html,
     "text/html;charset=utf-8",
     `vela-scorecard-${scorecard.missionId}-${stamp}.html`,
@@ -118,7 +110,7 @@ export function downloadScorecardHtml(
 export function downloadScorecardJson(scorecard: MissionScorecard): void {
   const json = exportScorecardJson(scorecard);
   const stamp = new Date(scorecard.completedAtMs).toISOString().replaceAll(":", "-").slice(0, 19);
-  triggerFileDownload(
+  triggerBlobDownload(
     json,
     "application/json",
     `vela-scorecard-${scorecard.missionId}-${stamp}.json`,
@@ -127,7 +119,6 @@ export function downloadScorecardJson(scorecard: MissionScorecard): void {
 
 export function ScorecardModal() {
   const { t, i18n } = useTranslation();
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const open = useAppStore((state) => state.scorecardModalOpen);
   const setOpen = useAppStore((state) => state.setScorecardModalOpen);
   const scorecard = useAppStore((state) => state.activeScorecard);
@@ -136,12 +127,6 @@ export function ScorecardModal() {
   const activeCourse = useAppStore((state) => state.activeCourse);
   const customCourses = useAppStore((state) => state.customCourses);
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
-  const backdropHandlers = useSafeDialogBackdrop(handleClose);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (open && dialog && !dialog.open) dialog.showModal();
-  }, [open, scorecard]);
 
   const linkedDataset = useMemo(() => {
     if (!scorecard?.datasetId) return null;
@@ -162,239 +147,31 @@ export function ScorecardModal() {
   const scorecardCourse = resolveScorecardCourse(scorecard.courseId, activeCourse, customCourses);
 
   return (
-    <dialog
-      ref={dialogRef}
-      data-testid="scorecard-modal"
-      aria-modal="true"
-      aria-labelledby="scorecard-title"
+    <ModalDialog
+      open={open}
       onClose={handleClose}
-      {...backdropHandlers}
-      className="pointer-events-auto m-auto w-[min(46rem,calc(100vw-2rem))] rounded-2xl border border-white/15 bg-slate-950/92 text-slate-100 shadow-2xl backdrop-blur-xl backdrop:bg-slate-950/60"
-    >
-      <div className="flex max-h-[calc(100dvh-4rem)] flex-col">
-        <header className="flex items-center justify-between gap-3 border-b border-white/10 px-5 py-3">
-          <div>
-            <h2 id="scorecard-title" className="text-sm font-semibold text-slate-50">
-              {t("scorecard.title")} · {missionTitle}
-            </h2>
-            <span
-              data-testid="scorecard-status"
-              className={`mt-0.5 inline-block text-xs font-medium ${
-                isComplete ? "text-emerald-300" : "text-amber-300"
-              }`}
-            >
-              {t(isComplete ? "scorecard.completed" : "scorecard.incomplete")}
-            </span>
-          </div>
-          <button
-            type="button"
-            data-testid="btn-scorecard-close"
-            aria-label={t("scorecard.close")}
-            onClick={() => setOpen(false)}
-            className={`grid size-8 cursor-pointer place-items-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white ${FOCUS_RING}`}
+      testId="scorecard-modal"
+      titleId="scorecard-title"
+      closeTestId="btn-scorecard-close"
+      closeLabel={t("scorecard.close")}
+      maxWidthClass="w-[min(46rem,calc(100vw-2rem))]"
+      titleSlot={
+        <div>
+          <h2 id="scorecard-title" className="text-sm font-semibold text-slate-50">
+            {t("scorecard.title")} · {missionTitle}
+          </h2>
+          <span
+            data-testid="scorecard-status"
+            className={`mt-0.5 inline-block text-xs font-medium ${
+              isComplete ? "text-emerald-300" : "text-amber-300"
+            }`}
           >
-            ×
-          </button>
-        </header>
-
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.04] p-4">
-            <div className="flex items-center gap-4">
-              <div
-                data-testid="scorecard-grade"
-                className={`grid min-w-16 place-items-center rounded-xl border px-3 py-2 font-mono text-2xl font-bold ${gradeBadgeClass(scorecard.grade)}`}
-              >
-                {resolveGradeLabel(scorecard.grade, locale)}
-              </div>
-              <div>
-                <div
-                  data-testid="scorecard-total-score"
-                  className="font-mono text-3xl leading-none font-bold tabular-nums text-slate-50"
-                >
-                  {scorecard.totalScore.toFixed(1)}
-                  <span className="ml-1 text-sm font-normal text-slate-400">/ 100</span>
-                </div>
-                <div className="mt-1 flex gap-3 font-mono text-xs tabular-nums text-slate-400">
-                  <span>{t("scorecard.baseScore", { score: scorecard.baseScore.toFixed(1) })}</span>
-                  <span className={scorecard.totalPenaltyPoints > 0 ? "text-amber-300" : ""}>
-                    {t("scorecard.penaltyTotal", { points: scorecard.totalPenaltyPoints })}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-x-5 gap-y-1 font-mono text-xs tabular-nums">
-              <div className="text-slate-400">
-                {t("analytics.kpiDuration")}
-                {t("common.colon")}
-                <span className="text-slate-100">
-                  {formatDuration(scorecard.durationSec, locale)}
-                </span>
-              </div>
-              <div className="text-slate-400">
-                {t("analytics.kpiDistance")}
-                {t("common.colon")}
-                <span className="text-slate-100">{formatMeters(scorecard.distanceM, locale)}</span>
-              </div>
-              <div className="text-slate-400">
-                {t("analytics.kpiAvgPolar")}
-                {t("common.colon")}
-                <span className="text-slate-100">
-                  {scorecard.meanPolarEfficiencyPct === null
-                    ? t("hud.polarNa")
-                    : formatPolarEfficiency(scorecard.meanPolarEfficiencyPct)}
-                </span>
-              </div>
-              <div className="text-slate-400">
-                {t("analytics.kpiMaxHeel")}
-                {t("common.colon")}
-                <span className="text-slate-100">
-                  {(scorecard.maxAbsRollRad * RAD_TO_DEG).toFixed(1)}°
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <section>
-            <h3 className="mb-2 text-xs font-semibold text-slate-300">
-              {t("scorecard.dimensions")}
-            </h3>
-            <div className="space-y-2">
-              {scorecard.dimensions.map((dim) => (
-                <div key={dim.id} className="space-y-1">
-                  <div className="flex items-baseline justify-between text-xs">
-                    <span className="text-slate-200">
-                      {t(DIMENSION_KEY_MAP[dim.labelKey])}{" "}
-                      <span className="font-mono text-[10px] text-slate-400">
-                        ({dim.weightPct}%)
-                      </span>
-                    </span>
-                    <span className="font-mono tabular-nums text-cyan-200">
-                      {dim.score.toFixed(1)}
-                    </span>
-                  </div>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
-                    <div
-                      className="h-full rounded-full bg-cyan-300"
-                      style={{ width: `${Math.max(0, Math.min(100, dim.score))}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            <section className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-              <h3 className="mb-2 text-xs font-semibold text-slate-300">
-                {t("training.objectives")}
-              </h3>
-              <ul className="space-y-1.5 text-xs">
-                {scorecard.objectives.map((obj) => (
-                  <li key={obj.id} className="flex items-center justify-between gap-2">
-                    <span className={obj.completed ? "text-emerald-200" : "text-slate-400"}>
-                      {obj.completed ? "✓ " : "○ "}
-                      {t(resolveObjectiveLabelKey(obj.labelKey))}
-                    </span>
-                    {obj.targetValue !== undefined && (
-                      <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                        {obj.currentValue ?? 0}/{obj.targetValue}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-
-            <section className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-              <h3 className="mb-2 text-xs font-semibold text-slate-300">
-                {t("scorecard.penalties")}
-              </h3>
-              {scorecard.penalties.length === 0 ? (
-                <p className="text-xs text-emerald-300/90">{t("scorecard.noPenalties")}</p>
-              ) : (
-                <ul data-testid="scorecard-penalties" className="space-y-1.5 text-xs">
-                  {scorecard.penalties.map((pen) => {
-                    const targetLabel = pen.targetId
-                      ? resolveCollisionTargetLabel(pen.kind, pen.targetId, scorecardCourse, locale)
-                      : "";
-                    return (
-                      <li
-                        key={pen.id}
-                        className="flex items-center justify-between gap-2 rounded-md bg-amber-500/10 px-2 py-1"
-                      >
-                        <span className="truncate text-amber-100">
-                          {t(`training.penaltyKind.${pen.kind}`)}
-                          {targetLabel ? ` · ${targetLabel}` : ""}{" "}
-                          <span className="font-mono text-[10px] text-amber-200/80">
-                            @{formatClock(pen.timestampSec)}
-                          </span>
-                        </span>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <span className="font-mono text-[11px] text-amber-300">
-                            −{pen.points}
-                          </span>
-                          {linkedDataset && (
-                            <button
-                              type="button"
-                              data-testid={`btn-penalty-inspect-${pen.id}`}
-                              onClick={() =>
-                                trainingController.inspectScorecardInReplay(
-                                  scorecard,
-                                  Math.max(0, pen.timestampSec - 2),
-                                )
-                              }
-                              className={`h-5 cursor-pointer rounded bg-white/10 px-1.5 text-[10px] text-slate-100 hover:bg-white/20 ${FOCUS_RING}`}
-                            >
-                              {t("scorecard.jumpToReplay")}
-                            </button>
-                          )}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
-          </div>
-
-          {maneuvers.length > 0 && (
-            <section className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-              <h3 className="mb-2 text-xs font-semibold text-slate-300">
-                {t("scorecard.maneuvers")}
-              </h3>
-              <ul className="space-y-1 text-xs">
-                {maneuvers.slice(0, 8).map((m) => (
-                  <li key={m.id} className="flex items-center justify-between gap-2">
-                    <span>
-                      {t(m.kind === "tack" ? "analytics.maneuverTack" : "analytics.maneuverGybe")}{" "}
-                      <span className="font-mono text-[11px] text-slate-400">
-                        @{formatClock(m.timestampSec)}
-                      </span>
-                    </span>
-                    <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
-                      <span className="text-amber-200">−{m.speedLossPct.toFixed(1)}%</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          trainingController.inspectScorecardInReplay(
-                            scorecard,
-                            Math.max(0, m.timestampSec - 2),
-                          )
-                        }
-                        className={`h-5 cursor-pointer rounded bg-white/10 px-1.5 text-[10px] text-slate-100 hover:bg-white/20 ${FOCUS_RING}`}
-                      >
-                        {t("scorecard.jumpToReplay")}
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+            {t(isComplete ? "scorecard.completed" : "scorecard.incomplete")}
+          </span>
         </div>
-
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-5 py-3">
+      }
+      footer={
+        <>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -432,8 +209,187 @@ export function ScorecardModal() {
               {t("scorecard.exportJson")}
             </button>
           </div>
-        </footer>
+        </>
+      }
+    >
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.04] p-4">
+        <div className="flex items-center gap-4">
+          <div
+            data-testid="scorecard-grade"
+            className={`grid min-w-16 place-items-center rounded-xl border px-3 py-2 font-mono text-2xl font-bold ${gradeBadgeClass(scorecard.grade)}`}
+          >
+            {resolveGradeLabel(scorecard.grade, locale)}
+          </div>
+          <div>
+            <div
+              data-testid="scorecard-total-score"
+              className="font-mono text-3xl leading-none font-bold tabular-nums text-slate-50"
+            >
+              {scorecard.totalScore.toFixed(1)}
+              <span className="ml-1 text-sm font-normal text-slate-400">/ 100</span>
+            </div>
+            <div className="mt-1 flex gap-3 font-mono text-xs tabular-nums text-slate-400">
+              <span>{t("scorecard.baseScore", { score: scorecard.baseScore.toFixed(1) })}</span>
+              <span className={scorecard.totalPenaltyPoints > 0 ? "text-amber-300" : ""}>
+                {t("scorecard.penaltyTotal", { points: scorecard.totalPenaltyPoints })}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-x-5 gap-y-1 font-mono text-xs tabular-nums">
+          <div className="text-slate-400">
+            {t("analytics.kpiDuration")}
+            {t("common.colon")}
+            <span className="text-slate-100">{formatDuration(scorecard.durationSec, locale)}</span>
+          </div>
+          <div className="text-slate-400">
+            {t("analytics.kpiDistance")}
+            {t("common.colon")}
+            <span className="text-slate-100">{formatMeters(scorecard.distanceM, locale)}</span>
+          </div>
+          <div className="text-slate-400">
+            {t("analytics.kpiAvgPolar")}
+            {t("common.colon")}
+            <span className="text-slate-100">
+              {scorecard.meanPolarEfficiencyPct === null
+                ? t("hud.polarNa")
+                : formatPolarEfficiency(scorecard.meanPolarEfficiencyPct)}
+            </span>
+          </div>
+          <div className="text-slate-400">
+            {t("analytics.kpiMaxHeel")}
+            {t("common.colon")}
+            <span className="text-slate-100">
+              {(scorecard.maxAbsRollRad * RAD_TO_DEG).toFixed(1)}°
+            </span>
+          </div>
+        </div>
       </div>
-    </dialog>
+
+      <section>
+        <h3 className="mb-2 text-xs font-semibold text-slate-300">{t("scorecard.dimensions")}</h3>
+        <div className="space-y-2">
+          {scorecard.dimensions.map((dim) => (
+            <div key={dim.id} className="space-y-1">
+              <div className="flex items-baseline justify-between text-xs">
+                <span className="text-slate-200">
+                  {t(DIMENSION_KEY_MAP[dim.labelKey])}{" "}
+                  <span className="font-mono text-[10px] text-slate-400">({dim.weightPct}%)</span>
+                </span>
+                <span className="font-mono tabular-nums text-cyan-200">{dim.score.toFixed(1)}</span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-cyan-300"
+                  style={{ width: `${Math.max(0, Math.min(100, dim.score))}%` }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <section className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+          <h3 className="mb-2 text-xs font-semibold text-slate-300">{t("training.objectives")}</h3>
+          <ul className="space-y-1.5 text-xs">
+            {scorecard.objectives.map((obj) => (
+              <li key={obj.id} className="flex items-center justify-between gap-2">
+                <span className={obj.completed ? "text-emerald-200" : "text-slate-400"}>
+                  {obj.completed ? "✓ " : "○ "}
+                  {t(resolveObjectiveLabelKey(obj.labelKey))}
+                </span>
+                {obj.targetValue !== undefined && (
+                  <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                    {obj.currentValue ?? 0}/{obj.targetValue}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+          <h3 className="mb-2 text-xs font-semibold text-slate-300">{t("scorecard.penalties")}</h3>
+          {scorecard.penalties.length === 0 ? (
+            <p className="text-xs text-emerald-300/90">{t("scorecard.noPenalties")}</p>
+          ) : (
+            <ul data-testid="scorecard-penalties" className="space-y-1.5 text-xs">
+              {scorecard.penalties.map((pen) => {
+                const targetLabel = pen.targetId
+                  ? resolveCollisionTargetLabel(pen.kind, pen.targetId, scorecardCourse, locale)
+                  : "";
+                return (
+                  <li
+                    key={pen.id}
+                    className="flex items-center justify-between gap-2 rounded-md bg-amber-500/10 px-2 py-1"
+                  >
+                    <span className="truncate text-amber-100">
+                      {t(`training.penaltyKind.${pen.kind}`)}
+                      {targetLabel ? ` · ${targetLabel}` : ""}{" "}
+                      <span className="font-mono text-[10px] text-amber-200/80">
+                        @{formatClock(pen.timestampSec)}
+                      </span>
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="font-mono text-[11px] text-amber-300">−{pen.points}</span>
+                      {linkedDataset && (
+                        <button
+                          type="button"
+                          data-testid={`btn-penalty-inspect-${pen.id}`}
+                          onClick={() =>
+                            trainingController.inspectScorecardInReplay(
+                              scorecard,
+                              Math.max(0, pen.timestampSec - 2),
+                            )
+                          }
+                          className={`h-5 cursor-pointer rounded bg-white/10 px-1.5 text-[10px] text-slate-100 hover:bg-white/20 ${FOCUS_RING}`}
+                        >
+                          {t("scorecard.jumpToReplay")}
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {maneuvers.length > 0 && (
+        <section className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+          <h3 className="mb-2 text-xs font-semibold text-slate-300">{t("scorecard.maneuvers")}</h3>
+          <ul className="space-y-1 text-xs">
+            {maneuvers.slice(0, 8).map((m) => (
+              <li key={m.id} className="flex items-center justify-between gap-2">
+                <span>
+                  {t(m.kind === "tack" ? "analytics.maneuverTack" : "analytics.maneuverGybe")}{" "}
+                  <span className="font-mono text-[11px] text-slate-400">
+                    @{formatClock(m.timestampSec)}
+                  </span>
+                </span>
+                <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+                  <span className="text-amber-200">−{m.speedLossPct.toFixed(1)}%</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      trainingController.inspectScorecardInReplay(
+                        scorecard,
+                        Math.max(0, m.timestampSec - 2),
+                      )
+                    }
+                    className={`h-5 cursor-pointer rounded bg-white/10 px-1.5 text-[10px] text-slate-100 hover:bg-white/20 ${FOCUS_RING}`}
+                  >
+                    {t("scorecard.jumpToReplay")}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </ModalDialog>
   );
 }

@@ -96,7 +96,7 @@ export function CollisionNotice({
       aria-live="polite"
       data-testid="collision-indicator"
       data-collision-kind={event.kind}
-      className="animate-panel-in pointer-events-auto flex w-72 max-w-[calc(100vw-2rem)] items-start gap-2 rounded-xl border border-amber-400/45 bg-slate-950/88 px-3 py-2 text-xs text-amber-100 shadow-xl backdrop-blur-md"
+      className="glass-surface-2 animate-panel-in pointer-events-auto flex w-72 max-w-[calc(100vw-2rem)] items-start gap-2 rounded-xl border-amber-400/45 px-3 py-2 text-xs text-amber-100"
     >
       <svg
         viewBox="0 0 16 16"

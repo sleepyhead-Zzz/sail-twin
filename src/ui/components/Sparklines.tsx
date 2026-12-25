@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { RAD_TO_DEG, type CanonicalTelemetryFrame } from "@/contracts";
+import { RAD_TO_DEG, normalizeLocale, type CanonicalTelemetryFrame } from "@/contracts";
 import { telemetryChannel, useAppStore } from "@/store";
 import {
   convertSpeedFromMps,
@@ -114,7 +114,8 @@ function Trend({
 
 /** Redrawn by its parent's throttled telemetry tick, so curves and readings stay in step. */
 export function Sparklines({ frame }: { frame: CanonicalTelemetryFrame }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
   const speedUnit = useAppStore((state) => state.speedUnit);
   const { magnitude, side } = formatSidedDeg(frame.rollRad);
   const samples = readTrend();
@@ -127,7 +128,7 @@ export function Sparklines({ frame }: { frame: CanonicalTelemetryFrame }) {
       <Trend
         id="sog"
         label={t("hud.trendSpeed")}
-        valueText={formatSpeedWithUnit(frame.sogMps, speedUnit)}
+        valueText={formatSpeedWithUnit(frame.sogMps, speedUnit, 1, locale)}
         times={times}
         values={speed}
         scale={speedScale(speed)}

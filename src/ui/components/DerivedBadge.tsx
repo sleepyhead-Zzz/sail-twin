@@ -71,7 +71,7 @@ export function DerivedBadge(props: DerivedBadgeProps) {
         role="tooltip"
         data-testid={`tooltip-derived-${id}`}
         onClose={() => setOpen(false)}
-        className="w-52 rounded-lg border border-cyan-300/30 bg-slate-950/95 px-2.5 py-1.5 text-left font-sans text-[11px] leading-snug font-normal whitespace-normal text-slate-100 shadow-xl backdrop-blur-md"
+        className="glass-surface-3 w-52 rounded-lg border-cyan-300/30 px-2.5 py-1.5 text-left font-sans text-[11px] leading-snug font-normal whitespace-normal text-slate-100"
       >
         {hint}
       </ViewportPopover>

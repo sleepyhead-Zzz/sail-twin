@@ -54,20 +54,17 @@ import {
   updateMarkInCourse,
 } from "../components/CourseEditorModal";
 import { ScorecardModal, buildScorecardHtmlReport } from "../components/ScorecardModal";
+import { TacticalChart2D } from "../components/chart/TacticalChart2D";
 import {
-  TacticalChart2D,
   clampCanvasLabelPosition,
   computeLeadLagDelta,
   selectChartOverlayDatasets,
-} from "../components/TacticalChart2D";
+} from "../components/chart/projection";
 import { computePopoverPosition } from "../components/ViewportPopover";
 import { DatasetSourceBadge } from "../components/ModeSwitchBar";
-import { TrainingMissionPanel } from "../components/TrainingMissionPanel";
-import {
-  VoyageChartsDrawer,
-  buildSeriesPaths,
-  computeSeriesBounds,
-} from "../components/VoyageChartsDrawer";
+import { MissionSelectionHallModal, TrainingMissionHud } from "../components/TrainingMissionPanel";
+import { VoyageChartsDrawer } from "../components/charts/VoyageChartsDrawer";
+import { buildSeriesPaths, computeSeriesBounds } from "../components/charts/seriesMath";
 import { VoyageLibraryDrawer } from "../components/VoyageLibraryDrawer";
 import { ViewportControls } from "../components/controls";
 import { i18next } from "../i18n";
@@ -176,10 +173,10 @@ describe("Training controller lifecycle, incomplete cap, complete run, and penal
   });
 });
 
-describe("TrainingMissionPanel, ScorecardModal, and offline HTML report export", () => {
+describe("MissionSelectionHallModal, TrainingMissionHud, ScorecardModal, and offline HTML report export", () => {
   it("renders all 5 missions in the Mission Selection Hall and live HUD when a mission runs", () => {
     useAppStore.getState().setTrainingPanelOpen(true);
-    const hallHtml = renderHtml(createElement(TrainingMissionPanel));
+    const hallHtml = renderHtml(createElement(MissionSelectionHallModal));
     expect(hallHtml).toContain('data-testid="training-mission-hall"');
     expect(hallHtml).toContain('data-testid="toggle-coach-ghost"');
     expect(hallHtml).toContain('data-testid="btn-start-mission-tack-drill"');
@@ -189,7 +186,7 @@ describe("TrainingMissionPanel, ScorecardModal, and offline HTML report export",
     expect(hallHtml).toContain('data-testid="btn-start-mission-harbor-approach"');
 
     trainingController.startMission("harbor-approach", { useCoachGhost: true });
-    const hudHtml = renderHtml(createElement(TrainingMissionPanel));
+    const hudHtml = renderHtml(createElement(TrainingMissionHud));
     expect(hudHtml).toContain('data-testid="training-mission-hud"');
     expect(hudHtml).toContain('data-testid="btn-finish-mission"');
     expect(hudHtml).toContain('data-testid="btn-restart-mission"');

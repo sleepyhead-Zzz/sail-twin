@@ -36,25 +36,25 @@ import {
 import { computeVoyageAnalytics, getVesselProfile, samplePolarSpeedMps } from "@/domain";
 import { liveBuffer, recordingBuffer, telemetryChannel, useAppStore } from "@/store";
 import { HudRoot, launchDemoPack } from "../HudRoot";
-import { ImportModal } from "../components/ImportModal";
+import { ImportModal } from "../components/import/ImportModal";
 import { LiveBar } from "../components/LiveBar";
 import { LiveConnectModal } from "../components/LiveConnectModal";
-import { PolarDiagram, polarPointToSvg } from "../components/PolarDiagram";
+import { PolarDiagram } from "../components/polar/PolarDiagram";
+import { polarPointToSvg } from "../components/polar/polarGeometry";
+import { TacticalChart2D } from "../components/chart/TacticalChart2D";
 import {
-  TacticalChart2D,
-  chartCanvasToWorld,
   colorForTrackValue,
-  evictFailedTiles,
   findNearestTrackTimeSec,
-  geoToTileCoords,
   pickScaleBarMeters,
   worldToChartCanvas,
   type ChartViewport,
-} from "../components/TacticalChart2D";
-import { TelemetryHud, formatPolarEfficiency } from "../components/TelemetryHud";
+} from "../components/chart/projection";
+import { evictFailedTiles, geoToTileCoords } from "../components/chart/tileCache";
+import { TelemetryHud, formatPolarEfficiency } from "../components/telemetry/TelemetryHud";
 import { TimelineBar } from "../components/TimelineBar";
 import { MissionSelectionHallModal } from "../components/TrainingMissionPanel";
-import { VoyageChartsDrawer, buildSeriesPaths } from "../components/VoyageChartsDrawer";
+import { VoyageChartsDrawer } from "../components/charts/VoyageChartsDrawer";
+import { buildSeriesPaths } from "../components/charts/seriesMath";
 import { VoyageLibraryDrawer } from "../components/VoyageLibraryDrawer";
 import { i18next } from "../i18n";
 import { createLiveStreamController, liveController } from "../liveController";
@@ -100,14 +100,16 @@ describe("TacticalChart2D projection, click-to-seek, tiles, and rendering", () =
     rotationRad: 0,
   };
 
-  it("round-trips world <-> canvas coordinates under North-Up and Head-Up rotations", () => {
-    const headUpVp: ChartViewport = { ...northUpVp, rotationRad: -65 * DEG_TO_RAD };
-    for (const vp of [northUpVp, headUpVp]) {
-      const canvasPt = worldToChartCanvas(35, -5, vp);
-      const back = chartCanvasToWorld(canvasPt.x, canvasPt.y, vp);
-      expect(back.x).toBeCloseTo(35, 8);
-      expect(back.z).toBeCloseTo(-5, 8);
-    }
+  it("projects world coordinates onto canvas accurately under North-Up and Head-Up rotations", () => {
+    const northPt = worldToChartCanvas(35, -5, northUpVp);
+    expect(northPt.x).toBeCloseTo(150 + 25 * 2, 8);
+    expect(northPt.y).toBeCloseTo(100 + 15 * 2, 8);
+
+    const headUp90Vp: ChartViewport = { ...northUpVp, rotationRad: -90 * DEG_TO_RAD };
+    const rotPt = worldToChartCanvas(35, -5, headUp90Vp);
+    // Rotating (dx=+25, dz=+15) by -90 deg yields (rx=+15, rz=-25)
+    expect(rotPt.x).toBeCloseTo(150 + 15 * 2, 8);
+    expect(rotPt.y).toBeCloseTo(100 - 25 * 2, 8);
   });
 
   it("finds nearest track timestamp within hit radius and returns null on misses", () => {

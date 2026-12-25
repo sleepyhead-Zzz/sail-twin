@@ -29,8 +29,8 @@ import { HudRoot } from "../HudRoot";
 import { CollisionNotice } from "../components/CollisionNotice";
 import { DatasetSourceBadge } from "../components/ModeSwitchBar";
 import { RecordBar } from "../components/RecordBar";
+import { SimControlPanel } from "../components/sim/SimControlPanel";
 import {
-  SimControlPanel,
   applyManualRudder,
   applySeaStatePreset,
   findActiveSeaPreset,
@@ -40,8 +40,8 @@ import {
   setWindWaveCoupledWithSync,
   toggleWindVariation,
   updateWindWithCoupling,
-} from "../components/SimControlPanel";
-import { TelemetryHud, formatVmgReadout } from "../components/TelemetryHud";
+} from "../components/sim/simControllers";
+import { TelemetryHud, formatVmgInUnit } from "../components/telemetry/TelemetryHud";
 import { ViewportControls } from "../components/controls";
 import { i18next } from "../i18n";
 import { resetSimulation, startRecording } from "../recording";
@@ -283,21 +283,37 @@ describe("SimControlPanel autopilot controls", () => {
       /data-testid="slider-rudder"[^>]*aria-valuetext="0°"[^>]*value="0"/,
     );
   });
+
+  it("clears active maneuverAssist and disengages autopilot when applyManualRudder is invoked", () => {
+    useAppStore.getState().setAutopilot({ mode: "heading", targetRad: 1.2 });
+    useAppStore.getState().triggerManeuverAssist("tack", 2.0, 5);
+    expect(useAppStore.getState().maneuverAssist?.kind).toBe("tack");
+
+    applyManualRudder(12 * DEG_TO_RAD);
+    const state = useAppStore.getState();
+    expect(state.maneuverAssist).toBeNull();
+    expect(state.autopilot.mode).toBe("off");
+    expect(state.controls.rudderAngleRad).toBeCloseTo(12 * DEG_TO_RAD, 6);
+
+    // Clamps extreme manual rudder requests symmetrically to MAX_RUDDER_DEG (35°)
+    applyManualRudder(90 * DEG_TO_RAD);
+    expect(useAppStore.getState().controls.rudderAngleRad).toBeCloseTo(35 * DEG_TO_RAD, 6);
+  });
 });
 
 describe("TelemetryHud VMG, wave marker and sea-state readout", () => {
   it("formats upwind, downwind and neutral VMG in knots", () => {
     // Wind from north (0 rad): moving north (vz < 0) is upwind (+VMG), south (vz > 0) is downwind (-VMG).
-    expect(formatVmgReadout({ vx: 0, vz: -5 * KNOTS_TO_MPS, trueWindDirRad: 0 })).toEqual({
-      knots: "5.0",
+    expect(formatVmgInUnit({ vx: 0, vz: -5 * KNOTS_TO_MPS, trueWindDirRad: 0 }, "knots")).toEqual({
+      value: "5.0",
       direction: "upwind",
     });
-    expect(formatVmgReadout({ vx: 0, vz: 6.4 * KNOTS_TO_MPS, trueWindDirRad: 0 })).toEqual({
-      knots: "6.4",
+    expect(formatVmgInUnit({ vx: 0, vz: 6.4 * KNOTS_TO_MPS, trueWindDirRad: 0 }, "knots")).toEqual({
+      value: "6.4",
       direction: "downwind",
     });
-    expect(formatVmgReadout({ vx: 4, vz: 0, trueWindDirRad: 0 })).toEqual({
-      knots: "0.0",
+    expect(formatVmgInUnit({ vx: 4, vz: 0, trueWindDirRad: 0 }, "knots")).toEqual({
+      value: "0.0",
       direction: "neutral",
     });
   });

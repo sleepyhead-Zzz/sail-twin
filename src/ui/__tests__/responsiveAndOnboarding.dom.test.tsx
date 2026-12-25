@@ -13,7 +13,7 @@ import {
 import { collisionChannel, telemetryChannel, useAppStore } from "@/store";
 import { HudRoot, LazyChunkBoundary, launchDemoPack } from "../HudRoot";
 import { TactileHelmBar } from "../components/TactileHelmBar";
-import { classifyViewportWidth, useViewportTier } from "../hooks/useViewportTier";
+import { useViewportTier } from "../hooks/useViewportTier";
 import { i18next } from "../i18n";
 import {
   ONBOARDING_STORAGE_KEY,
@@ -174,19 +174,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("useViewportTier & classifyViewportWidth boundaries", () => {
-  it("classifies mobile (<768), tablet (768..1023), desktop (>=1024), and non-finite fallback accurately", () => {
-    expect(classifyViewportWidth(390)).toBe("mobile");
-    expect(classifyViewportWidth(767)).toBe("mobile");
-    expect(classifyViewportWidth(768)).toBe("tablet");
-    expect(classifyViewportWidth(820)).toBe("tablet");
-    expect(classifyViewportWidth(1023)).toBe("tablet");
-    expect(classifyViewportWidth(1024)).toBe("desktop");
-    expect(classifyViewportWidth(1440)).toBe("desktop");
-    expect(classifyViewportWidth(Number.NaN)).toBe("desktop");
-    expect(classifyViewportWidth(Number.POSITIVE_INFINITY)).toBe("desktop");
-  });
-
+describe("useViewportTier boundaries", () => {
   it("defaults safely to desktop when window.matchMedia is absent or throws, and updates reactively on media change", () => {
     function TierProbe() {
       const tier = useViewportTier();
@@ -236,7 +224,7 @@ describe("useViewportTier & classifyViewportWidth boundaries", () => {
 });
 
 describe("Responsive Header, Mobile Telemetry Pill, Chart Initial Collapse & Side Panel Mutex", () => {
-  it("renders compact tablet header (820px) with drawer containing all controls and Escape dismissal", () => {
+  it("renders compact tablet header (820px) with drawer containing all controls and Escape dismissal", async () => {
     markOnboardingDismissed();
     mediaCtrl = mockViewportMedia(820, true);
     renderWithI18n(<HudRoot />);
@@ -247,9 +235,9 @@ describe("Responsive Header, Mobile Telemetry Pill, Chart Initial Collapse & Sid
     expect(screen.getByTestId("btn-showcase-tour")).toBeTruthy();
     expect(screen.getByTestId("btn-mobile-menu")).toBeTruthy();
     expect(screen.queryByTestId("btn-header-more")).toBeNull();
-    // Tablet keeps full TelemetryHud and default tacticalChartOpen=true
+    // Tablet keeps full TelemetryHud and default tacticalChartOpen=true (lazy-loaded)
     expect(screen.getByTestId("hud-panel")).toBeTruthy();
-    expect(screen.getByTestId("tactical-chart-panel")).toBeTruthy();
+    expect(await screen.findByTestId("tactical-chart-panel")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("btn-mobile-menu"));
     const drawer = screen.getByTestId("mobile-menu-drawer");
@@ -301,7 +289,7 @@ describe("Responsive Header, Mobile Telemetry Pill, Chart Initial Collapse & Sid
     expect(screen.queryByTestId("audio-unlock-invite")).toBeNull();
     fireEvent.click(screen.getByTestId("btn-mobile-menu"));
     fireEvent.click(screen.getByTestId("btn-toggle-chart"));
-    expect(screen.getByTestId("tactical-chart-panel")).toBeTruthy();
+    expect(await screen.findByTestId("tactical-chart-panel")).toBeTruthy();
     expect(screen.queryByTestId("hud-panel")).toBeNull();
     expect(screen.queryByTestId("audio-unlock-invite")).toBeNull();
 
@@ -314,7 +302,7 @@ describe("Responsive Header, Mobile Telemetry Pill, Chart Initial Collapse & Sid
     // Re-open Chart -> 2) Open Voyages -> Chart auto-closes & AudioUnlockInvite stays hidden
     fireEvent.click(screen.getByTestId("btn-mobile-menu"));
     fireEvent.click(screen.getByTestId("btn-toggle-chart"));
-    expect(screen.getByTestId("tactical-chart-panel")).toBeTruthy();
+    expect(await screen.findByTestId("tactical-chart-panel")).toBeTruthy();
     fireEvent.click(screen.getByTestId("btn-mobile-menu"));
     fireEvent.click(screen.getByTestId("btn-toggle-voyages"));
     expect(await screen.findByTestId("voyage-library-drawer")).toBeTruthy();
@@ -720,6 +708,8 @@ describe("R1 Adversarial regressions: LazyChunkBoundary, resize/presentation men
       expect(useAppStore.getState().settingsModalOpen).toBe(false);
     });
     expect(screen.getByTestId("survivor-shell")).toBeTruthy();
+    expect(screen.getByTestId("lazy-chunk-error")).toBeTruthy();
+    expect(screen.getByTestId("btn-lazy-chunk-retry")).toBeTruthy();
     cleanup();
 
     // 2) Live HudRoot LazySlot isolates a modal render/mount error and immediately unlocks hotkeys
@@ -818,7 +808,7 @@ describe("R1 Adversarial regressions: LazyChunkBoundary, resize/presentation men
 
     // Await lazy ImportModal chunk resolution + microtasks -> import-modal MUST NOT pop open!
     await act(async () => {
-      await import("../components/ImportModal");
+      await import("../components/import/ImportModal");
       await Promise.resolve();
     });
     expect(screen.queryByTestId("import-modal")).toBeNull();
@@ -858,7 +848,7 @@ describe("R1 Adversarial regressions: LazyChunkBoundary, resize/presentation men
     // Open 2D Chart on mobile, then close it via TacticalChart2D's internal btn-chart-hide
     fireEvent.click(screen.getByTestId("btn-mobile-menu"));
     fireEvent.click(screen.getByTestId("btn-toggle-chart"));
-    expect(screen.getByTestId("tactical-chart-panel")).toBeTruthy();
+    expect(await screen.findByTestId("tactical-chart-panel")).toBeTruthy();
     fireEvent.click(screen.getByTestId("btn-chart-hide"));
     expect(screen.queryByTestId("tactical-chart-panel")).toBeNull();
     expect(useAppStore.getState().tacticalChartOpen).toBe(false);

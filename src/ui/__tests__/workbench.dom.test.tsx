@@ -14,20 +14,20 @@ import { getCoursePreset } from "@/domain";
 import { collisionChannel, telemetryChannel, useAppStore } from "@/store";
 import { HudRoot } from "../HudRoot";
 import { GlossaryTerm } from "../components/GlossaryTerm";
-import { ImportModal } from "../components/ImportModal";
+import { ImportModal } from "../components/import/ImportModal";
 import { LiveConnectModal } from "../components/LiveConnectModal";
 import { LiveStoryBanner } from "../components/LiveStoryBanner";
-import { PolarDiagram } from "../components/PolarDiagram";
+import { PolarDiagram } from "../components/polar/PolarDiagram";
 import { ScorecardModal } from "../components/ScorecardModal";
 import { ShortcutHelpModal } from "../components/ShortcutHelpModal";
-import { SimControlPanel } from "../components/SimControlPanel";
+import { SimControlPanel } from "../components/sim/SimControlPanel";
 import { TactileHelmBar } from "../components/TactileHelmBar";
-import { TacticalChart2D } from "../components/TacticalChart2D";
-import { TelemetryHud } from "../components/TelemetryHud";
+import { TacticalChart2D } from "../components/chart/TacticalChart2D";
+import { TelemetryHud } from "../components/telemetry/TelemetryHud";
 import { TimelineBar } from "../components/TimelineBar";
-import { TrainingMissionPanel } from "../components/TrainingMissionPanel";
+import { MissionSelectionHallModal, TrainingMissionHud } from "../components/TrainingMissionPanel";
 import { ViewportPopover } from "../components/ViewportPopover";
-import { VoyageChartsDrawer } from "../components/VoyageChartsDrawer";
+import { VoyageChartsDrawer } from "../components/charts/VoyageChartsDrawer";
 import { VoyageLibraryDrawer } from "../components/VoyageLibraryDrawer";
 import { i18next, setAppLocale } from "../i18n";
 import { Z_LAYER } from "../layers";
@@ -370,7 +370,8 @@ describe("TrainingMissionPanel + ScorecardModal DOM interactions", () => {
     useAppStore.getState().setTrainingPanelOpen(true);
     renderWithI18n(
       <>
-        <TrainingMissionPanel />
+        <MissionSelectionHallModal />
+        <TrainingMissionHud />
         <ScorecardModal />
       </>,
     );
@@ -653,7 +654,7 @@ describe("UX Slice C: Showcase vs Pro, Glossary, Story Banner, Tactile Helm, Pol
     await i18next.changeLanguage("zh-CN");
     useAppStore.getState().setTrainingPanelOpen(true);
 
-    renderWithI18n(<TrainingMissionPanel />);
+    renderWithI18n(<MissionSelectionHallModal />);
 
     const hallText = screen.getByTestId("training-mission-hall").textContent ?? "";
     expect(hallText).not.toContain("racer-11m");
@@ -945,7 +946,7 @@ describe("Layering Fix regressions (D1–D15 & No-Go Story)", () => {
     expect(useAppStore.getState().analyticsDrawerOpen).toBe(false);
 
     useAppStore.setState({ mode: "training", trainingPanelOpen: true });
-    renderWithI18n(<TrainingMissionPanel />);
+    renderWithI18n(<MissionSelectionHallModal />);
     const hall = screen.getByTestId("training-mission-hall");
     expect(hall.tagName).toBe("DIALOG");
 
@@ -1253,7 +1254,7 @@ describe("i18n overhaul DOM regressions (punctuation, grades, autoName, units, m
     trainingController.tickMission();
 
     await i18next.changeLanguage("zh-CN");
-    renderWithI18n(<TrainingMissionPanel />);
+    renderWithI18n(<TrainingMissionHud />);
 
     expect(screen.getByTestId("coaching-cue-boundary-warning").textContent).toContain("18 米");
     expect(screen.getByTestId("coaching-cue-harbor-slow-approach").textContent).toContain("9.7 节");
@@ -1464,5 +1465,102 @@ describe("i18n overhaul DOM regressions (punctuation, grades, autoName, units, m
     expect(await screen.findByTestId("training-mission-hud")).toBeTruthy();
     fireEvent.click(screen.getByTestId("btn-finish-mission"));
     expect(await screen.findByTestId("scorecard-modal")).toBeTruthy();
+  });
+
+  it("cancels pending TacticalChart2D SeaMap tile callbacks and clears tile cache on unmount without React warnings", () => {
+    const createdImages: {
+      src: string;
+      crossOrigin: string;
+      onload: (() => void) | null;
+      onerror: (() => void) | null;
+    }[] = [];
+    const savedOnLoads: (() => void)[] = [];
+    const savedOnErrors: (() => void)[] = [];
+
+    class FakeImage {
+      src = "";
+      crossOrigin = "";
+      private _onload: (() => void) | null = null;
+      private _onerror: (() => void) | null = null;
+      constructor() {
+        createdImages.push(this);
+      }
+      get onload() {
+        return this._onload;
+      }
+      set onload(fn: (() => void) | null) {
+        this._onload = fn;
+        if (fn) savedOnLoads.push(fn);
+      }
+      get onerror() {
+        return this._onerror;
+      }
+      set onerror(fn: (() => void) | null) {
+        this._onerror = fn;
+        if (fn) savedOnErrors.push(fn);
+      }
+    }
+
+    const noop = () => {};
+    const fakeCtx = {
+      setTransform: noop,
+      fillRect: noop,
+      save: noop,
+      restore: noop,
+      beginPath: noop,
+      moveTo: noop,
+      lineTo: noop,
+      stroke: noop,
+      fill: noop,
+      arc: noop,
+      closePath: noop,
+      setLineDash: noop,
+      translate: noop,
+      rotate: noop,
+      quadraticCurveTo: noop,
+      fillText: noop,
+      drawImage: noop,
+      measureText: () => ({ width: 20 }),
+    };
+
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(fakeCtx as unknown as CanvasRenderingContext2D);
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const originalImage = globalThis.Image;
+    vi.stubGlobal("Image", FakeImage);
+
+    try {
+      const ds = makeTestDataset({ id: "geo-track" });
+      useAppStore.getState().setActiveDataset({
+        ...ds,
+        meta: { ...ds.meta, originGeo: { latDeg: 37.8, lonDeg: -122.4 } },
+      });
+      useAppStore.setState({ tacticalChartOpen: true, chartTileOverlayEnabled: true });
+
+      const { unmount } = renderWithI18n(<TacticalChart2D />);
+      expect(createdImages.length).toBeGreaterThan(0);
+      expect(savedOnLoads.length).toBeGreaterThan(0);
+      expect(savedOnErrors.length).toBeGreaterThan(0);
+
+      unmount();
+
+      // Unmount must detach all tile callbacks so cached Image instances are cleanly released
+      for (const img of createdImages) {
+        expect(img.onload).toBeNull();
+        expect(img.onerror).toBeNull();
+      }
+
+      // Even if a pre-captured callback fires late after unmount, cancellation guard prevents state updates/warnings
+      expect(() => {
+        for (const cb of savedOnLoads) cb();
+        for (const cb of savedOnErrors) cb();
+      }).not.toThrow();
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.stubGlobal("Image", originalImage);
+      getContextSpy.mockRestore();
+      consoleErrorSpy.mockRestore();
+    }
   });
 });

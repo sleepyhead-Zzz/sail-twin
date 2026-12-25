@@ -216,7 +216,7 @@ export function VoyageLibraryDrawer({ persistent = true }: { persistent?: boolea
     <aside
       data-testid="voyage-library-drawer"
       aria-label={t("voyages.title")}
-      className="pointer-events-auto flex max-h-full w-80 flex-col overflow-hidden rounded-xl border border-white/10 bg-slate-950/85 text-slate-100 shadow-2xl backdrop-blur-xl"
+      className="glass-surface-2 pointer-events-auto flex max-h-full w-80 flex-col overflow-hidden rounded-xl text-slate-100"
     >
       <header className="flex items-center justify-between border-b border-white/10 px-4 py-2.5">
         <div className="flex items-baseline gap-2">

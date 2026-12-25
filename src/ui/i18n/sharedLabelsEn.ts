@@ -1,0 +1,233 @@
+import type {
+  BuiltInCourseId,
+  BuiltInDatasetKey,
+  BuiltInMarkId,
+  BuiltInObstacleId,
+  CollisionKind,
+  CoursePresetId,
+  MissionDifficulty,
+  MissionGrade,
+  MissionId,
+  MissionObjectiveKey,
+  PenaltyKind,
+  ScorecardDimensionKey,
+  SharedAutoNamePrefixes,
+  SharedReportStrings,
+  SharedUnitLabels,
+  VesselProfileId,
+} from "@/contracts";
+
+export interface SharedLocaleBundle {
+  readonly vessels: Readonly<Record<VesselProfileId, string>>;
+  readonly coursePresetNames: Readonly<Record<CoursePresetId, string>>;
+  readonly courseNames: Readonly<Record<BuiltInCourseId, string>>;
+  readonly markLabels: Readonly<Record<BuiltInMarkId, string>>;
+  readonly obstacleLabels: Readonly<Record<BuiltInObstacleId, string>>;
+  readonly datasetLabels: Readonly<Record<BuiltInDatasetKey, string>>;
+  readonly autoNamePrefixes: SharedAutoNamePrefixes;
+  readonly missionTitles: Readonly<Record<MissionId, string>>;
+  readonly missionDescs: Readonly<Record<MissionId, string>>;
+  readonly missionDifficulty: Readonly<Record<MissionDifficulty, string>>;
+  readonly objectiveLabels: Readonly<Record<MissionObjectiveKey, string>>;
+  readonly dimensionLabels: Readonly<Record<ScorecardDimensionKey, string>>;
+  readonly penaltyLabels: Readonly<Record<PenaltyKind, string>>;
+  readonly collisionKindLabels: Readonly<Record<CollisionKind, string>>;
+  readonly gradeLabels: Readonly<Record<MissionGrade, string>>;
+  readonly minuteLabel: string;
+  readonly units: SharedUnitLabels;
+  readonly reportStrings: SharedReportStrings;
+}
+
+export const SHARED_LABELS_EN: SharedLocaleBundle = {
+  vessels: {
+    "trainer-7m": "7m Training Keelboat",
+    "racer-11m": "11m Racing Keelboat",
+    "cruiser-13m": "13m Offshore Cruiser",
+  },
+  coursePresetNames: {
+    "windward-leeward": "Windward-Leeward",
+    "triangle-regatta": "Olympic Triangle",
+    "nearshore-harbor": "Nearshore Harbor",
+    custom: "Custom Course",
+  },
+  courseNames: {
+    "open-water-default": "Open Water",
+    "course-windward-leeward": "Windward-Leeward",
+    "course-triangle-regatta": "Olympic Triangle",
+    "course-nearshore-harbor": "Nearshore Harbor",
+  },
+  markLabels: {
+    "mark-windward": "Windward Mark",
+    "mark-wing": "Wing Mark",
+    "wl-start-port": "Start Pin",
+    "wl-start-stbd": "Committee Buoy",
+    "wl-windward": "Windward Mark",
+    "wl-leeward": "Leeward Mark",
+    "tri-start-port": "Start Pin",
+    "tri-start-stbd": "Committee Buoy",
+    "tri-windward": "Windward Mark",
+    "tri-wing": "Wing Mark",
+    "tri-leeward": "Leeward Mark",
+    "harbor-outer-mark": "Fairway Mark",
+    "harbor-channel-port": "Port Channel Buoy",
+    "harbor-channel-stbd": "Starboard Channel Buoy",
+    "harbor-basin-mark": "Basin Turning Mark",
+  },
+  obstacleLabels: {
+    "bw-west": "West Breakwater",
+    "bw-east": "East Breakwater",
+    "bw-west-arm": "West Basin Wall",
+    "bw-east-arm": "East Basin Wall",
+    "dock-main": "Main Marina Pier",
+    "dock-finger-west": "West Finger Jetty",
+    "dock-finger-east": "East Finger Jetty",
+    "post-entrance-port": "East Entrance Beacon",
+    "post-entrance-stbd": "West Entrance Beacon",
+  },
+  datasetLabels: {
+    builtin: "Tack, beam reach and mark rounding",
+    "demo-rival-2027": "Rival Yacht — Tactical Line",
+    "coach-tack-drill": "Coach Reference — Upwind Tacking Drill",
+    "coach-gybe-trim": "Coach Reference — Downwind Gybe & Trim",
+    "coach-windward-leeward": "Coach Reference — Windward-Leeward Course",
+    "coach-heavy-weather": "Coach Reference — Heavy Weather Control",
+    "coach-harbor-approach": "Coach Reference — Harbor Approach",
+  },
+  autoNamePrefixes: {
+    recorded: "Recorded simulation",
+    live: "Live stream",
+  },
+  missionTitles: {
+    "tack-drill": "Upwind Tack Drill",
+    "gybe-trim": "Downwind Gybe & Trim",
+    "windward-leeward": "Windward-Leeward Race",
+    "heavy-weather": "Heavy Weather Control",
+    "harbor-approach": "Nearshore Harbor Approach",
+  },
+  missionDescs: {
+    "tack-drill": "Execute 2 crisp close-hauled tacks in moderate breeze with minimal speed loss.",
+    "gybe-trim": "Sail broad reach and execute 2 controlled downwind gybes with active trim.",
+    "windward-leeward": "Cross start gate, round windward and leeward marks to port, and finish.",
+    "heavy-weather": "Hold safe heel and avoid knockdown through 16.5 m/s gale gusts for 90s.",
+    "harbor-approach": "Enter the breakwater channel, round the basin mark, and exit safely.",
+  },
+  missionDifficulty: {
+    beginner: "Beginner",
+    intermediate: "Intermediate",
+    advanced: "Advanced",
+  },
+  objectiveLabels: {
+    completeTacks: "Complete upwind tacks",
+    completeGybes: "Complete downwind gybes",
+    maintainPace: "Maintain target %Polar pace",
+    crossStartGate: "Cross start gate",
+    roundWindward: "Round windward mark (port)",
+    roundLeeward: "Round leeward mark (port)",
+    crossFinishGate: "Cross finish gate",
+    heavyWeatherControl: "Hold controlled sailing in heavy sea",
+    enterHarborChannel: "Enter breakwater channel gate",
+    roundBasinMark: "Round harbor basin mark (starboard)",
+    approachBerthGate: "Clear harbor finish gate",
+  },
+  dimensionLabels: {
+    courseCompletion: "Course Completion",
+    polarEfficiency: "Polar Efficiency",
+    vmgTactics: "VMG & Pacing",
+    safetyTrim: "Safety & Heel Control",
+    maneuverQuality: "Maneuver Quality",
+  },
+  penaltyLabels: {
+    buoy: "Buoy contact",
+    dock: "Pier / dock impact",
+    breakwater: "Breakwater impact",
+    boundary: "Course boundary breach",
+    "irons-stall": "In-irons stall (>8s)",
+  },
+  collisionKindLabels: {
+    buoy: "Buoy contact",
+    dock: "Dock contact",
+    breakwater: "Breakwater contact",
+    boundary: "Boundary contact",
+  },
+  gradeLabels: {
+    S: "S",
+    A: "A",
+    B: "B",
+    C: "C",
+    D: "D",
+    Incomplete: "Incomplete",
+  },
+  minuteLabel: "m",
+  units: {
+    speed: {
+      knots: "kn",
+      mps: "m/s",
+      kmh: "km/h",
+    },
+    distanceNm: "nm",
+    distanceM: "m",
+    seconds: "s",
+    frames: "frames",
+    magSuffix: "°M",
+    cardinals: {
+      N: "N",
+      E: "E",
+      S: "S",
+      W: "W",
+    },
+    colon: ": ",
+  },
+  reportStrings: {
+    titlePrefix: "vela-sim Training Assessment Report",
+    subtitle: "Offline Printable Sailing Digital Twin Debrief",
+    completed: "Completed",
+    incomplete: "Incomplete",
+    baseScore: "Base Score",
+    penaltiesDeducted: "Penalties",
+    vessel: "Vessel",
+    course: "Course",
+    track: "Track",
+    completedAt: "Completed (UTC)",
+    kpiSection: "Voyage & Performance Summary",
+    duration: "Duration",
+    distance: "Distance",
+    meanSog: "Mean SOG",
+    maxSog: "Max SOG",
+    meanPolar: "Mean %Polar",
+    polarCoverage: "Valid Polar Coverage",
+    maxHeel: "Max |Heel|",
+    maneuversCount: "Tacks / Gybes",
+    dimensionsSection: "Score Breakdown",
+    objectivesSection: "Mission Objectives",
+    trackSection: "2D Track & Course Overlay",
+    polarSection: "Polar Performance Envelope",
+    maneuversSection: "Maneuver Events (Tacks & Gybes)",
+    penaltiesSection: "Penalty Events",
+    noTrackData: "No track samples recorded.",
+    noPolarData: "Insufficient wind/track data for polar plot.",
+    noManeuvers: "No tack or gybe maneuvers detected.",
+    noPenalties: "No penalties recorded — clean run.",
+    colTime: "Time",
+    colKind: "Type",
+    colTransition: "Transition",
+    colPreSpeed: "Pre SOG",
+    colMinSpeed: "Min SOG",
+    colLoss: "Speed Loss",
+    colRecovery: "Recovery",
+    colTarget: "Target",
+    colPoints: "Deduction",
+    tack: "Tack",
+    gybe: "Gybe",
+    port: "Port",
+    starboard: "Starboard",
+    pending: "Pending",
+    pass: "PASS",
+    miss: "MISS",
+    required: "Required",
+    optional: "Bonus",
+    footerNote: "Generated offline by vela-sim — zero external assets required.",
+    boundaryTargetTemplate: "{{course}} boundary",
+    noGoTargetLabel: "No-Go Zone",
+    twsLabel: "TWS",
+  },
+};

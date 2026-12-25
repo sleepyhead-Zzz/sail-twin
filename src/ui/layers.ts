@@ -13,6 +13,7 @@ export const Z_LAYER = {
   HEADER: "z-30",
   HEADER_MENU: "z-40",
   PORTAL_POPOVER: "z-50",
+  MODAL: "z-50",
 } as const;
 
 export type ZLayerKey = keyof typeof Z_LAYER;

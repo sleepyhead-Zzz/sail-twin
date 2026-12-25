@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { normalizeLocale, type AppLocale } from "@/contracts";
 import { recordingBuffer, telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { formatDuration } from "../format";
 import {
@@ -10,10 +11,10 @@ import {
   startRecording,
   syncRecordingAutoStop,
 } from "../recording";
-import { TactileHelmBar } from "./TactileHelmBar";
-import { FOCUS_RING, ViewportControls } from "./controls";
+import { BottomDockShell } from "./BottomDockShell";
+import { FOCUS_RING } from "./controls";
 
-function LiveTake() {
+function LiveTake({ locale }: { locale: AppLocale }) {
   const { t } = useTranslation();
   // The buffer is not reactive; the throttled telemetry tick re-reads it.
   useThrottledTelemetry(telemetryChannel, 12);
@@ -22,7 +23,7 @@ function LiveTake() {
     <>
       <span className={`size-2 shrink-0 rounded-full ${full ? "bg-amber-400" : "bg-red-500"}`} />
       {t(recordingBuffer.isRecording() ? "record.recording" : "record.full", {
-        duration: formatDuration(recordingBuffer.getDurationSec()),
+        duration: formatDuration(recordingBuffer.getDurationSec(), locale),
         frames: recordingBuffer.getCount(),
       })}
     </>
@@ -38,7 +39,8 @@ export function RecordBar({
   simPanelOpen?: boolean;
   onToggleSimPanel?: () => void;
 } = {}) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
   const isRecording = useAppStore((state) => state.isRecording);
   const recorded = useAppStore((state) => state.recordedDataset);
   const hasRecordedFrames = recorded !== null && recorded.frames.length > 0;
@@ -50,18 +52,12 @@ export function RecordBar({
   }, [isRecording, recorded]);
 
   return (
-    <div
-      role="region"
-      aria-label={t("record.region")}
-      data-testid="record-bar"
-      className="glass-surface-2 pointer-events-auto w-full max-w-4xl space-y-2 rounded-2xl px-2.5 py-2 text-slate-100 sm:px-3.5 sm:py-2.5"
-    >
-      <TactileHelmBar
-        simPanelOpen={simPanelOpen}
-        onToggleSimPanel={onToggleSimPanel ?? (() => {})}
-      />
-
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-t border-white/10 pt-2 sm:gap-x-3">
+    <BottomDockShell
+      ariaLabel={t("record.region")}
+      testId="record-bar"
+      simPanelOpen={simPanelOpen}
+      onToggleSimPanel={onToggleSimPanel ?? (() => {})}
+      statusSlot={
         <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-2.5">
           <button
             type="button"
@@ -83,12 +79,12 @@ export function RecordBar({
             className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums whitespace-nowrap text-slate-300"
           >
             {isRecording ? (
-              <LiveTake />
+              <LiveTake locale={locale} />
             ) : recorded ? (
               <>
                 {reachedCap && <span className="size-2 shrink-0 rounded-full bg-amber-400" />}
                 {t(reachedCap ? "record.full" : "record.recorded", {
-                  duration: formatDuration(recorded.meta.durationSec),
+                  duration: formatDuration(recorded.meta.durationSec, locale),
                   frames: recorded.meta.frameCount,
                 })}
               </>
@@ -119,11 +115,7 @@ export function RecordBar({
             </div>
           )}
         </div>
-
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
-          <ViewportControls />
-        </div>
-      </div>
-    </div>
+      }
+    />
   );
 }

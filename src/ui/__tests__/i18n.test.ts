@@ -69,7 +69,7 @@ const NON_TEST_SRC_FILES = import.meta.glob<string>(
     "!**/__tests__/**",
     "!**/*.test.{ts,tsx}",
     "!../i18n/locales/**",
-    "!../i18n/sharedLabels.ts",
+    "!../i18n/sharedLabels*.ts",
   ],
   { query: "?raw", import: "default", eager: true },
 );

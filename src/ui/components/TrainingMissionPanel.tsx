@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import {
   RAD_TO_DEG,
@@ -16,8 +16,8 @@ import { MISSION_IDS, getMissionSpec } from "@/domain";
 import { useAppStore } from "@/store";
 import { formatClock, formatMeters, formatSpeedWithUnit } from "../format";
 import { resolveGradeLabel } from "../i18n/sharedLabels";
-import { useSafeDialogBackdrop } from "../layers";
 import { trainingController } from "../trainingController";
+import { ModalDialog } from "./ModalDialog";
 import { FOCUS_RING } from "./controls";
 
 type ObjectiveI18nKey =
@@ -112,7 +112,6 @@ function bestScoreForMission(
 export function MissionSelectionHallModal() {
   const { t, i18n } = useTranslation();
   const locale = normalizeLocale(i18n.language);
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const mode = useAppStore((state) => state.mode);
   const activeMissionId = useAppStore((state) => state.activeMissionId);
   const trainingPanelOpen = useAppStore((state) => state.trainingPanelOpen);
@@ -129,116 +128,95 @@ export function MissionSelectionHallModal() {
     setDismissedAutoHall(true);
   }, [setTrainingPanelOpen]);
 
-  const backdropHandlers = useSafeDialogBackdrop(handleClose);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (showHall && dialog && !dialog.open) dialog.showModal();
-  }, [showHall]);
-
-  if (!showHall) return null;
-
   return (
-    <dialog
-      ref={dialogRef}
-      data-testid="training-mission-hall"
-      aria-modal="true"
-      aria-labelledby="training-hall-title"
+    <ModalDialog
+      open={showHall}
       onClose={handleClose}
-      {...backdropHandlers}
-      className="pointer-events-auto m-auto w-[min(36rem,calc(100vw-2rem))] rounded-2xl border border-white/15 bg-slate-950/92 text-slate-100 shadow-2xl backdrop-blur-xl backdrop:bg-slate-950/55"
+      testId="training-mission-hall"
+      titleId="training-hall-title"
+      closeTestId="btn-close-mission-hall"
+      closeLabel={t("training.closeHall")}
+      bodyClassName="min-h-0 flex-1 overflow-y-auto p-3"
+      titleSlot={
+        <div className="flex items-center gap-3">
+          <h2 id="training-hall-title" className="text-sm font-semibold text-slate-50">
+            {t("training.hallTitle")}
+          </h2>
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300">
+            <input
+              type="checkbox"
+              data-testid="toggle-coach-ghost"
+              checked={coachGhost}
+              onChange={(event) => {
+                const next = event.currentTarget.checked;
+                setCoachGhost(next);
+                trainingController.setUseCoachGhost(next);
+              }}
+              className="size-3.5 accent-cyan-300"
+            />
+            <span>{t("training.chaseCoachGhost")}</span>
+          </label>
+        </div>
+      }
     >
-      <div className="flex max-h-[calc(100dvh-4rem)] flex-col">
-        <header className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
-          <div className="flex items-center gap-3">
-            <h2 id="training-hall-title" className="text-sm font-semibold text-slate-50">
-              {t("training.hallTitle")}
-            </h2>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300">
-              <input
-                type="checkbox"
-                data-testid="toggle-coach-ghost"
-                checked={coachGhost}
-                onChange={(event) => {
-                  const next = event.currentTarget.checked;
-                  setCoachGhost(next);
-                  trainingController.setUseCoachGhost(next);
-                }}
-                className="size-3.5 accent-cyan-300"
-              />
-              <span>{t("training.chaseCoachGhost")}</span>
-            </label>
-          </div>
-          <button
-            type="button"
-            data-testid="btn-close-mission-hall"
-            aria-label={t("training.closeHall")}
-            onClick={handleClose}
-            className={`grid size-7 cursor-pointer place-items-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white ${FOCUS_RING}`}
-          >
-            ×
-          </button>
-        </header>
-
-        <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
-          {MISSION_IDS.map((missionId) => {
-            const spec = getMissionSpec(missionId);
-            const best = bestScoreForMission(scorecardHistory, missionId);
-            return (
-              <li
-                key={missionId}
-                data-testid={`mission-card-${missionId}`}
-                className="rounded-xl border border-white/10 bg-white/[0.03] p-3 transition-colors hover:border-cyan-300/35"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-semibold text-slate-100">
-                        {t(`training.mission.${missionId}`)}
-                      </span>
-                      <span
-                        className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${difficultyBadgeClass(spec.difficulty)}`}
-                      >
-                        {t(`training.difficulty.${spec.difficulty}`)}
-                      </span>
-                      <span className="font-mono text-[10px] text-slate-400">
-                        {t(`course.presetName.${spec.coursePresetId}`)} ·{" "}
-                        {t(`vessel.${spec.vesselProfileId}`)}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                      {t(`training.missionDesc.${missionId}`)}
-                    </p>
-                  </div>
-
-                  <div className="flex shrink-0 flex-col items-end gap-1.5">
-                    <button
-                      type="button"
-                      data-testid={`btn-start-mission-${missionId}`}
-                      onClick={() => {
-                        setDismissedAutoHall(false);
-                        trainingController.startMission(missionId, { useCoachGhost: coachGhost });
-                      }}
-                      className={`h-7 cursor-pointer rounded-lg bg-cyan-300 px-3 text-xs font-semibold text-slate-950 transition-colors hover:bg-cyan-200 ${FOCUS_RING}`}
+      <ul className="space-y-2">
+        {MISSION_IDS.map((missionId) => {
+          const spec = getMissionSpec(missionId);
+          const best = bestScoreForMission(scorecardHistory, missionId);
+          return (
+            <li
+              key={missionId}
+              data-testid={`mission-card-${missionId}`}
+              className="rounded-xl border border-white/10 bg-white/[0.03] p-3 transition-colors hover:border-cyan-300/35"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-100">
+                      {t(`training.mission.${missionId}`)}
+                    </span>
+                    <span
+                      className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${difficultyBadgeClass(spec.difficulty)}`}
                     >
-                      {t("training.startMission")}
-                    </button>
-                    <span className="font-mono text-[10px] tabular-nums text-slate-400">
-                      {best
-                        ? t("training.bestScore", {
-                            score: best.totalScore.toFixed(1),
-                            grade: resolveGradeLabel(best.grade, locale),
-                          })
-                        : t("training.noAttempts")}
+                      {t(`training.difficulty.${spec.difficulty}`)}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {t(`course.presetName.${spec.coursePresetId}`)} ·{" "}
+                      {t(`vessel.${spec.vesselProfileId}`)}
                     </span>
                   </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                    {t(`training.missionDesc.${missionId}`)}
+                  </p>
                 </div>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-    </dialog>
+
+                <div className="flex shrink-0 flex-col items-end gap-1.5">
+                  <button
+                    type="button"
+                    data-testid={`btn-start-mission-${missionId}`}
+                    onClick={() => {
+                      setDismissedAutoHall(false);
+                      trainingController.startMission(missionId, { useCoachGhost: coachGhost });
+                    }}
+                    className={`h-7 cursor-pointer rounded-lg bg-cyan-300 px-3 text-xs font-semibold text-slate-950 transition-colors hover:bg-cyan-200 ${FOCUS_RING}`}
+                  >
+                    {t("training.startMission")}
+                  </button>
+                  <span className="font-mono text-[10px] tabular-nums text-slate-400">
+                    {best
+                      ? t("training.bestScore", {
+                          score: best.totalScore.toFixed(1),
+                          grade: resolveGradeLabel(best.grade, locale),
+                        })
+                      : t("training.noAttempts")}
+                  </span>
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </ModalDialog>
   );
 }
 
@@ -446,15 +424,5 @@ export function TrainingMissionHud() {
         </button>
       </div>
     </section>
-  );
-}
-
-/** Composite wrapper preserving standalone `<TrainingMissionPanel />` usage in tests. */
-export function TrainingMissionPanel() {
-  return (
-    <>
-      <MissionSelectionHallModal />
-      <TrainingMissionHud />
-    </>
   );
 }

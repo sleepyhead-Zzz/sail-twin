@@ -15,6 +15,7 @@ import {
   resolveSafeVesselPose,
 } from "@/domain";
 import { collisionChannel, recordingBuffer, telemetryChannel, useAppStore } from "@/store";
+import { triggerBlobDownload } from "./download";
 import { getActiveLocale } from "./i18n";
 import { resolveDatasetDisplayName } from "./i18n/sharedLabels";
 import { persistVoyage } from "./voyageLibrary";
@@ -319,11 +320,10 @@ export function loadImported(dataset: TelemetryDataset): boolean {
 export function downloadRecording(dataset: TelemetryDataset): void {
   if (dataset.frames.length === 0) return;
   const json = createTelemetryExporter().exportJson(dataset);
-  const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
-  const link = document.createElement("a");
-  link.href = url;
   // Colons are not allowed in Windows file names.
-  link.download = `vela-sim-recording-${new Date().toISOString().replaceAll(":", "-")}.json`;
-  link.click();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(
+    json,
+    "application/json",
+    `vela-sim-recording-${new Date().toISOString().replaceAll(":", "-")}.json`,
+  );
 }

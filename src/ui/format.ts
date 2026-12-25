@@ -12,8 +12,6 @@ import { SHARED_UNIT_LABELS } from "./i18n/sharedLabels";
 
 const MINUS = "\u2212";
 
-export const SPEED_UNIT_LABELS: Readonly<Record<SpeedUnit, string>> = SHARED_UNIT_LABELS.en.speed;
-
 function resolveLocale(locale?: string): AppLocale {
   return locale === undefined ? getActiveLocale() : normalizeLocale(locale);
 }
@@ -44,10 +42,6 @@ export function formatSpeedWithUnit(
   locale?: string,
 ): string {
   return `${formatSpeed(mps, unit, fractionDigits)} ${speedUnitLabel(unit, locale)}`;
-}
-
-export function formatKnots(mps: number): string {
-  return (mps * MPS_TO_KNOTS).toFixed(1);
 }
 
 /**

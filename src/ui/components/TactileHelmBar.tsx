@@ -9,11 +9,15 @@ import {
 } from "@/domain";
 import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { formatSidedDeg } from "../format";
+import {
+  MAX_RUDDER_DEG,
+  applyManualRudder,
+  clampRad,
+  readLiveOrManualRudderRad,
+  toggleAutoTrim,
+} from "../helmControls";
 import { FOCUS_RING } from "./controls";
 
-const MAX_RUDDER_DEG = 35;
-const MAX_MAIN_DEG = 80;
-const MAX_JIB_DEG = 75;
 const DRAG_PIXELS_PER_FULL_LOCK = 68;
 const WHEEL_SPOKE_ANGLES = [0, 60, 120, 180, 240, 300] as const;
 
@@ -26,27 +30,6 @@ const HOLD_REPEAT_INTERVAL_MS = 75;
 const TOUCH_BTN_HEIGHT = "min-h-11 md:min-h-0 md:h-7 [@media(pointer:coarse)]:min-h-11";
 
 type HoldDirection = -1 | 1;
-
-function clampRad(rad: number, limitDeg: number): number {
-  const limit = limitDeg * DEG_TO_RAD;
-  return Math.max(-limit, Math.min(limit, rad));
-}
-
-function applyManualHelmRudder(rudderAngleRad: number): void {
-  const { autopilot, maneuverAssist, clearManeuverAssist, setAutopilot, setControls } =
-    useAppStore.getState();
-  if (maneuverAssist !== null) clearManeuverAssist();
-  if (autopilot.mode !== "off") setAutopilot({ mode: "off" });
-  setControls({ rudderAngleRad: clampRad(rudderAngleRad, MAX_RUDDER_DEG) });
-}
-
-function readLiveOrManualRudderRad(): number {
-  const state = useAppStore.getState();
-  const isAssisted = state.autopilot.mode !== "off" || state.maneuverAssist !== null;
-  return isAssisted
-    ? clampRad(telemetryChannel.getLiveFrame().rudderAngleRad, MAX_RUDDER_DEG)
-    : state.controls.rudderAngleRad;
-}
 
 /** Triggers or cancels 1-click Tack / Gybe maneuver assist from the current live vessel frame. */
 export function toggleOneClickManeuver(kind: ManeuverAssistKind): void {
@@ -79,7 +62,6 @@ export function TactileHelmBar({
 }) {
   const { t } = useTranslation();
   const controls = useAppStore((state) => state.controls);
-  const setControls = useAppStore((state) => state.setControls);
   const autopilotMode = useAppStore((state) => state.autopilot.mode);
   const maneuverAssist = useAppStore((state) => state.maneuverAssist);
   const frame = useThrottledTelemetry(telemetryChannel, 12);
@@ -147,7 +129,7 @@ export function TactileHelmBar({
   const formattedRudder = formatSidedDeg(activeRudderRad, 0);
 
   function steerManual(nextRad: number) {
-    applyManualHelmRudder(nextRad);
+    applyManualRudder(nextRad);
   }
 
   function stepRudder(dir: HoldDirection, stepDeg: number) {
@@ -225,18 +207,15 @@ export function TactileHelmBar({
     stepRudder(dir, CLICK_RUDDER_STEP_DEG);
   }
 
-  function toggleAutoTrim() {
-    if (!controls.autoTrim) {
-      setControls({ autoTrim: true });
-      return;
-    }
-    const { mainSailAngleRad, jibSailAngleRad } = telemetryChannel.getLiveFrame();
-    setControls({
-      autoTrim: false,
-      mainSailAngleRad: clampRad(mainSailAngleRad, MAX_MAIN_DEG),
-      jibSailAngleRad: clampRad(jibSailAngleRad, MAX_JIB_DEG),
-    });
-  }
+  const steerHandlers = (dir: HoldDirection) => ({
+    onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => startHoldSteer(dir, event),
+    onPointerUp: handleSteerPointerUp,
+    onPointerCancel: handleSteerPointerCancel,
+    onPointerLeave: handleSteerPointerLeave,
+    onBlur: handleSteerBlur,
+    onKeyDown: handleSteerKeyDown,
+    onClick: () => handleSteerClick(dir),
+  });
 
   const tacking = maneuverAssist?.kind === "tack";
   const gybing = maneuverAssist?.kind === "gybe";
@@ -255,13 +234,7 @@ export function TactileHelmBar({
         <button
           type="button"
           data-testid="btn-helm-port"
-          onPointerDown={(event) => startHoldSteer(-1, event)}
-          onPointerUp={handleSteerPointerUp}
-          onPointerCancel={handleSteerPointerCancel}
-          onPointerLeave={handleSteerPointerLeave}
-          onBlur={handleSteerBlur}
-          onKeyDown={handleSteerKeyDown}
-          onClick={() => handleSteerClick(-1)}
+          {...steerHandlers(-1)}
           className={`flex ${TOUCH_BTN_HEIGHT} min-w-11 cursor-pointer touch-none items-center justify-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium select-none transition-colors md:min-w-0 md:px-2 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING} ${
             portActive
               ? "border-cyan-300 bg-cyan-400/25 text-cyan-100 shadow-[0_0_10px_rgba(34,211,238,0.4)]"
@@ -375,13 +348,7 @@ export function TactileHelmBar({
         <button
           type="button"
           data-testid="btn-helm-starboard"
-          onPointerDown={(event) => startHoldSteer(1, event)}
-          onPointerUp={handleSteerPointerUp}
-          onPointerCancel={handleSteerPointerCancel}
-          onPointerLeave={handleSteerPointerLeave}
-          onBlur={handleSteerBlur}
-          onKeyDown={handleSteerKeyDown}
-          onClick={() => handleSteerClick(1)}
+          {...steerHandlers(1)}
           className={`flex ${TOUCH_BTN_HEIGHT} min-w-11 cursor-pointer touch-none items-center justify-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium select-none transition-colors md:min-w-0 md:px-2 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING} ${
             stbdActive
               ? "border-cyan-300 bg-cyan-400/25 text-cyan-100 shadow-[0_0_10px_rgba(34,211,238,0.4)]"

@@ -9,14 +9,6 @@ const MOBILE_MEDIA_QUERY = `(max-width: ${MOBILE_MAX_WIDTH_PX}px)`;
 const TABLET_MEDIA_QUERY = `(max-width: ${TABLET_MAX_WIDTH_PX}px)`;
 const COARSE_POINTER_QUERY = "(pointer: coarse)";
 
-/** Classifies a CSS viewport width into responsive layout tiers. */
-export function classifyViewportWidth(widthPx: number): ViewportTier {
-  if (!Number.isFinite(widthPx)) return "desktop";
-  if (widthPx < MOBILE_MAX_WIDTH_PX + 1) return "mobile";
-  if (widthPx < TABLET_MAX_WIDTH_PX + 1) return "tablet";
-  return "desktop";
-}
-
 function safeMatchMedia(query: string): MediaQueryList | null {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
     return null;

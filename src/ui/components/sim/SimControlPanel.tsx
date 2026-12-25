@@ -1,403 +1,42 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { DEG_TO_RAD, RAD_TO_DEG, normalizeLocale } from "@/contracts";
+import { normalizeAngle2Pi } from "@/domain";
+import { useAppStore } from "@/store";
+import { formatBearingWithRef, formatSpeedWithUnit } from "../../format";
+import { MAX_JIB_DEG, MAX_MAIN_DEG, toggleAutoTrim } from "../../helmControls";
+import { SHARED_UNIT_LABELS } from "../../i18n/sharedLabels";
+import { resetSimulation } from "../../recording";
+import { trainingController } from "../../trainingController";
+import { GlossaryTerm } from "../GlossaryTerm";
+import { FOCUS_RING, SegmentedControl } from "../controls";
 import {
-  DEG_TO_RAD,
-  RAD_TO_DEG,
-  SEA_STATE_PRESETS,
-  normalizeLocale,
-  type AppLocale,
-  type AutopilotMode,
-  type AutopilotState,
-  type ReefLevel,
-  type SeaStateParams,
-  type SeaStatePresetId,
-  type VesselProfileId,
-  type WindParams,
-} from "@/contracts";
-import { deriveSeaStateFromWind, normalizeAngle2Pi } from "@/domain";
-import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
-import { formatBearingWithRef, formatSidedDeg, formatSpeedWithUnit } from "../format";
-import { SHARED_UNIT_LABELS } from "../i18n/sharedLabels";
-import { resetSimulation } from "../recording";
-import { trainingController } from "../trainingController";
-import { GlossaryTerm } from "./GlossaryTerm";
-import { FOCUS_RING, SegmentedControl } from "./controls";
-
-const MAX_RUDDER_DEG = 35;
-const MAX_MAIN_DEG = 80;
-const MAX_JIB_DEG = 75;
-const DEFAULT_ACTIVE_GUST_MPS = 2.0;
-const DEFAULT_ACTIVE_SHIFT_RAD = 12 * DEG_TO_RAD;
-
-const VESSEL_PROFILES: readonly {
-  readonly id: VesselProfileId;
-  readonly lengthLabel: string;
-  readonly labelKey: "sim.vesselTrainer" | "sim.vesselRacer" | "sim.vesselCruiser";
-  readonly titleKey: "sim.vesselTrainerTitle" | "sim.vesselRacerTitle" | "sim.vesselCruiserTitle";
-}[] = [
-  {
-    id: "trainer-7m",
-    lengthLabel: "7m",
-    labelKey: "sim.vesselTrainer",
-    titleKey: "sim.vesselTrainerTitle",
-  },
-  {
-    id: "racer-11m",
-    lengthLabel: "11m",
-    labelKey: "sim.vesselRacer",
-    titleKey: "sim.vesselRacerTitle",
-  },
-  {
-    id: "cruiser-13m",
-    lengthLabel: "13m",
-    labelKey: "sim.vesselCruiser",
-    titleKey: "sim.vesselCruiserTitle",
-  },
-];
-
-const REEF_LEVELS: readonly {
-  readonly value: ReefLevel;
-  readonly labelKey: "sim.reefFull" | "sim.reef1" | "sim.reef2";
-}[] = [
-  { value: 0, labelKey: "sim.reefFull" },
-  { value: 1, labelKey: "sim.reef1" },
-  { value: 2, labelKey: "sim.reef2" },
-];
-
-const SEA_PRESET_IDS: readonly SeaStatePresetId[] = ["calm", "moderate", "fresh", "storm"];
-const PRESET_KEYS = {
-  calm: { label: "sim.presetCalm", title: "sim.presetCalmTitle" },
-  moderate: { label: "sim.presetModerate", title: "sim.presetModerateTitle" },
-  fresh: { label: "sim.presetFresh", title: "sim.presetFreshTitle" },
-  storm: { label: "sim.presetStorm", title: "sim.presetStormTitle" },
-} as const;
-
-const AUTOPILOT_MODES: readonly AutopilotMode[] = ["off", "heading", "awa"];
-const AUTOPILOT_KEYS = {
-  off: "sim.apOff",
-  heading: "sim.apHeading",
-  awa: "sim.apAwa",
-} as const;
-const AP_NUDGE_STEPS = [-5, -1, 1, 5] as const;
-
-function clampRad(rad: number, limitDeg: number): number {
-  const limitRad = limitDeg * DEG_TO_RAD;
-  return Math.max(-limitRad, Math.min(limitRad, rad));
-}
+  AP_NUDGE_STEPS,
+  AUTOPILOT_KEYS,
+  AUTOPILOT_MODES,
+  AngleSlider,
+  AutopilotTargetReadout,
+  PRESET_KEYS,
+  REEF_LEVELS,
+  RudderControl,
+  SECONDARY_BUTTON,
+  SliderRow,
+  ToggleSwitch,
+  VESSEL_PROFILES,
+} from "./ControlPrimitives";
+import {
+  SEA_PRESET_IDS,
+  applySeaStatePreset,
+  findActiveSeaPreset,
+  nudgeAutopilot,
+  selectAutopilotMode,
+  setWindWaveCoupledWithSync,
+  toggleWindVariation,
+  updateWindWithCoupling,
+} from "./simControllers";
 
 function bearingSliderDeg(rad: number): number {
   return Math.round(normalizeAngle2Pi(rad) * RAD_TO_DEG) % 360;
-}
-
-/** Returns the preset id whose wind speed, wave height and period match the current state closely. */
-export function findActiveSeaPreset(
-  wind: WindParams,
-  seaState: SeaStateParams,
-): SeaStatePresetId | null {
-  for (const id of SEA_PRESET_IDS) {
-    const preset = SEA_STATE_PRESETS[id];
-    if (
-      Math.abs(wind.trueWindSpeedMps - preset.trueWindSpeedMps) <= 0.25 &&
-      Math.abs(seaState.waveHeightM - preset.waveHeightM) <= 0.1 &&
-      Math.abs(seaState.wavePeriodSec - preset.wavePeriodSec) <= 0.2
-    ) {
-      return id;
-    }
-  }
-  return null;
-}
-
-/** Applies a curated sea-state preset while keeping the current wind bearing and syncing wave direction. */
-export function applySeaStatePreset(presetId: SeaStatePresetId): void {
-  const { wind, setWind, setSeaState } = useAppStore.getState();
-  const preset = SEA_STATE_PRESETS[presetId];
-  setWind({ trueWindSpeedMps: preset.trueWindSpeedMps });
-  setSeaState({
-    waveHeightM: preset.waveHeightM,
-    wavePeriodSec: preset.wavePeriodSec,
-    waveDirRad: normalizeAngle2Pi(wind.trueWindDirRad),
-  });
-}
-
-/**
- * Updates wind parameters and, when wind-wave coupling is active, keeps sea state in sync.
- * Speed changes re-derive height, period and direction; bearing-only changes rotate waveDirRad
- * without overwriting curated preset height/period.
- */
-export function updateWindWithCoupling(patch: Partial<WindParams>): void {
-  const { wind, windWaveCoupled, setWind, setSeaState } = useAppStore.getState();
-  const nextWind: WindParams = { ...wind, ...patch };
-  setWind(patch);
-  if (!windWaveCoupled) return;
-  if (patch.trueWindSpeedMps !== undefined) {
-    setSeaState(deriveSeaStateFromWind(nextWind));
-  } else if (patch.trueWindDirRad !== undefined) {
-    setSeaState({ waveDirRad: normalizeAngle2Pi(nextWind.trueWindDirRad) });
-  }
-}
-
-/** Toggles wind-wave coupling; enabling immediately derives sea state from the current wind. */
-export function setWindWaveCoupledWithSync(coupled: boolean): void {
-  const { wind, setWindWaveCoupled, setSeaState } = useAppStore.getState();
-  setWindWaveCoupled(coupled);
-  if (coupled) {
-    setSeaState(deriveSeaStateFromWind(wind));
-  }
-}
-
-/** Enables or disables deterministic wind gusts and oscillating shifts in the store. */
-export function toggleWindVariation(enabled: boolean): void {
-  const { windVariation, setWindVariation } = useAppStore.getState();
-  if (!enabled) {
-    setWindVariation({ gustAmplitudeMps: 0, shiftAmplitudeRad: 0 });
-    return;
-  }
-  if (windVariation.gustAmplitudeMps === 0 && windVariation.shiftAmplitudeRad === 0) {
-    setWindVariation({
-      gustAmplitudeMps: DEFAULT_ACTIVE_GUST_MPS,
-      shiftAmplitudeRad: DEFAULT_ACTIVE_SHIFT_RAD,
-    });
-  }
-}
-
-/**
- * Switches autopilot mode, locking the live heading or apparent wind angle on engagement
- * and syncing the live rudder angle back into manual controls on disengage.
- */
-export function selectAutopilotMode(mode: AutopilotMode): void {
-  const { autopilot, setAutopilot, setControls } = useAppStore.getState();
-  if (mode === autopilot.mode) return;
-  if (mode === "off") {
-    if (telemetryChannel.size > 0) {
-      setControls({
-        rudderAngleRad: clampRad(telemetryChannel.getLiveFrame().rudderAngleRad, MAX_RUDDER_DEG),
-      });
-    }
-    setAutopilot({ mode: "off" });
-    return;
-  }
-  const live = telemetryChannel.getLiveFrame();
-  const targetRad =
-    mode === "heading"
-      ? normalizeAngle2Pi(live.headingRad)
-      : Math.max(-Math.PI, Math.min(Math.PI, live.apparentWindAngleRad));
-  setAutopilot({ mode, targetRad });
-}
-
-/** Nudges an autopilot target angle, wrapping heading into [0, 2π) and clamping AWA to [-π, π]. */
-export function nudgeAutopilotTarget(
-  mode: AutopilotMode,
-  targetRad: number,
-  deltaDeg: number,
-): number {
-  const next = targetRad + deltaDeg * DEG_TO_RAD;
-  if (mode === "heading") return normalizeAngle2Pi(next);
-  if (mode === "awa") return Math.max(-Math.PI, Math.min(Math.PI, next));
-  return targetRad;
-}
-
-/** Applies a degree nudge to the active autopilot target in the store. */
-export function nudgeAutopilot(deltaDeg: number): void {
-  const { autopilot, setAutopilot } = useAppStore.getState();
-  if (autopilot.mode === "off") return;
-  setAutopilot({ targetRad: nudgeAutopilotTarget(autopilot.mode, autopilot.targetRad, deltaDeg) });
-}
-
-/** Takes manual rudder control, immediately disengaging any active autopilot mode. */
-export function applyManualRudder(rudderAngleRad: number): void {
-  const { autopilot, setAutopilot, setControls } = useAppStore.getState();
-  if (autopilot.mode !== "off") setAutopilot({ mode: "off" });
-  setControls({ rudderAngleRad });
-}
-
-/** Fills between two positions, so signed values can grow out of the middle of the track. */
-function trackFill(fromPct: number, toPct: number): CSSProperties {
-  const dim = "rgb(255 255 255 / 0.16)";
-  return {
-    "--track": `linear-gradient(to right, ${dim} ${fromPct}%, #67e8f9 ${fromPct}%, #67e8f9 ${toPct}%, ${dim} ${toPct}%)`,
-  } as CSSProperties;
-}
-
-function SliderRow({
-  label,
-  testId,
-  value,
-  min,
-  max,
-  step,
-  valueText,
-  fillFrom,
-  onChange,
-  children,
-}: {
-  label: string;
-  testId: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  valueText: string;
-  /** Value the fill starts from; omitted for bearings, where a filled length means nothing. */
-  fillFrom?: number;
-  onChange: (value: number) => void;
-  children?: ReactNode;
-}) {
-  const toPct = (at: number) => Math.max(0, Math.min(100, ((at - min) / (max - min)) * 100));
-  const origin = toPct(fillFrom ?? value);
-  const current = toPct(value);
-  return (
-    <div>
-      <div className="flex items-baseline justify-between">
-        <span className="text-xs text-slate-300">{label}</span>
-        <span className="font-mono text-xs text-slate-50">{valueText}</span>
-      </div>
-      <input
-        type="range"
-        data-testid={testId}
-        aria-label={label}
-        aria-valuetext={valueText}
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(event) => onChange(event.currentTarget.valueAsNumber)}
-        // The keyboard helm ignores keys aimed at inputs, so a finished drag gives focus back.
-        onPointerUp={(event) => event.currentTarget.blur()}
-        className="timeline-range block w-full"
-        style={trackFill(Math.min(origin, current), Math.max(origin, current))}
-      />
-      {children}
-    </div>
-  );
-}
-
-/** A slider in degrees around a centered zero, bound to a value in radians. */
-function AngleSlider({
-  label,
-  testId,
-  angleRad,
-  limitDeg,
-  onChange,
-  children,
-}: {
-  label: string;
-  testId: string;
-  angleRad: number;
-  limitDeg: number;
-  onChange: (angleRad: number) => void;
-  children?: ReactNode;
-}) {
-  const { t } = useTranslation();
-  const { magnitude, side } = formatSidedDeg(angleRad, 0);
-  return (
-    <SliderRow
-      label={label}
-      testId={testId}
-      value={Math.round(angleRad * RAD_TO_DEG)}
-      min={-limitDeg}
-      max={limitDeg}
-      step={1}
-      fillFrom={0}
-      valueText={side === "center" ? `${magnitude}°` : `${magnitude}° ${t(`side.${side}Short`)}`}
-      onChange={(deg) => onChange(deg * DEG_TO_RAD)}
-    >
-      {children}
-    </SliderRow>
-  );
-}
-
-function ToggleSwitch({
-  label,
-  testId,
-  checked,
-  onToggle,
-}: {
-  label: string;
-  testId: string;
-  checked: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      data-testid={testId}
-      onClick={onToggle}
-      className={`flex h-6 w-full cursor-pointer items-center justify-between rounded-md text-xs text-slate-300 ${FOCUS_RING}`}
-    >
-      {label}
-      <span
-        className={`flex h-4.5 w-8 rounded-full p-0.5 transition-colors ${
-          checked ? "bg-cyan-300" : "bg-white/20"
-        }`}
-      >
-        <span
-          className={`size-3.5 rounded-full transition-[translate,background-color] motion-reduce:transition-none ${
-            checked ? "translate-x-3.5 bg-slate-950" : "bg-slate-100"
-          }`}
-        />
-      </span>
-    </button>
-  );
-}
-
-function AutopilotTargetReadout({
-  autopilot,
-  magVarRad,
-  locale,
-}: {
-  autopilot: AutopilotState;
-  magVarRad: number;
-  locale: AppLocale;
-}) {
-  const { t } = useTranslation();
-  if (autopilot.mode === "heading") {
-    return (
-      <span data-testid="ap-target-readout" className="font-mono text-xs text-cyan-200">
-        {formatBearingWithRef(autopilot.targetRad, magVarRad, locale)}
-      </span>
-    );
-  }
-  const { magnitude, side } = formatSidedDeg(autopilot.targetRad, 0);
-  return (
-    <span data-testid="ap-target-readout" className="font-mono text-xs text-cyan-200">
-      {side === "center" ? `${magnitude}°` : `${magnitude}° ${t(`side.${side}Short`)}`}
-    </span>
-  );
-}
-
-const SECONDARY_BUTTON = `cursor-pointer rounded-lg bg-white/5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white ${FOCUS_RING}`;
-
-/** Isolated rudder slider so 12Hz autopilot telemetry tracking never re-renders the rest of the panel. */
-function RudderControl({ autopilotEngaged }: { autopilotEngaged: boolean }) {
-  const { t } = useTranslation();
-  const manualRudderRad = useAppStore((state) => state.controls.rudderAngleRad);
-  const frame = useThrottledTelemetry(telemetryChannel, 12);
-  const angleRad = autopilotEngaged
-    ? clampRad(frame.rudderAngleRad, MAX_RUDDER_DEG)
-    : manualRudderRad;
-  return (
-    <AngleSlider
-      label={t("sim.rudder")}
-      testId="slider-rudder"
-      angleRad={angleRad}
-      limitDeg={MAX_RUDDER_DEG}
-      onChange={applyManualRudder}
-    >
-      <div className="flex items-center justify-between">
-        <span className="font-mono text-[11px] text-slate-400">{t("sim.helmKeys")}</span>
-        <button
-          type="button"
-          data-testid="btn-rudder-center"
-          onClick={() => applyManualRudder(0)}
-          className={`h-6 px-2.5 ${SECONDARY_BUTTON}`}
-        >
-          {t("sim.center")}
-        </button>
-      </div>
-    </AngleSlider>
-  );
 }
 
 export function SimControlPanel({
@@ -440,19 +79,10 @@ export function SimControlPanel({
   const windVariationActive =
     windVariation.gustAmplitudeMps > 0 || windVariation.shiftAmplitudeRad > 0;
 
-  function toggleAutoTrim() {
-    if (!controls.autoTrim) {
-      setControls({ autoTrim: true });
-      return;
-    }
-    // Manual trim takes over from where the sails are, so they do not snap amidships.
-    const { mainSailAngleRad, jibSailAngleRad } = telemetryChannel.getLiveFrame();
-    setControls({
-      autoTrim: false,
-      mainSailAngleRad: clampRad(mainSailAngleRad, MAX_MAIN_DEG),
-      jibSailAngleRad: clampRad(jibSailAngleRad, MAX_JIB_DEG),
-    });
-  }
+  const formatDualSpeed = (mps: number, prefix = "") =>
+    speedUnit === "mps"
+      ? `${prefix}${formatSpeedWithUnit(mps, speedUnit, 1, locale)}`
+      : `${prefix}${formatSpeedWithUnit(mps, speedUnit, 1, locale)} · ${formatSpeedWithUnit(mps, "mps", 1, locale)}`;
 
   return (
     <aside
@@ -557,11 +187,7 @@ export function SimControlPanel({
               max={25}
               step={0.5}
               fillFrom={0}
-              valueText={
-                speedUnit === "mps"
-                  ? formatSpeedWithUnit(wind.trueWindSpeedMps, speedUnit, 1, locale)
-                  : `${formatSpeedWithUnit(wind.trueWindSpeedMps, speedUnit, 1, locale)} · ${wind.trueWindSpeedMps.toFixed(1)} m/s`
-              }
+              valueText={formatDualSpeed(wind.trueWindSpeedMps)}
               onChange={(trueWindSpeedMps) => updateWindWithCoupling({ trueWindSpeedMps })}
             />
             <SliderRow
@@ -572,7 +198,6 @@ export function SimControlPanel({
               max={360}
               step={1}
               valueText={formatBearingWithRef(wind.trueWindDirRad, magVarRad, locale)}
-              // Bearings live in [0, 2π), so the far end of the slider is north again.
               onChange={(deg) =>
                 updateWindWithCoupling({ trueWindDirRad: (deg % 360) * DEG_TO_RAD })
               }
@@ -595,11 +220,7 @@ export function SimControlPanel({
                   max={8}
                   step={0.5}
                   fillFrom={0}
-                  valueText={
-                    speedUnit === "mps"
-                      ? `±${formatSpeedWithUnit(windVariation.gustAmplitudeMps, speedUnit, 1, locale)}`
-                      : `±${formatSpeedWithUnit(windVariation.gustAmplitudeMps, speedUnit, 1, locale)} · ${windVariation.gustAmplitudeMps.toFixed(1)} m/s`
-                  }
+                  valueText={formatDualSpeed(windVariation.gustAmplitudeMps, "±")}
                   onChange={(gustAmplitudeMps) => setWindVariation({ gustAmplitudeMps })}
                 />
                 <SliderRow
@@ -689,11 +310,7 @@ export function SimControlPanel({
               max={3}
               step={0.1}
               fillFrom={0}
-              valueText={
-                speedUnit === "mps"
-                  ? formatSpeedWithUnit(current.speedMps, speedUnit, 1, locale)
-                  : `${formatSpeedWithUnit(current.speedMps, speedUnit, 1, locale)} · ${current.speedMps.toFixed(1)} m/s`
-              }
+              valueText={formatDualSpeed(current.speedMps)}
               onChange={(speedMps) => setCurrent({ speedMps })}
             />
             <SliderRow

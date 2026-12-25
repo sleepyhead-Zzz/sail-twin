@@ -128,6 +128,10 @@ export function LiveStoryBanner() {
   const activeCourse = useAppStore((state) => state.activeCourse);
   const speedUnit = useAppStore((state) => state.speedUnit);
   const showcaseTourActive = useAppStore((state) => state.showcaseTourActive);
+  const playbackPlaying = useAppStore((state) => state.playback.isPlaying);
+  const playbackTimeSec = useAppStore((state) => state.playback.timeSec);
+  const seekGeneration = useAppStore((state) => state.playback.seekGeneration);
+  const pollPaused = showcaseTourActive || (mode === "replay" && !playbackPlaying);
 
   const prevRef = useRef<SailingNarrative | null>(null);
   const initialNarrative = useMemo(
@@ -137,15 +141,25 @@ export function LiveStoryBanner() {
   const [narrative, setNarrative] = useState<SailingNarrative>(initialNarrative);
 
   useEffect(() => {
+    if (showcaseTourActive) return;
     const sync = () => {
       const next = computeNarrativeSnapshot(vesselProfileId, activeCourse, mode, prevRef.current);
       prevRef.current = next;
       setNarrative(next);
     };
     sync();
+    if (pollPaused) return;
     const timer = setInterval(sync, STORY_POLL_MS);
     return () => clearInterval(timer);
-  }, [vesselProfileId, activeCourse, mode]);
+  }, [
+    vesselProfileId,
+    activeCourse,
+    mode,
+    showcaseTourActive,
+    pollPaused,
+    playbackTimeSec,
+    seekGeneration,
+  ]);
 
   if (showcaseTourActive) return null;
 

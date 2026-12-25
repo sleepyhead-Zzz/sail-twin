@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { CameraPreset } from "@/contracts";
+import { CAMERA_PRESETS } from "@/contracts";
 import { useAppStore } from "@/store";
 import { ViewportPopover } from "./ViewportPopover";
 
 export const FOCUS_RING =
   "outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 focus-visible:ring-offset-0";
-
-const CAMERAS: readonly CameraPreset[] = ["chase", "stern", "cockpit", "overview", "cinematic"];
 
 export function SegmentedControl<T extends string | number>({
   label,
@@ -244,7 +242,7 @@ export function ViewportControls() {
         <SegmentedControl
           label={t("controls.camera")}
           testIdPrefix="btn-cam"
-          options={CAMERAS.map((value) => ({ value, label: t(`controls.${value}`) }))}
+          options={CAMERA_PRESETS.map((value) => ({ value, label: t(`controls.${value}`) }))}
           value={cameraPreset}
           onChange={setCameraPreset}
           compact

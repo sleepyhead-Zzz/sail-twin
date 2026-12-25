@@ -3,103 +3,37 @@ import { useTranslation } from "react-i18next";
 import {
   DEG_TO_RAD,
   KNOTS_TO_MPS,
-  MPS_TO_KNOTS,
   RAD_TO_DEG,
   normalizeLocale,
   type CanonicalTelemetryFrame,
   type VesselProfile,
 } from "@/contracts";
-import {
-  computeOptimalVmgAngles,
-  computePointPolarMetrics,
-  samplePolarSpeedMps,
-  type VoyageAnalyticsPoint,
-} from "@/domain";
+import { computePointPolarMetrics, samplePolarSpeedMps, type VoyageAnalyticsPoint } from "@/domain";
 import { useAppStore } from "@/store";
-import { formatSpeed, formatSpeedWithUnit, speedUnitLabel } from "../format";
-import { resolveDatasetDisplayName } from "../i18n/sharedLabels";
-import { GlossaryTerm } from "./GlossaryTerm";
-import { formatPolarEfficiency } from "./TelemetryHud";
-import { ViewportPopover } from "./ViewportPopover";
-
-const SVG_RADIUS = 84;
-const REFERENCE_TWS_KNOTS = [6, 10, 15, 20] as const;
-const ANGLE_SPOKES_DEG = [0, 30, 60, 90, 120, 150, 180] as const;
-const MAX_SCATTER_POINTS = 220;
-
-export interface PolarSvgPoint {
-  readonly x: number;
-  readonly y: number;
-}
-
-/**
- * Maps a signed true wind angle (`twaRad` in [-π, π], 0° at top/upwind, +starboard right)
- * and boat speed (`speedMps`) into SVG coordinates centered at (0, 0).
- */
-export function polarPointToSvg(
-  twaRad: number,
-  speedMps: number,
-  maxSpeedMps: number,
-  radius = SVG_RADIUS,
-): PolarSvgPoint {
-  const safeMax = Math.max(1, maxSpeedMps);
-  const r = (Math.max(0, Math.min(safeMax, speedMps)) / safeMax) * radius;
-  return {
-    x: r * Math.sin(twaRad),
-    y: -r * Math.cos(twaRad),
-  };
-}
-
-function buildPolarCurvePath(
-  vessel: VesselProfile,
-  twsMps: number,
-  maxSpeedMps: number,
-  side: 1 | -1,
-): string {
-  const commands: string[] = [];
-  for (let deg = 0; deg <= 180; deg += 4) {
-    const twa = side * deg * DEG_TO_RAD;
-    const speed = samplePolarSpeedMps(vessel, twsMps, twa);
-    const pt = polarPointToSvg(twa, speed, maxSpeedMps);
-    commands.push(`${deg === 0 ? "M" : "L"}${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`);
-  }
-  return commands.join(" ");
-}
-
-/** Builds a closed crimson wedge path covering ±noGoRad from upwind (0° at top). */
-export function buildNoGoSectorPath(noGoRad: number, radius = SVG_RADIUS): string {
-  const clamped = Math.max(0.05, Math.min(Math.PI * 0.48, noGoRad));
-  const leftX = -Math.sin(clamped) * radius;
-  const leftY = -Math.cos(clamped) * radius;
-  const rightX = Math.sin(clamped) * radius;
-  const rightY = -Math.cos(clamped) * radius;
-  return `M0 0 L${leftX.toFixed(1)} ${leftY.toFixed(1)} A${radius} ${radius} 0 0 1 ${rightX.toFixed(1)} ${rightY.toFixed(1)} Z`;
-}
-
-function maxVesselSpeedKnots(vessel: VesselProfile): number {
-  let maxMps = 0;
-  for (const row of vessel.polar.speedsMps) {
-    for (const s of row) {
-      if (s > maxMps) maxMps = s;
-    }
-  }
-  const maxKn = Math.ceil((maxMps * MPS_TO_KNOTS) / 2) * 2;
-  return Math.max(8, maxKn);
-}
-
-function scatterColor(polarEfficiencyPct: number | null): string {
-  if (polarEfficiencyPct === null) return "rgba(148, 163, 184, 0.35)";
-  if (polarEfficiencyPct >= 95) return "rgba(52, 211, 153, 0.72)";
-  if (polarEfficiencyPct >= 75) return "rgba(34, 211, 238, 0.65)";
-  return "rgba(251, 191, 36, 0.68)";
-}
+import { formatSpeed, formatSpeedWithUnit, speedUnitLabel } from "../../format";
+import { CHART_PALETTE, POLAR_PALETTE } from "../../palette";
+import { GlossaryTerm } from "../GlossaryTerm";
+import { ViewportPopover } from "../ViewportPopover";
+import { formatPolarEfficiency } from "../telemetry/TelemetryHud";
+import {
+  ANGLE_SPOKES_DEG,
+  REFERENCE_TWS_KNOTS,
+  SVG_RADIUS,
+  buildActiveWindGeometry,
+  buildNoGoSectorPath,
+  buildPolarCurvePath,
+  maxVesselSpeedKnots,
+  polarPointToSvg,
+  resolveComparisonDatasetLabel,
+  samplePolarScatter,
+} from "./polarGeometry";
 
 export function PolarDiagram({
   vessel,
   frame,
   points,
   comparisonPoints,
-  comparisonColor = "#f59e0b",
+  comparisonColor = CHART_PALETTE.comparisonDefault,
   comparisonLabel,
   comparisonDatasetId,
   compact = false,
@@ -122,37 +56,25 @@ export function PolarDiagram({
   const svgContainerRef = useRef<HTMLDivElement>(null);
   const [hoverTwaRad, setHoverTwaRad] = useState<number | null>(null);
 
-  const resolvedComparisonLabel = useMemo(() => {
-    if (!comparisonDatasetId && !comparisonLabel) return undefined;
-    const matched = comparisonDatasetId
-      ? datasetRegistry.find((ds) => ds.meta.id === comparisonDatasetId)
-      : comparisonLabel
-        ? (() => {
-            const trackByLabel = comparisonTracks.find((tr) => tr.label === comparisonLabel);
-            if (trackByLabel) {
-              return datasetRegistry.find((ds) => ds.meta.id === trackByLabel.datasetId);
-            }
-            const byName = datasetRegistry.find((ds) => ds.meta.name === comparisonLabel);
-            if (byName) return byName;
-            if (ghostDatasetId) {
-              const ghost = datasetRegistry.find((ds) => ds.meta.id === ghostDatasetId);
-              if (ghost && ghost.meta.name === comparisonLabel) return ghost;
-            }
-            return undefined;
-          })()
-        : undefined;
-    if (matched) {
-      return resolveDatasetDisplayName(matched.meta, locale);
-    }
-    return comparisonLabel;
-  }, [
-    comparisonDatasetId,
-    comparisonLabel,
-    comparisonTracks,
-    datasetRegistry,
-    ghostDatasetId,
-    locale,
-  ]);
+  const resolvedComparisonLabel = useMemo(
+    () =>
+      resolveComparisonDatasetLabel(
+        comparisonDatasetId,
+        comparisonLabel,
+        datasetRegistry,
+        comparisonTracks,
+        ghostDatasetId,
+        locale,
+      ),
+    [
+      comparisonDatasetId,
+      comparisonLabel,
+      comparisonTracks,
+      datasetRegistry,
+      ghostDatasetId,
+      locale,
+    ],
+  );
 
   const maxKn = useMemo(() => maxVesselSpeedKnots(vessel), [vessel]);
   const maxSpeedMps = maxKn * KNOTS_TO_MPS;
@@ -176,54 +98,23 @@ export function PolarDiagram({
     [vessel, maxSpeedMps],
   );
 
-  const scatter = useMemo(() => {
-    if (points.length === 0) return [];
-    const stride = Math.max(1, Math.ceil(points.length / MAX_SCATTER_POINTS));
-    const sampled: { x: number; y: number; fill: string }[] = [];
-    for (let i = 0; i < points.length; i += stride) {
-      const p = points[i]!;
-      const svgPt = polarPointToSvg(p.twaRad, p.sogMps, maxSpeedMps);
-      sampled.push({ x: svgPt.x, y: svgPt.y, fill: scatterColor(p.polarEfficiencyPct) });
-    }
-    return sampled;
-  }, [points, maxSpeedMps]);
+  const scatter = useMemo(() => samplePolarScatter(points, maxSpeedMps), [points, maxSpeedMps]);
+  const comparisonScatter = useMemo(
+    () => (comparisonPoints ? samplePolarScatter(comparisonPoints, maxSpeedMps, 160) : []),
+    [comparisonPoints, maxSpeedMps],
+  );
 
-  const comparisonScatter = useMemo(() => {
-    if (!comparisonPoints || comparisonPoints.length === 0) return [];
-    const stride = Math.max(1, Math.ceil(comparisonPoints.length / 160));
-    const sampled: { x: number; y: number }[] = [];
-    for (let i = 0; i < comparisonPoints.length; i += stride) {
-      const p = comparisonPoints[i]!;
-      const svgPt = polarPointToSvg(p.twaRad, p.sogMps, maxSpeedMps);
-      sampled.push({ x: svgPt.x, y: svgPt.y });
-    }
-    return sampled;
-  }, [comparisonPoints, maxSpeedMps]);
+  // Memoize polar curve geometry & optimal VMG markers on quantized TWS (0.1 m/s step) to avoid 12Hz path rebuilds.
+  const quantizedTwsMps = Math.round(frame.trueWindSpeedMps * 10) / 10;
+  const hasWind = frame.trueWindSpeedMps >= 0.5;
+  const { optimal, activeStbdCurve, activePortCurve, upStbd, upPort, downStbd, downPort } = useMemo(
+    () => buildActiveWindGeometry(vessel, quantizedTwsMps, maxSpeedMps),
+    [vessel, quantizedTwsMps, maxSpeedMps],
+  );
 
   const metrics = computePointPolarMetrics(frame, vessel);
-  const optimal = computeOptimalVmgAngles(vessel, frame.trueWindSpeedMps);
-  const hasWind = frame.trueWindSpeedMps >= 0.5;
-  const activeStbdCurve = hasWind
-    ? buildPolarCurvePath(vessel, frame.trueWindSpeedMps, maxSpeedMps, 1)
-    : "";
-  const activePortCurve = hasWind
-    ? buildPolarCurvePath(vessel, frame.trueWindSpeedMps, maxSpeedMps, -1)
-    : "";
-
   const livePt = polarPointToSvg(metrics.twaRad, frame.sogMps, maxSpeedMps);
   const targetPt = polarPointToSvg(metrics.twaRad, metrics.targetSpeedMps, maxSpeedMps);
-  const upStbd = polarPointToSvg(optimal.upwindTwaRad, optimal.upwindTargetSpeedMps, maxSpeedMps);
-  const upPort = polarPointToSvg(-optimal.upwindTwaRad, optimal.upwindTargetSpeedMps, maxSpeedMps);
-  const downStbd = polarPointToSvg(
-    optimal.downwindTwaRad,
-    optimal.downwindTargetSpeedMps,
-    maxSpeedMps,
-  );
-  const downPort = polarPointToSvg(
-    -optimal.downwindTwaRad,
-    optimal.downwindTargetSpeedMps,
-    maxSpeedMps,
-  );
 
   const hoverSpeedMps =
     hoverTwaRad !== null && hasWind
@@ -295,12 +186,11 @@ export function PolarDiagram({
         >
           <circle r={SVG_RADIUS} className="fill-slate-900/75 stroke-white/15" strokeWidth="1" />
 
-          {/* Crimson translucent No-Go Zone sector (±vessel.noGoRad) */}
           <path
             data-testid="polar-nogo-sector"
             d={noGoPath}
-            fill="rgba(244, 63, 94, 0.22)"
-            stroke="rgba(251, 113, 133, 0.55)"
+            fill={POLAR_PALETTE.noGoFill}
+            stroke={POLAR_PALETTE.noGoStroke}
             strokeWidth="0.9"
             strokeDasharray="3 2"
           />
@@ -453,7 +343,7 @@ export function PolarDiagram({
                 y1="0"
                 x2={Math.sin(hoverTwaRad) * SVG_RADIUS}
                 y2={-Math.cos(hoverTwaRad) * SVG_RADIUS}
-                stroke="rgba(226, 232, 240, 0.35)"
+                stroke={POLAR_PALETTE.hoverRay}
                 strokeWidth="0.9"
                 strokeDasharray="2 2"
               />
@@ -506,7 +396,6 @@ export function PolarDiagram({
         </ViewportPopover>
       </div>
 
-      {/* Compact color legend */}
       <div
         data-testid="polar-legend"
         className={`flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0 ${compact ? "text-[8.5px] leading-tight" : "text-[9px]"} text-slate-400`}

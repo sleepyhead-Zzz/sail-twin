@@ -7,7 +7,6 @@ import {
   formatClock,
   formatDistance,
   formatDuration,
-  formatKnots,
   formatMeters,
   formatSidedDeg,
   formatSignedDeg,
@@ -24,7 +23,7 @@ afterEach(async () => {
 
 describe("HUD formatting", () => {
   it("converts SI speed to knots, m/s, and km/h in both en and zh-CN", () => {
-    expect(formatKnots(10 * KNOTS_TO_MPS)).toBe("10.0");
+    expect(formatSpeed(10 * KNOTS_TO_MPS, "knots")).toBe("10.0");
     expect(convertSpeedFromMps(10, "mps")).toBe(10);
     expect(convertSpeedFromMps(10, "kmh")).toBeCloseTo(36, 5);
     expect(formatSpeed(10, "mps")).toBe("10.0");

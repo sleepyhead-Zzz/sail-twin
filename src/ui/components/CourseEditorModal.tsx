@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   normalizeLocale,
@@ -16,9 +16,9 @@ import {
 import { collisionChannel, useAppStore } from "@/store";
 import { i18next } from "../i18n";
 import { resolveCourseName, resolveMarkLabel } from "../i18n/sharedLabels";
-import { useSafeDialogBackdrop } from "../layers";
 import { restartTrackAt, switchMode } from "../recording";
 import { persistCustomCourse, removeCustomCourse } from "../voyageLibrary";
+import { ModalDialog } from "./ModalDialog";
 import { FOCUS_RING } from "./controls";
 
 let customCourseCounter = 0;
@@ -127,22 +127,15 @@ const INPUT = `h-7 rounded-md border border-white/10 bg-slate-900 px-2 text-xs t
 export function CourseEditorModal() {
   const { t, i18n } = useTranslation();
   const locale = normalizeLocale(i18n.language);
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const open = useAppStore((state) => state.courseEditorOpen);
   const setOpen = useAppStore((state) => state.setCourseEditorOpen);
   const activeCourse = useAppStore((state) => state.activeCourse);
   const customCourses = useAppStore((state) => state.customCourses);
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
-  const backdropHandlers = useSafeDialogBackdrop(handleClose);
 
   const [draft, setDraft] = useState<CourseSpec>(() =>
     createEditableCourseDraft(activeCourse, locale),
   );
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (open && dialog && !dialog.open) dialog.showModal();
-  }, [open]);
 
   if (!open) return null;
 
@@ -163,205 +156,17 @@ export function CourseEditorModal() {
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      data-testid="course-editor-modal"
-      aria-modal="true"
-      aria-labelledby="course-editor-title"
+    <ModalDialog
+      open={open}
       onClose={handleClose}
-      {...backdropHandlers}
-      className="pointer-events-auto m-auto w-[min(48rem,calc(100vw-2rem))] rounded-2xl border border-white/15 bg-slate-950/90 text-slate-100 shadow-2xl backdrop-blur-xl backdrop:bg-slate-950/55"
-    >
-      <div className="flex max-h-[calc(100dvh-4rem)] flex-col">
-        <header className="flex items-center justify-between border-b border-white/10 px-5 py-3">
-          <h2 id="course-editor-title" className="text-sm font-semibold text-slate-50">
-            {t("course.title")}
-          </h2>
-          <button
-            type="button"
-            data-testid="btn-course-close"
-            aria-label={t("course.close")}
-            onClick={() => setOpen(false)}
-            className={`grid size-8 cursor-pointer place-items-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white ${FOCUS_RING}`}
-          >
-            ×
-          </button>
-        </header>
-
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-          <section>
-            <h3 className="mb-2 text-xs font-semibold text-slate-300">{t("course.presets")}</h3>
-            <div className="grid gap-2 sm:grid-cols-3">
-              {BUILTIN_COURSE_PRESET_IDS.map((presetId) => {
-                const preset = getCoursePreset(presetId);
-                const selected = draft.id === preset.id;
-                return (
-                  <button
-                    key={presetId}
-                    type="button"
-                    data-testid={`btn-course-preset-${presetId}`}
-                    aria-pressed={selected}
-                    onClick={() => loadIntoDraft(preset)}
-                    className={`cursor-pointer rounded-xl border p-2.5 text-left transition-colors ${FOCUS_RING} ${
-                      selected
-                        ? "border-cyan-300/45 bg-cyan-400/15 text-cyan-100"
-                        : "border-white/10 bg-white/[0.03] text-slate-200 hover:border-white/25"
-                    }`}
-                  >
-                    <div className="text-xs font-semibold">{resolveCourseName(preset, locale)}</div>
-                    <div className="mt-0.5 font-mono text-[10px] text-slate-400">
-                      {t("course.marksCount", { count: preset.marks.length })}
-                      {preset.obstacles.length > 0 &&
-                        ` · ${t("course.obstaclesCount", { count: preset.obstacles.length })}`}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          <section>
-            <h3 className="mb-2 text-xs font-semibold text-slate-300">
-              {t("course.customCourses")}
-            </h3>
-            {customCourses.length === 0 ? (
-              <p className="text-xs text-slate-400">{t("course.noCustom")}</p>
-            ) : (
-              <ul className="flex flex-wrap gap-2">
-                {customCourses.map((course) => (
-                  <li
-                    key={course.id}
-                    data-testid={`custom-course-${course.id}`}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-xs"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => loadIntoDraft(course)}
-                      className={`cursor-pointer text-slate-100 hover:text-cyan-200 ${FOCUS_RING}`}
-                    >
-                      {resolveCourseName(course, locale)}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={t("course.deleteCourse")}
-                      onClick={() => void removeCustomCourse(course.id)}
-                      className={`ml-1 cursor-pointer text-slate-400 hover:text-red-300 ${FOCUS_RING}`}
-                    >
-                      ×
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section className="space-y-3 rounded-xl border border-white/10 bg-white/[0.02] p-3">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <label className="min-w-0 flex-1 space-y-1 text-xs text-slate-300">
-                <span>{t("course.courseName")}</span>
-                <input
-                  type="text"
-                  data-testid="input-course-name"
-                  value={draft.name}
-                  onChange={(event) => setDraft({ ...draft, name: event.currentTarget.value })}
-                  className={`${INPUT} w-full`}
-                />
-              </label>
-              <button
-                type="button"
-                data-testid="btn-course-add-mark"
-                onClick={() =>
-                  setDraft((cur) =>
-                    addMarkToCourse(
-                      cur,
-                      t("course.defaultMarkLabel", { index: cur.marks.length + 1 }),
-                    ),
-                  )
-                }
-                className={`h-7 cursor-pointer rounded-lg border border-cyan-300/35 bg-cyan-400/15 px-3 text-xs font-medium text-cyan-100 hover:bg-cyan-400/25 ${FOCUS_RING}`}
-              >
-                + {t("course.addMark")}
-              </button>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="grid grid-cols-[1fr_5rem_5rem_6rem_auto] gap-1.5 text-[10px] text-slate-400">
-                <span>{t("course.markLabel")}</span>
-                <span>{t("course.markX")}</span>
-                <span>{t("course.markZ")}</span>
-                <span>{t("course.rounding")}</span>
-                <span />
-              </div>
-              {draft.marks.map((mark) => (
-                <div
-                  key={mark.id}
-                  data-testid={`course-mark-row-${mark.id}`}
-                  className="grid grid-cols-[1fr_5rem_5rem_6rem_auto] items-center gap-1.5"
-                >
-                  <input
-                    type="text"
-                    value={mark.label}
-                    onChange={(event) =>
-                      setDraft((cur) =>
-                        updateMarkInCourse(cur, mark.id, { label: event.currentTarget.value }),
-                      )
-                    }
-                    className={INPUT}
-                  />
-                  <input
-                    type="number"
-                    step="5"
-                    value={mark.anchorX}
-                    onChange={(event) => {
-                      const val = event.currentTarget.valueAsNumber;
-                      if (Number.isFinite(val)) {
-                        setDraft((cur) => updateMarkInCourse(cur, mark.id, { anchorX: val }));
-                      }
-                    }}
-                    className={`${INPUT} font-mono tabular-nums`}
-                  />
-                  <input
-                    type="number"
-                    step="5"
-                    value={mark.anchorZ}
-                    onChange={(event) => {
-                      const val = event.currentTarget.valueAsNumber;
-                      if (Number.isFinite(val)) {
-                        setDraft((cur) => updateMarkInCourse(cur, mark.id, { anchorZ: val }));
-                      }
-                    }}
-                    className={`${INPUT} font-mono tabular-nums`}
-                  />
-                  <select
-                    value={mark.roundingSide}
-                    onChange={(event) =>
-                      setDraft((cur) =>
-                        updateMarkInCourse(cur, mark.id, {
-                          roundingSide: event.currentTarget.value as RoundingDirection,
-                        }),
-                      )
-                    }
-                    className={INPUT}
-                  >
-                    <option value="port">{t("course.roundPort")}</option>
-                    <option value="starboard">{t("course.roundStarboard")}</option>
-                    <option value="gate">{t("course.roundGate")}</option>
-                  </select>
-                  <button
-                    type="button"
-                    aria-label={t("course.removeMark")}
-                    onClick={() => setDraft((cur) => removeMarkFromCourse(cur, mark.id))}
-                    className={`grid size-7 cursor-pointer place-items-center rounded-md bg-white/5 text-xs text-slate-400 hover:bg-red-500/20 hover:text-red-200 ${FOCUS_RING}`}
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-        </div>
-
-        <footer className="flex items-center justify-end gap-2 border-t border-white/10 px-5 py-3">
+      testId="course-editor-modal"
+      titleId="course-editor-title"
+      title={t("course.title")}
+      closeTestId="btn-course-close"
+      closeLabel={t("course.close")}
+      maxWidthClass="w-[min(48rem,calc(100vw-2rem))]"
+      footer={
+        <div className="ml-auto flex items-center gap-2">
           <button
             type="button"
             data-testid="btn-course-save"
@@ -378,8 +183,174 @@ export function CourseEditorModal() {
           >
             {t("course.applyCourse")}
           </button>
-        </footer>
-      </div>
-    </dialog>
+        </div>
+      }
+    >
+      <section>
+        <h3 className="mb-2 text-xs font-semibold text-slate-300">{t("course.presets")}</h3>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {BUILTIN_COURSE_PRESET_IDS.map((presetId) => {
+            const preset = getCoursePreset(presetId);
+            const selected = draft.id === preset.id;
+            return (
+              <button
+                key={presetId}
+                type="button"
+                data-testid={`btn-course-preset-${presetId}`}
+                aria-pressed={selected}
+                onClick={() => loadIntoDraft(preset)}
+                className={`cursor-pointer rounded-xl border p-2.5 text-left transition-colors ${FOCUS_RING} ${
+                  selected
+                    ? "border-cyan-300/45 bg-cyan-400/15 text-cyan-100"
+                    : "border-white/10 bg-white/[0.03] text-slate-200 hover:border-white/25"
+                }`}
+              >
+                <div className="text-xs font-semibold">{resolveCourseName(preset, locale)}</div>
+                <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                  {t("course.marksCount", { count: preset.marks.length })}
+                  {preset.obstacles.length > 0 &&
+                    ` · ${t("course.obstaclesCount", { count: preset.obstacles.length })}`}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section>
+        <h3 className="mb-2 text-xs font-semibold text-slate-300">{t("course.customCourses")}</h3>
+        {customCourses.length === 0 ? (
+          <p className="text-xs text-slate-400">{t("course.noCustom")}</p>
+        ) : (
+          <ul className="flex flex-wrap gap-2">
+            {customCourses.map((course) => (
+              <li
+                key={course.id}
+                data-testid={`custom-course-${course.id}`}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => loadIntoDraft(course)}
+                  className={`cursor-pointer text-slate-100 hover:text-cyan-200 ${FOCUS_RING}`}
+                >
+                  {resolveCourseName(course, locale)}
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("course.deleteCourse")}
+                  onClick={() => void removeCustomCourse(course.id)}
+                  className={`ml-1 cursor-pointer text-slate-400 hover:text-red-300 ${FOCUS_RING}`}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="space-y-3 rounded-xl border border-white/10 bg-white/[0.02] p-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <label className="min-w-0 flex-1 space-y-1 text-xs text-slate-300">
+            <span>{t("course.courseName")}</span>
+            <input
+              type="text"
+              data-testid="input-course-name"
+              value={draft.name}
+              onChange={(event) => setDraft({ ...draft, name: event.currentTarget.value })}
+              className={`${INPUT} w-full`}
+            />
+          </label>
+          <button
+            type="button"
+            data-testid="btn-course-add-mark"
+            onClick={() =>
+              setDraft((cur) =>
+                addMarkToCourse(cur, t("course.defaultMarkLabel", { index: cur.marks.length + 1 })),
+              )
+            }
+            className={`h-7 cursor-pointer rounded-lg border border-cyan-300/35 bg-cyan-400/15 px-3 text-xs font-medium text-cyan-100 hover:bg-cyan-400/25 ${FOCUS_RING}`}
+          >
+            + {t("course.addMark")}
+          </button>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-[1fr_5rem_5rem_6rem_auto] gap-1.5 text-[10px] text-slate-400">
+            <span>{t("course.markLabel")}</span>
+            <span>{t("course.markX")}</span>
+            <span>{t("course.markZ")}</span>
+            <span>{t("course.rounding")}</span>
+            <span />
+          </div>
+          {draft.marks.map((mark) => (
+            <div
+              key={mark.id}
+              data-testid={`course-mark-row-${mark.id}`}
+              className="grid grid-cols-[1fr_5rem_5rem_6rem_auto] items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={mark.label}
+                onChange={(event) =>
+                  setDraft((cur) =>
+                    updateMarkInCourse(cur, mark.id, { label: event.currentTarget.value }),
+                  )
+                }
+                className={INPUT}
+              />
+              <input
+                type="number"
+                step="5"
+                value={mark.anchorX}
+                onChange={(event) => {
+                  const val = event.currentTarget.valueAsNumber;
+                  if (Number.isFinite(val)) {
+                    setDraft((cur) => updateMarkInCourse(cur, mark.id, { anchorX: val }));
+                  }
+                }}
+                className={`${INPUT} font-mono tabular-nums`}
+              />
+              <input
+                type="number"
+                step="5"
+                value={mark.anchorZ}
+                onChange={(event) => {
+                  const val = event.currentTarget.valueAsNumber;
+                  if (Number.isFinite(val)) {
+                    setDraft((cur) => updateMarkInCourse(cur, mark.id, { anchorZ: val }));
+                  }
+                }}
+                className={`${INPUT} font-mono tabular-nums`}
+              />
+              <select
+                value={mark.roundingSide}
+                onChange={(event) =>
+                  setDraft((cur) =>
+                    updateMarkInCourse(cur, mark.id, {
+                      roundingSide: event.currentTarget.value as RoundingDirection,
+                    }),
+                  )
+                }
+                className={INPUT}
+              >
+                <option value="port">{t("course.roundPort")}</option>
+                <option value="starboard">{t("course.roundStarboard")}</option>
+                <option value="gate">{t("course.roundGate")}</option>
+              </select>
+              <button
+                type="button"
+                aria-label={t("course.removeMark")}
+                onClick={() => setDraft((cur) => removeMarkFromCourse(cur, mark.id))}
+                className={`grid size-7 cursor-pointer place-items-center rounded-md bg-white/5 text-xs text-slate-400 hover:bg-red-500/20 hover:text-red-200 ${FOCUS_RING}`}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+    </ModalDialog>
   );
 }

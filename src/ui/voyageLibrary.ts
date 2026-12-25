@@ -5,6 +5,7 @@ import {
 } from "@/adapters";
 import type { CourseSpec, ExportFormat, MissionScorecard, TelemetryDataset } from "@/contracts";
 import { useAppStore } from "@/store";
+import { triggerBlobDownload } from "./download";
 
 export interface HydrateVoyageResult {
   readonly loadedCount: number;
@@ -164,12 +165,11 @@ export async function removeCustomCourse(
 export function downloadDatasetAs(dataset: TelemetryDataset, format: ExportFormat): boolean {
   if (dataset.frames.length === 0) return false;
   const payload = exportDataset(dataset, format);
-  const url = URL.createObjectURL(new Blob([payload], { type: MIME_BY_FORMAT[format] }));
-  const link = document.createElement("a");
-  link.href = url;
   const stamp = new Date().toISOString().replaceAll(":", "-").slice(0, 19);
-  link.download = `${sanitizeFileSlug(dataset.meta.name)}-${stamp}.${format}`;
-  link.click();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(
+    payload,
+    MIME_BY_FORMAT[format],
+    `${sanitizeFileSlug(dataset.meta.name)}-${stamp}.${format}`,
+  );
   return true;
 }

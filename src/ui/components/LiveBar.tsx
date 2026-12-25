@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import type { LiveStreamStatus } from "@/contracts";
+import { normalizeLocale, type AppLocale, type LiveStreamStatus } from "@/contracts";
 import { recordingBuffer, telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { formatDuration } from "../format";
 import { liveController } from "../liveController";
@@ -38,14 +38,14 @@ export function liveStatusDotClass(status: LiveStreamStatus): string {
   }
 }
 
-function LiveRecordingCounter() {
+function LiveRecordingCounter({ locale }: { locale: AppLocale }) {
   const { t } = useTranslation();
   useThrottledTelemetry(telemetryChannel, 12);
   return (
     <span className="inline-flex items-center gap-1.5 font-mono text-xs tabular-nums text-red-200">
       <span className="size-2 shrink-0 rounded-full bg-red-500" />
       {t("live.recordingLive", {
-        duration: formatDuration(recordingBuffer.getDurationSec()),
+        duration: formatDuration(recordingBuffer.getDurationSec(), locale),
         frames: recordingBuffer.getCount(),
       })}
     </span>
@@ -55,7 +55,8 @@ function LiveRecordingCounter() {
 const BAR_BTN = `h-8 cursor-pointer rounded-lg px-3 text-xs font-medium whitespace-nowrap transition-colors ${FOCUS_RING}`;
 
 export function LiveBar({ onConfigure }: { onConfigure: () => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
   const status = useAppStore((state) => state.liveStatus);
   const stats = useAppStore((state) => state.liveStats);
   const isRecording = useAppStore((state) => state.isRecording);
@@ -79,9 +80,10 @@ export function LiveBar({ onConfigure }: { onConfigure: () => void }) {
             {t(liveStatusLabelKey(status))}
           </span>
           <span className="font-mono text-xs tabular-nums text-slate-300">
-            {stats.rxHz.toFixed(1)} Hz · {Math.round(stats.latencyMs)} ms
+            {t("live.hzValue", { value: stats.rxHz.toFixed(1) })} ·{" "}
+            {t("live.msValue", { value: Math.round(stats.latencyMs) })}
           </span>
-          {isRecording && <LiveRecordingCounter />}
+          {isRecording && <LiveRecordingCounter locale={locale} />}
         </div>
 
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
