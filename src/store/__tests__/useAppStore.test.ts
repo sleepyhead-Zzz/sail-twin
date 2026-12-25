@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_AUTOPILOT_STATE,
+  DEFAULT_CURRENT_PARAMS,
   DEFAULT_PLAYBACK_STATE,
+  DEFAULT_WIND_VARIATION,
   createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type DatasetSourceKind,
@@ -10,15 +12,19 @@ import {
 import { telemetryChannel } from "../telemetryChannel";
 import { useAppStore } from "../useAppStore";
 
-function dataset(source: DatasetSourceKind, durationSec: number): TelemetryDataset {
+function dataset(
+  source: DatasetSourceKind,
+  durationSec: number,
+  id: string = source,
+): TelemetryDataset {
   const frames = [
     createNeutralTelemetryFrame(),
     createNeutralTelemetryFrame({ timestampSec: durationSec }),
   ];
   return {
     meta: {
-      id: source,
-      name: source,
+      id,
+      name: id,
       source,
       durationSec,
       frameCount: frames.length,
@@ -42,6 +48,7 @@ describe("useAppStore", () => {
     getState().setActiveDataset(builtin);
     expect(getState().activeDataset).toBe(builtin);
     expect(getState().activeDatasetMeta).toBe(builtin.meta);
+    expect(getState().activeDatasetId).toBe(builtin.meta.id);
     expect(getState().activeDatasetMeta?.frameCount).toBe(2);
     expect(getState().playback.durationSec).toBe(60);
     expect(getState().builtinDataset).toBe(builtin);
@@ -49,13 +56,97 @@ describe("useAppStore", () => {
     const imported = dataset("imported-csv", 12);
     getState().setActiveDataset(imported);
     expect(getState().activeDatasetMeta).toBe(imported.meta);
+    expect(getState().activeDatasetId).toBe(imported.meta.id);
     expect(getState().playback.durationSec).toBe(12);
     expect(getState().builtinDataset).toBe(builtin);
+    expect(getState().datasetRegistry.map((d) => d.meta.id)).toEqual(["builtin", "imported-csv"]);
+
     getState().setActiveDataset(null);
     expect(getState().activeDataset).toBeNull();
     expect(getState().activeDatasetMeta).toBeNull();
+    expect(getState().activeDatasetId).toBeNull();
     expect(getState().playback.durationSec).toBe(0);
     expect(getState().builtinDataset).toBe(builtin);
+  });
+
+  it("preserves an imported CSV or JSON dataset across Replay -> Simulation -> Replay when no new recording is made", () => {
+    const builtin = dataset("builtin", 60);
+    const importedCsv = dataset("imported-csv", 18, "voyage-csv-1");
+    getState().setActiveDataset(builtin);
+    getState().setActiveDataset(importedCsv);
+    telemetryChannel.publishFrame(createNeutralTelemetryFrame({ x: 10 }));
+
+    getState().setMode("simulation");
+    expect(getState().mode).toBe("simulation");
+
+    getState().setPlayback({ timeSec: 3, speed: 4, isPlaying: true });
+    getState().setMode("replay");
+    expect(getState().mode).toBe("replay");
+    expect(getState().activeDataset).toBe(importedCsv);
+    expect(getState().activeDatasetMeta?.source).toBe("imported-csv");
+    expect(getState().activeDatasetId).toBe("voyage-csv-1");
+    expect(getState().playback).toEqual({
+      ...DEFAULT_PLAYBACK_STATE,
+      durationSec: 18,
+    });
+    expect(getState().isRecording).toBe(false);
+    expect(getState().handoffPose).toBeNull();
+  });
+
+  it("supports datasetRegistry selection and removal across builtin, imported and recorded entries", () => {
+    const builtin = dataset("builtin", 60, "builtin-1");
+    const imported = dataset("imported-json", 22, "import-1");
+    const recorded = dataset("recorded", 14, "rec-1");
+    getState().setActiveDataset(builtin);
+    getState().registerDataset(imported);
+    getState().registerDataset(recorded);
+
+    expect(getState().datasetRegistry.map((d) => d.meta.id)).toEqual([
+      "builtin-1",
+      "import-1",
+      "rec-1",
+    ]);
+    expect(getState().selectDataset("missing")).toBe(false);
+    expect(getState().selectDataset("import-1")).toBe(true);
+    expect(getState().activeDataset).toBe(imported);
+    expect(getState().activeDatasetId).toBe("import-1");
+
+    // Switching to sim and back keeps the explicitly selected import-1 even though rec-1 exists.
+    getState().setMode("simulation");
+    getState().setMode("replay");
+    expect(getState().activeDataset).toBe(imported);
+
+    // Removing the active dataset falls back cleanly to remaining datasets.
+    getState().removeDataset("import-1");
+    expect(getState().datasetRegistry.map((d) => d.meta.id)).toEqual(["builtin-1", "rec-1"]);
+    expect(getState().activeDataset).toBe(recorded);
+
+    // Clearing recordedDataset while it is active falls back cleanly instead of leaving a dangling activeDatasetId.
+    getState().setRecordedDataset(null);
+    expect(getState().recordedDataset).toBeNull();
+    expect(getState().datasetRegistry.map((d) => d.meta.id)).toEqual(["builtin-1"]);
+    expect(getState().activeDataset).toBe(builtin);
+    expect(getState().activeDatasetId).toBe("builtin-1");
+    expect(getState().activeDatasetMeta).toBe(builtin.meta);
+  });
+
+  it("falls back to first remaining dataset or null when clearing an active recordedDataset without a builtin", () => {
+    const imported = dataset("imported-csv", 15, "imp-only");
+    const recorded = dataset("recorded", 10, "rec-only");
+    getState().setActiveDataset(imported);
+    getState().setActiveDataset(recorded);
+    expect(getState().activeDatasetId).toBe("rec-only");
+
+    getState().setRecordedDataset(null);
+    expect(getState().activeDataset).toBe(imported);
+    expect(getState().activeDatasetId).toBe("imp-only");
+
+    getState().removeDataset("imp-only");
+    getState().setActiveDataset(recorded);
+    getState().setRecordedDataset(null);
+    expect(getState().activeDataset).toBeNull();
+    expect(getState().activeDatasetId).toBeNull();
+    expect(getState().activeDatasetMeta).toBeNull();
   });
 
   it("pauses without a handoff when no frames have been published", () => {
@@ -93,6 +184,36 @@ describe("useAppStore", () => {
     expect(getState().handoffPose).toEqual(pose);
   });
 
+  it("enters simulation or training atomically with caller-supplied coupled seaState and pose", () => {
+    const handoffPose = {
+      x: 20,
+      y: 0.3,
+      z: -45,
+      headingRad: 1.1,
+      pitchRad: 0.04,
+      rollRad: -0.15,
+      vx: 2.2,
+      vy: 0,
+      vz: -1.8,
+      angularVelocityWorld: { x: 0, y: -0.05, z: 0 },
+      rudderAngleRad: 0.12,
+    };
+    const wind = { trueWindSpeedMps: 11.5, trueWindDirRad: 2.3 };
+    const seaState = { waveHeightM: 2.05, wavePeriodSec: 6.7, waveDirRad: 2.3 };
+
+    getState().setPlayback({ isPlaying: true });
+    getState().enterSimulation({ handoffPose, wind, seaState });
+    expect(getState().mode).toBe("simulation");
+    expect(getState().playback.isPlaying).toBe(false);
+    expect(getState().handoffPose).toEqual(handoffPose);
+    expect(getState().wind).toEqual(wind);
+    expect(getState().seaState).toEqual(seaState);
+
+    getState().enterSimulation({ mode: "training", handoffPose: null });
+    expect(getState().mode).toBe("training");
+    expect(getState().handoffPose).toBeNull();
+  });
+
   it("selects a new recording even when already in replay", () => {
     getState().setActiveDataset(dataset("builtin", 60));
     const recorded = dataset("recorded", 24);
@@ -103,31 +224,33 @@ describe("useAppStore", () => {
     expect(getState().playback.durationSec).toBe(24);
   });
 
-  it.each(["recorded", "builtin"] as const)(
-    "resets replay to the %s dataset and its duration",
-    (source) => {
-      const builtin = dataset("builtin", 60);
-      const recorded = dataset("recorded", 24);
-      const target = source === "recorded" ? recorded : builtin;
-      getState().setActiveDataset(builtin);
-      getState().setActiveDataset(dataset("imported-json", 8));
-      telemetryChannel.publishFrame(createNeutralTelemetryFrame({ x: 1 }));
-      getState().setMode("simulation");
-      getState().setRecording(true);
-      if (source === "recorded") getState().setRecordedDataset(recorded);
-      getState().setPlayback({ timeSec: 3, speed: 4, isPlaying: true });
-      getState().setMode("replay");
-      expect(getState().mode).toBe("replay");
-      expect(getState().activeDataset).toBe(target);
-      expect(getState().activeDatasetMeta).toBe(target.meta);
-      expect(getState().playback).toEqual({
-        ...DEFAULT_PLAYBACK_STATE,
-        durationSec: target.meta.durationSec,
-      });
-      expect(getState().isRecording).toBe(false);
-      expect(getState().handoffPose).toBeNull();
-    },
-  );
+  it("switches to a newly recorded take on returning to replay, and falls back to builtin when active was cleared", () => {
+    const builtin = dataset("builtin", 60);
+    const recorded = dataset("recorded", 24);
+    getState().setActiveDataset(builtin);
+    getState().setActiveDataset(dataset("imported-json", 8));
+    telemetryChannel.publishFrame(createNeutralTelemetryFrame({ x: 1 }));
+    getState().setMode("simulation");
+    getState().setRecording(true);
+    getState().setRecordedDataset(recorded);
+    getState().setPlayback({ timeSec: 3, speed: 4, isPlaying: true });
+    getState().setMode("replay");
+    expect(getState().mode).toBe("replay");
+    expect(getState().activeDataset).toBe(recorded);
+    expect(getState().activeDatasetMeta).toBe(recorded.meta);
+    expect(getState().playback).toEqual({
+      ...DEFAULT_PLAYBACK_STATE,
+      durationSec: recorded.meta.durationSec,
+    });
+    expect(getState().isRecording).toBe(false);
+    expect(getState().handoffPose).toBeNull();
+
+    // Clearing activeDataset and recordedDataset falls back to builtin on replay entry.
+    getState().setActiveDataset(null);
+    getState().setRecordedDataset(null);
+    getState().setMode("replay");
+    expect(getState().activeDataset).toBe(builtin);
+  });
 
   it("clears the handoff and increments the version for every reset", () => {
     telemetryChannel.publishFrame(createNeutralTelemetryFrame({ x: 5 }));
@@ -139,6 +262,37 @@ describe("useAppStore", () => {
     expect(getState().simResetVersion).toBe(simResetVersion + 1);
     getState().requestSimReset();
     expect(getState().simResetVersion).toBe(simResetVersion + 2);
+  });
+
+  it("manages vesselProfileId, reefLevel, windVariation, current, weatherPreset, graphicsQuality, physicsEngineStatus, and live mode", () => {
+    expect(getState().vesselProfileId).toBe("racer-11m");
+    expect(getState().reefLevel).toBe(0);
+    expect(getState().windVariation).toEqual(DEFAULT_WIND_VARIATION);
+    expect(getState().current).toEqual(DEFAULT_CURRENT_PARAMS);
+    expect(getState().weatherPreset).toBe("golden");
+    expect(getState().graphicsQuality).toBe("high");
+    expect(getState().physicsEngineStatus).toBe("idle");
+
+    getState().setVesselProfileId("trainer-7m");
+    getState().setReefLevel(2);
+    getState().setWindVariation({ gustAmplitudeMps: 3.5, shiftAmplitudeRad: 0.15 });
+    getState().setCurrent({ speedMps: 0.8, setDirRad: Math.PI / 2 });
+    getState().setWeatherPreset("squall");
+    getState().setGraphicsQuality("medium");
+    getState().setPhysicsEngineStatus("ready");
+    getState().setMode("live");
+
+    expect(getState().vesselProfileId).toBe("trainer-7m");
+    expect(getState().reefLevel).toBe(2);
+    expect(getState().windVariation).toMatchObject({
+      gustAmplitudeMps: 3.5,
+      shiftAmplitudeRad: 0.15,
+    });
+    expect(getState().current).toEqual({ speedMps: 0.8, setDirRad: Math.PI / 2 });
+    expect(getState().weatherPreset).toBe("squall");
+    expect(getState().graphicsQuality).toBe("medium");
+    expect(getState().physicsEngineStatus).toBe("ready");
+    expect(getState().mode).toBe("live");
   });
 
   it("manages windWaveCoupled, audioEnabled, cockpit preset, and resets autopilot on replay/reset", () => {

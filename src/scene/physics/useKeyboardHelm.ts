@@ -25,7 +25,7 @@ export function nextRudderAngle(
   target: HelmKeyTarget | null,
 ): number | null {
   if (
-    mode !== "simulation" ||
+    (mode !== "simulation" && mode !== "training") ||
     target?.isContentEditable ||
     target?.tagName === "INPUT" ||
     target?.tagName === "TEXTAREA" ||

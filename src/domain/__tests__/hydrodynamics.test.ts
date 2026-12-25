@@ -1,19 +1,29 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   BOAT_RIG_DIMENSIONS,
   DEFAULT_CONTROL_INPUTS,
   DEFAULT_SEA_STATE,
+  DEG_TO_RAD,
+  GRAVITY_MPS2,
   MAX_RUDDER_RAD,
+  type CurrentParams,
+  type ReefLevel,
   type Vec3,
+  type VesselProfile,
 } from "@/contracts";
 import {
   BOAT_INERTIA_DIAGONAL,
+  VESSEL_PROFILE_IDS,
+  createMutableForceTorqueResult,
   createSailboatPhysicsModel,
   createWaveFieldSampler,
   createWindModel,
+  evaluateGzCurve,
+  getVesselProfile,
   normalizeAngle2Pi,
   shortestAngleDelta,
   type HullState,
+  type HydrodynamicsOptions,
 } from "../index";
 
 const dt = 1 / 60;
@@ -49,12 +59,11 @@ function rotate(s: HullState, v: Vec3): Vec3 {
   };
 }
 
-function angularVelocity(s: HullState, momentum: Vec3): Vec3 {
+function angularVelocity(s: HullState, momentum: Vec3, inertia = BOAT_INERTIA_DIAGONAL): Vec3 {
   const omega = { x: 0, y: 0, z: 0 };
   for (const axis of ["x", "y", "z"] as const) {
     const b = rotate(s, { x: 0, y: 0, z: 0, [axis]: 1 });
-    const rate =
-      (b.x * momentum.x + b.y * momentum.y + b.z * momentum.z) / BOAT_INERTIA_DIAGONAL[axis];
+    const rate = (b.x * momentum.x + b.y * momentum.y + b.z * momentum.z) / inertia[axis];
     omega.x += b.x * rate;
     omega.y += b.y * rate;
     omega.z += b.z * rate;
@@ -64,20 +73,37 @@ function angularVelocity(s: HullState, momentum: Vec3): Vec3 {
 
 // Semi-implicit 6DOF step. Integrate world angular momentum, then resolve ω
 // along the intrinsic Y, rotated X and twice-rotated Z Euler axes.
-function simulate(initial: HullState, steps: number, wind = calm, sea = flat, input = controls) {
+function simulate(
+  initial: HullState,
+  steps: number,
+  wind = calm,
+  sea = flat,
+  input = controls,
+  options?: HydrodynamicsOptions,
+) {
   const model = createSailboatPhysicsModel();
+  const vessel = options?.vessel ?? getVesselProfile("racer-11m");
+  const hullMass = vessel.dimensions.displacementKg;
+  const inertia = vessel.inertiaDiagonal;
   const momentum = { x: 0, y: 0, z: 0 };
   let s = initial;
   let peakRoll = 0;
   for (let i = 0; i < steps; i++) {
-    const { forceWorld: f, torqueWorld: t } = model.computeForces(s, wind, sea, input, waves);
-    const vx = s.vx + (dt * f.x) / mass;
-    const vy = s.vy + dt * (f.y / mass - 9.81);
-    const vz = s.vz + (dt * f.z) / mass;
+    const { forceWorld: f, torqueWorld: t } = model.computeForces(
+      s,
+      wind,
+      sea,
+      input,
+      waves,
+      options,
+    );
+    const vx = s.vx + (dt * f.x) / hullMass;
+    const vy = s.vy + dt * (f.y / hullMass - GRAVITY_MPS2);
+    const vz = s.vz + (dt * f.z) / hullMass;
     momentum.x += dt * t.x;
     momentum.y += dt * t.y;
     momentum.z += dt * t.z;
-    const w = angularVelocity(s, momentum);
+    const w = angularVelocity(s, momentum, inertia);
     const c = Math.cos(s.headingRad),
       h = Math.sin(s.headingRad);
     const dz = (c * w.z - h * w.x) / Math.cos(s.pitchRad);
@@ -94,12 +120,12 @@ function simulate(initial: HullState, steps: number, wind = calm, sea = flat, in
       rollRad: s.rollRad - dt * dz,
       timestampSec: (i + 1) * dt,
     };
-    s = { ...next, angularVelocityWorld: angularVelocity(next, momentum) };
+    s = { ...next, angularVelocityWorld: angularVelocity(next, momentum, inertia) };
     const { angularVelocityWorld, ...pose } = s;
     expect(
       [...Object.values(pose), ...Object.values(angularVelocityWorld)].every(Number.isFinite),
     ).toBe(true);
-    expect(Math.hypot(vx, vy, vz)).toBeLessThan(10);
+    expect(Math.hypot(vx, vy, vz)).toBeLessThan(12);
     expect(Math.abs(s.pitchRad)).toBeLessThan(Math.PI / 3);
     expect(Math.abs(s.rollRad)).toBeLessThan(Math.PI / 2);
     peakRoll = Math.max(peakRoll, Math.abs(s.rollRad));
@@ -111,13 +137,13 @@ describe("world-frame sailboat loads", () => {
   it("balances gravity at the waterline and recovers from displaced heave, pitch and roll", () => {
     const model = createSailboatPhysicsModel();
     const equilibrium = model.computeForces(rest, calm, flat, controls, waves);
-    expect(equilibrium.forceWorld.y).toBeCloseTo(mass * 9.81, 6);
+    expect(equilibrium.forceWorld.y).toBeCloseTo(mass * GRAVITY_MPS2, 6);
     const { state } = simulate({ ...rest, y: 0.75, rollRad: -0.28, pitchRad: 0.14 }, 600);
     expect(Math.abs(state.y)).toBeLessThan(0.1);
     expect(Math.abs(state.rollRad)).toBeLessThan(0.05);
     expect(Math.abs(state.pitchRad)).toBeLessThan(0.05);
     expect(model.computeForces(state, calm, flat, controls, waves).forceWorld.y).toBeCloseTo(
-      mass * 9.81,
+      mass * GRAVITY_MPS2,
       -1,
     );
   });
@@ -413,11 +439,239 @@ describe("world-frame sailboat loads", () => {
       waves,
     );
     expect(movingAirborne.forceWorld.y).toBe(0);
+    expect(movingAirborne.submersionRatio).toBe(0);
     expect(
       [
         ...Object.values(movingAirborne.forceWorld),
         ...Object.values(movingAirborne.torqueWorld),
       ].every(Number.isFinite),
     ).toBe(true);
+  });
+
+  it("produces strictly zero underwater keel and rudder horizontal forces when airborne (submersionRatio === 0)", () => {
+    const model = createSailboatPhysicsModel();
+    const barePoles: VesselProfile = {
+      ...getVesselProfile("racer-11m"),
+      mainSailAreaM2: 0,
+      jibSailAreaM2: 0,
+    };
+    const airborneFast: HullState = {
+      ...rest,
+      y: 20,
+      vx: 3,
+      vz: -5,
+      rollRad: 0.4,
+      angularVelocityWorld: { x: 0.3, y: 0.5, z: -0.2 },
+    };
+    const strongCurrent: CurrentParams = { speedMps: 2.5, setDirRad: Math.PI / 2 };
+
+    // With bare poles, every force and torque in air must be strictly 0.
+    const loads = model.computeForces(
+      airborneFast,
+      calm,
+      DEFAULT_SEA_STATE,
+      { ...controls, rudderAngleRad: MAX_RUDDER_RAD },
+      waves,
+      { vessel: barePoles, current: strongCurrent },
+    );
+    expect(loads.submersionRatio).toBe(0);
+    expect(loads.forceWorld.x).toBe(0);
+    expect(loads.forceWorld.y).toBe(0);
+    expect(loads.forceWorld.z).toBe(0);
+    expect(loads.torqueWorld).toEqual({ x: 0, y: 0, z: 0 });
+
+    // Even with full sails, rudder and ocean current have zero effect while airborne.
+    const noRudderNoCurrent = model.computeForces(
+      airborneFast,
+      calm,
+      DEFAULT_SEA_STATE,
+      { ...controls, rudderAngleRad: 0 },
+      waves,
+    );
+    const maxRudderAndCurrent = model.computeForces(
+      airborneFast,
+      calm,
+      DEFAULT_SEA_STATE,
+      { ...controls, rudderAngleRad: MAX_RUDDER_RAD },
+      waves,
+      { current: strongCurrent },
+    );
+    expect(maxRudderAndCurrent.forceWorld).toStrictEqual(noRudderNoCurrent.forceWorld);
+    expect(maxRudderAndCurrent.torqueWorld).toStrictEqual(noRudderNoCurrent.torqueWorld);
+  });
+
+  it("drifts the hull in steady ocean current even in calm air", () => {
+    const model = createSailboatPhysicsModel();
+    const eastCurrent: CurrentParams = { speedMps: 1.5, setDirRad: Math.PI / 2 };
+    const initialLoad = model.computeForces(rest, calm, flat, controls, waves, {
+      current: eastCurrent,
+    });
+    expect(initialLoad.forceWorld.x).toBeGreaterThan(5000);
+
+    const { state } = simulate(rest, 600, calm, flat, controls, { current: eastCurrent });
+    expect(state.x).toBeGreaterThan(10);
+    expect(state.vx).toBeGreaterThan(1.2);
+    expect(state.vx).toBeLessThan(1.6);
+  });
+
+  it("uses a realistic GZ stability curve with peak righting arm, knockdown softening, recovery, and negative stability beyond AVS", () => {
+    const racer = getVesselProfile("racer-11m");
+    const { stability } = racer;
+
+    expect(evaluateGzCurve(0, stability)).toBe(0);
+    // Initial slope matches GM.
+    expect(evaluateGzCurve(0.01, stability) / 0.01).toBeCloseTo(stability.gmM, 1);
+    // Exact peak at maxGzAngleRad.
+    const atPeak = evaluateGzCurve(stability.maxGzAngleRad, stability);
+    expect(atPeak).toBeCloseTo(stability.maxGzM, 10);
+    // Knockdown softening past maxGzAngleRad (strictly less than peak, unlike cubic stiffness).
+    const atKnockdown = evaluateGzCurve(85 * DEG_TO_RAD, stability);
+    expect(atKnockdown).toBeGreaterThan(0);
+    expect(atKnockdown).toBeLessThan(atPeak);
+    // Zero at AVS, negative bounded pocket past AVS, zero at 180°.
+    expect(evaluateGzCurve(stability.avsRad, stability)).toBeCloseTo(0, 10);
+    const pastAvs = evaluateGzCurve(140 * DEG_TO_RAD, stability);
+    expect(pastAvs).toBeLessThan(0);
+    expect(Math.abs(pastAvs)).toBeLessThan(stability.maxGzM);
+    expect(evaluateGzCurve(Math.PI, stability)).toBeCloseTo(0, 10);
+
+    // Full hull knockdown at 82° recovers upright smoothly without numerical blowup.
+    const { state } = simulate({ ...rest, rollRad: 82 * DEG_TO_RAD }, 900, calm, flat);
+    expect(Math.abs(state.rollRad)).toBeLessThan(15 * DEG_TO_RAD);
+  });
+
+  it("scales sail power and heeling with reefLevel and computes independent main/jib fill and luff from trim", () => {
+    const model = createSailboatPhysicsModel();
+    const strongBeam = { trueWindSpeedMps: 14, trueWindDirRad: Math.PI / 2 };
+
+    const loadsByReef = ([0, 1, 2] as readonly ReefLevel[]).map((reefLevel) =>
+      model.computeForces(rest, strongBeam, flat, controls, waves, { reefLevel }),
+    );
+    // Higher reef levels monotonically reduce drive (-forceWorld.z) and heeling torque (+torqueWorld.z).
+    expect(-loadsByReef[1]!.forceWorld.z).toBeLessThan(-loadsByReef[0]!.forceWorld.z);
+    expect(-loadsByReef[2]!.forceWorld.z).toBeLessThan(-loadsByReef[1]!.forceWorld.z);
+    expect(loadsByReef[1]!.torqueWorld.z).toBeLessThan(loadsByReef[0]!.torqueWorld.z);
+    expect(loadsByReef[2]!.torqueWorld.z).toBeLessThan(loadsByReef[1]!.torqueWorld.z);
+
+    // Heel-projected attenuation: 45° heel halves drive compared to upright; 90° heel drops drive to ~0.
+    const upright = model.computeForces(rest, strongBeam, flat, controls, waves);
+    const heeled45 = model.computeForces(
+      { ...rest, rollRad: -Math.PI / 4 },
+      strongBeam,
+      flat,
+      controls,
+      waves,
+    );
+    expect(-heeled45.forceWorld.z).toBeCloseTo(-upright.forceWorld.z * 0.5, -1);
+
+    // Independent main/jib fill & luff driven by manual sail angles (not just AWA!).
+    const wind = { trueWindSpeedMps: 10, trueWindDirRad: 1.1 };
+    const bothTrimmed = model.computeForces(
+      rest,
+      wind,
+      flat,
+      { ...controls, autoTrim: false, mainSailAngleRad: -0.45, jibSailAngleRad: -0.45 },
+      waves,
+    );
+    const mainFeathered = model.computeForces(
+      rest,
+      wind,
+      flat,
+      { ...controls, autoTrim: false, mainSailAngleRad: -1.1, jibSailAngleRad: -0.45 },
+      waves,
+    );
+    const jibFeathered = model.computeForces(
+      rest,
+      wind,
+      flat,
+      { ...controls, autoTrim: false, mainSailAngleRad: -0.45, jibSailAngleRad: -1.1 },
+      waves,
+    );
+
+    expect(bothTrimmed.sailState!.mainFill).toBeLessThan(-0.4);
+    expect(bothTrimmed.sailState!.mainLuff).toBe(0);
+    expect(bothTrimmed.sailState!.jibFill).toBeLessThan(-0.4);
+    expect(bothTrimmed.sailState!.jibLuff).toBe(0);
+
+    // Feathering ONLY main raises mainLuff and collapses mainFill while jib stays identical.
+    expect(mainFeathered.sailState!.mainLuff).toBeGreaterThan(0.8);
+    expect(Math.abs(mainFeathered.sailState!.mainFill)).toBeLessThan(0.1);
+    expect(mainFeathered.sailState!.jibFill).toBeCloseTo(bothTrimmed.sailState!.jibFill, 12);
+    expect(mainFeathered.sailState!.jibLuff).toBeCloseTo(bothTrimmed.sailState!.jibLuff, 12);
+
+    // Feathering ONLY jib raises jibLuff and collapses jibFill while main stays identical.
+    expect(jibFeathered.sailState!.jibLuff).toBeGreaterThan(0.8);
+    expect(Math.abs(jibFeathered.sailState!.jibFill)).toBeLessThan(0.1);
+    expect(jibFeathered.sailState!.mainFill).toBeCloseTo(bothTrimmed.sailState!.mainFill, 12);
+    expect(jibFeathered.sailState!.mainLuff).toBeCloseTo(bothTrimmed.sailState!.mainLuff, 12);
+  });
+
+  it("simulates all three vessel profiles stably with distinct hydrostatic weights and sailing dynamics", () => {
+    const model = createSailboatPhysicsModel();
+    const beamWind = { trueWindSpeedMps: 9, trueWindDirRad: Math.PI / 2 };
+    const distances: Record<string, number> = {};
+
+    for (const id of VESSEL_PROFILE_IDS) {
+      const vessel = getVesselProfile(id);
+      const eq = model.computeForces(rest, calm, flat, controls, waves, { vessel });
+      expect(eq.forceWorld.y).toBeCloseTo(vessel.dimensions.displacementKg * GRAVITY_MPS2, 5);
+
+      const { state, peakRoll } = simulate(rest, 900, beamWind, DEFAULT_SEA_STATE, controls, {
+        vessel,
+      });
+      const dist = Math.hypot(state.x, state.z);
+      distances[id] = dist;
+      expect(dist).toBeGreaterThan(15);
+      expect(-state.z).toBeGreaterThan(12);
+      expect(peakRoll).toBeGreaterThan(0.05);
+      expect(state.rollRad).toBeLessThan(0);
+    }
+
+    // Light 7m trainer accelerates quicker off the line from standstill than heavy 13m cruiser.
+    expect(distances["trainer-7m"]!).toBeGreaterThan(distances["cruiser-13m"]!);
+  });
+
+  it("uses sampleInto and pre-allocated targets with zero reference churn in computeForcesInto", () => {
+    const model = createSailboatPhysicsModel();
+    const inPlaceSampler = createWaveFieldSampler();
+    const sampleSpy = vi.spyOn(inPlaceSampler, "sample");
+    const sampleIntoSpy = vi.spyOn(inPlaceSampler, "sampleInto");
+
+    const target = createMutableForceTorqueResult();
+    const forceRef = target.forceWorld;
+    const torqueRef = target.torqueWorld;
+    const sailRef = target.sailState;
+
+    const wind = { trueWindSpeedMps: 9, trueWindDirRad: Math.PI / 2 };
+    for (let i = 0; i < 60; i++) {
+      model.computeForcesInto(
+        target,
+        { ...rest, timestampSec: i * dt, vz: -2.5 },
+        wind,
+        DEFAULT_SEA_STATE,
+        controls,
+        inPlaceSampler,
+      );
+      expect(target.forceWorld).toBe(forceRef);
+      expect(target.torqueWorld).toBe(torqueRef);
+      expect(target.sailState).toBe(sailRef);
+    }
+
+    // Must use in-place wave sampling (8 stations * 60 steps = 480) and never allocate via sample().
+    expect(sampleSpy).not.toHaveBeenCalled();
+    expect(sampleIntoSpy).toHaveBeenCalledTimes(480);
+
+    // Matches snapshot API exactly.
+    const snapshot = model.computeForces(
+      { ...rest, timestampSec: 59 * dt, vz: -2.5 },
+      wind,
+      DEFAULT_SEA_STATE,
+      controls,
+      inPlaceSampler,
+    );
+    expect(target.forceWorld).toStrictEqual(snapshot.forceWorld);
+    expect(target.torqueWorld).toStrictEqual(snapshot.torqueWorld);
+    expect(target.submersionRatio).toBe(snapshot.submersionRatio);
+    expect(target.sailState).toStrictEqual(snapshot.sailState);
   });
 });

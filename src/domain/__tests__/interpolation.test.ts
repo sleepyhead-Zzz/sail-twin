@@ -10,6 +10,7 @@ import {
   normalizeAnglePi,
   sampleDatasetAtTime,
   shortestAngleDelta,
+  trySampleDatasetAtTime,
 } from "../index";
 
 const tau = Math.PI * 2;
@@ -95,5 +96,46 @@ describe("sampleDatasetAtTime", () => {
     expect(target.cogRad).toBeCloseTo(tau - 0.1, 12);
     expect(target.trueWindDirRad).toBeCloseTo(0.1, 12);
     expect(target.apparentWindAngleRad).toBeCloseTo(-Math.PI + 0.1, 12);
+  });
+
+  it("guards empty datasets cleanly without indexing frames[0] or throwing", () => {
+    const emptyDataset: TelemetryDataset = {
+      meta: {
+        id: "empty",
+        name: "Empty",
+        source: "imported-csv",
+        durationSec: 0,
+        frameCount: 0,
+        originGeo: null,
+      },
+      frames: [],
+      fieldProvenance: createDefaultFieldProvenance(),
+    };
+    const target = createNeutralTelemetryFrame({ x: 42, sogMps: 3.5 });
+    expect(trySampleDatasetAtTime(emptyDataset, 0, target)).toBe(false);
+    expect(trySampleDatasetAtTime(emptyDataset, 12, target)).toBe(false);
+    // trySampleDatasetAtTime leaves target untouched when empty.
+    expect(target.x).toBe(42);
+    expect(target.sogMps).toBe(3.5);
+
+    // sampleDatasetAtTime resets target to neutral safely without throwing.
+    expect(sampleDatasetAtTime(emptyDataset, 5, target)).toBe(target);
+    expect(target).toStrictEqual(createNeutralTelemetryFrame());
+  });
+
+  it("returns true for nonempty datasets and handles tied timestamps without NaN", () => {
+    const tied: TelemetryDataset = {
+      ...dataset,
+      frames: [
+        createNeutralTelemetryFrame({ timestampSec: 2, x: 10 }),
+        createNeutralTelemetryFrame({ timestampSec: 2, x: 12 }),
+        createNeutralTelemetryFrame({ timestampSec: 4, x: 20 }),
+      ],
+    };
+    const target = createNeutralTelemetryFrame();
+    expect(trySampleDatasetAtTime(tied, 2, target)).toBe(true);
+    expect(target.x).toBe(10);
+    expect(trySampleDatasetAtTime(tied, 3, target)).toBe(true);
+    expect(target.x).toBeCloseTo(16, 12);
   });
 });

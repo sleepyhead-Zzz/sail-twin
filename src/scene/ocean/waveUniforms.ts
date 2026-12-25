@@ -1,5 +1,11 @@
 import { Vector2, Vector4 } from "three";
-import type { SeaStateParams } from "@/contracts";
+import {
+  DEFAULT_SEA_STATE,
+  getDatasetSeaState,
+  type AppMode,
+  type SeaStateParams,
+  type TelemetryDataset,
+} from "@/contracts";
 import {
   WAVE_SPECTRUM_WEIGHTS,
   getWaveUniformComponents,
@@ -70,6 +76,24 @@ export function createWaveUniforms() {
 
 /** One sea: the surface updates these and every water-hugging material reads them. */
 export const oceanWaves = createWaveUniforms();
+
+/**
+ * In replay mode, prefer the active dataset's recorded sea state, falling back to
+ * `DEFAULT_SEA_STATE` for built-in tracks (matching TelemetryHud) or store seaState otherwise.
+ */
+export function resolveEffectiveSeaState(
+  mode: AppMode,
+  simSeaState: SeaStateParams,
+  activeDataset: TelemetryDataset | null,
+): SeaStateParams {
+  if (mode === "replay") {
+    return (
+      getDatasetSeaState(activeDataset) ??
+      (activeDataset?.meta.source === "builtin" ? DEFAULT_SEA_STATE : simSeaState)
+    );
+  }
+  return simSeaState;
+}
 
 /** Mirrors src/domain/waves.ts (8-component Gerstner), easing to flat water before the mesh edge. */
 export const WAVE_GLSL = /* glsl */ `

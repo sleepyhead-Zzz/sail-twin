@@ -6,8 +6,10 @@ import {
   SEA_STATE_PRESETS,
   type AutopilotMode,
   type AutopilotState,
+  type ReefLevel,
   type SeaStateParams,
   type SeaStatePresetId,
+  type VesselProfileId,
   type WindParams,
 } from "@/contracts";
 import { deriveSeaStateFromWind, normalizeAngle2Pi } from "@/domain";
@@ -19,6 +21,43 @@ import { FOCUS_RING, SegmentedControl } from "./controls";
 const MAX_RUDDER_DEG = 35;
 const MAX_MAIN_DEG = 80;
 const MAX_JIB_DEG = 75;
+const DEFAULT_ACTIVE_GUST_MPS = 2.0;
+const DEFAULT_ACTIVE_SHIFT_RAD = 12 * DEG_TO_RAD;
+
+const VESSEL_PROFILES: readonly {
+  readonly id: VesselProfileId;
+  readonly lengthLabel: string;
+  readonly labelKey: "sim.vesselTrainer" | "sim.vesselRacer" | "sim.vesselCruiser";
+  readonly titleKey: "sim.vesselTrainerTitle" | "sim.vesselRacerTitle" | "sim.vesselCruiserTitle";
+}[] = [
+  {
+    id: "trainer-7m",
+    lengthLabel: "7m",
+    labelKey: "sim.vesselTrainer",
+    titleKey: "sim.vesselTrainerTitle",
+  },
+  {
+    id: "racer-11m",
+    lengthLabel: "11m",
+    labelKey: "sim.vesselRacer",
+    titleKey: "sim.vesselRacerTitle",
+  },
+  {
+    id: "cruiser-13m",
+    lengthLabel: "13m",
+    labelKey: "sim.vesselCruiser",
+    titleKey: "sim.vesselCruiserTitle",
+  },
+];
+
+const REEF_LEVELS: readonly {
+  readonly value: ReefLevel;
+  readonly labelKey: "sim.reefFull" | "sim.reef1" | "sim.reef2";
+}[] = [
+  { value: 0, labelKey: "sim.reefFull" },
+  { value: 1, labelKey: "sim.reef1" },
+  { value: 2, labelKey: "sim.reef2" },
+];
 
 const SEA_PRESET_IDS: readonly SeaStatePresetId[] = ["calm", "moderate", "fresh", "storm"];
 const PRESET_KEYS = {
@@ -98,6 +137,21 @@ export function setWindWaveCoupledWithSync(coupled: boolean): void {
   setWindWaveCoupled(coupled);
   if (coupled) {
     setSeaState(deriveSeaStateFromWind(wind));
+  }
+}
+
+/** Enables or disables deterministic wind gusts and oscillating shifts in the store. */
+export function toggleWindVariation(enabled: boolean): void {
+  const { windVariation, setWindVariation } = useAppStore.getState();
+  if (!enabled) {
+    setWindVariation({ gustAmplitudeMps: 0, shiftAmplitudeRad: 0 });
+    return;
+  }
+  if (windVariation.gustAmplitudeMps === 0 && windVariation.shiftAmplitudeRad === 0) {
+    setWindVariation({
+      gustAmplitudeMps: DEFAULT_ACTIVE_GUST_MPS,
+      shiftAmplitudeRad: DEFAULT_ACTIVE_SHIFT_RAD,
+    });
   }
 }
 
@@ -335,16 +389,26 @@ function RudderControl({ autopilotEngaged }: { autopilotEngaged: boolean }) {
 
 export function SimControlPanel() {
   const { t } = useTranslation();
+  const vesselProfileId = useAppStore((state) => state.vesselProfileId);
+  const setVesselProfileId = useAppStore((state) => state.setVesselProfileId);
   const wind = useAppStore((state) => state.wind);
+  const windVariation = useAppStore((state) => state.windVariation);
+  const setWindVariation = useAppStore((state) => state.setWindVariation);
+  const current = useAppStore((state) => state.current);
+  const setCurrent = useAppStore((state) => state.setCurrent);
   const seaState = useAppStore((state) => state.seaState);
   const setSeaState = useAppStore((state) => state.setSeaState);
   const windWaveCoupled = useAppStore((state) => state.windWaveCoupled);
   const controls = useAppStore((state) => state.controls);
   const setControls = useAppStore((state) => state.setControls);
+  const reefLevel = useAppStore((state) => state.reefLevel);
+  const setReefLevel = useAppStore((state) => state.setReefLevel);
   const autopilot = useAppStore((state) => state.autopilot);
   const [expanded, setExpanded] = useState(true);
 
   const activePreset = findActiveSeaPreset(wind, seaState);
+  const windVariationActive =
+    windVariation.gustAmplitudeMps > 0 || windVariation.shiftAmplitudeRad > 0;
 
   function toggleAutoTrim() {
     if (!controls.autoTrim) {
@@ -390,6 +454,41 @@ export function SimControlPanel() {
 
       {expanded && (
         <div className="min-h-0 overflow-y-auto">
+          <section className="space-y-2 border-t border-white/10 px-4 py-3">
+            <div>
+              <div className="mb-1.5 text-xs text-slate-300">{t("sim.vesselProfile")}</div>
+              <div
+                role="group"
+                aria-label={t("sim.vesselProfile")}
+                className="grid grid-cols-3 gap-1"
+              >
+                {VESSEL_PROFILES.map(({ id, lengthLabel, labelKey, titleKey }) => {
+                  const active = vesselProfileId === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      data-testid={`btn-vessel-${id}`}
+                      aria-pressed={active}
+                      title={t(titleKey)}
+                      onClick={() => setVesselProfileId(id)}
+                      className={`flex cursor-pointer flex-col items-center justify-center rounded-lg px-1 py-1.5 transition-colors ${FOCUS_RING} ${
+                        active
+                          ? "bg-cyan-300/20 text-cyan-100 ring-1 ring-cyan-300/40 ring-inset"
+                          : "bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      <span className="font-mono text-xs leading-tight font-semibold tabular-nums">
+                        {lengthLabel}
+                      </span>
+                      <span className="text-[10px] leading-tight opacity-85">{t(labelKey)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
           <section className="space-y-2 border-t border-white/10 px-4 py-3">
             <div>
               <div className="mb-1.5 text-xs text-slate-300">{t("sim.seaPresets")}</div>
@@ -442,6 +541,40 @@ export function SimControlPanel() {
                 updateWindWithCoupling({ trueWindDirRad: (deg % 360) * DEG_TO_RAD })
               }
             />
+
+            <ToggleSwitch
+              label={t("sim.windVariation")}
+              testId="toggle-wind-variation"
+              checked={windVariationActive}
+              onToggle={() => toggleWindVariation(!windVariationActive)}
+            />
+
+            {windVariationActive && (
+              <div className="space-y-1.5 rounded-lg border border-white/5 bg-white/[0.03] px-2.5 py-2">
+                <SliderRow
+                  label={t("sim.gustStrength")}
+                  testId="slider-gust-amplitude"
+                  value={windVariation.gustAmplitudeMps}
+                  min={0}
+                  max={8}
+                  step={0.5}
+                  fillFrom={0}
+                  valueText={`±${formatKnots(windVariation.gustAmplitudeMps)} kn · ${windVariation.gustAmplitudeMps.toFixed(1)} m/s`}
+                  onChange={(gustAmplitudeMps) => setWindVariation({ gustAmplitudeMps })}
+                />
+                <SliderRow
+                  label={t("sim.windShift")}
+                  testId="slider-shift-amplitude"
+                  value={Math.round(windVariation.shiftAmplitudeRad * RAD_TO_DEG)}
+                  min={0}
+                  max={30}
+                  step={1}
+                  fillFrom={0}
+                  valueText={`±${Math.round(windVariation.shiftAmplitudeRad * RAD_TO_DEG)}°`}
+                  onChange={(deg) => setWindVariation({ shiftAmplitudeRad: deg * DEG_TO_RAD })}
+                />
+              </div>
+            )}
 
             <ToggleSwitch
               label={t("sim.windWaveCoupled")}
@@ -507,6 +640,31 @@ export function SimControlPanel() {
           </section>
 
           <section className="space-y-2 border-t border-white/10 px-4 py-3">
+            <div className="text-xs font-medium text-slate-300">{t("sim.current")}</div>
+            <SliderRow
+              label={t("sim.currentSpeed")}
+              testId="slider-current-speed"
+              value={current.speedMps}
+              min={0}
+              max={3}
+              step={0.1}
+              fillFrom={0}
+              valueText={`${formatKnots(current.speedMps)} kn · ${current.speedMps.toFixed(1)} m/s`}
+              onChange={(speedMps) => setCurrent({ speedMps })}
+            />
+            <SliderRow
+              label={t("sim.currentSet")}
+              testId="slider-current-dir"
+              value={bearingSliderDeg(current.setDirRad)}
+              min={0}
+              max={360}
+              step={1}
+              valueText={`${formatBearing(current.setDirRad)}°`}
+              onChange={(deg) => setCurrent({ setDirRad: (deg % 360) * DEG_TO_RAD })}
+            />
+          </section>
+
+          <section className="space-y-2 border-t border-white/10 px-4 py-3">
             <div className="space-y-1.5">
               <div className="flex items-baseline justify-between">
                 <span className="text-xs text-slate-300">{t("sim.autopilot")}</span>
@@ -547,7 +705,22 @@ export function SimControlPanel() {
             <RudderControl autopilotEngaged={autopilot.mode !== "off"} />
           </section>
 
-          <section className="space-y-1.5 border-t border-white/10 px-4 py-3">
+          <section className="space-y-2 border-t border-white/10 px-4 py-3">
+            <div className="space-y-1.5">
+              <span className="block text-xs text-slate-300">{t("sim.reefing")}</span>
+              <SegmentedControl
+                label={t("sim.reefing")}
+                testIdPrefix="btn-reef"
+                options={REEF_LEVELS.map(({ value, labelKey }) => ({
+                  value,
+                  label: t(labelKey),
+                }))}
+                value={reefLevel}
+                onChange={setReefLevel}
+                fullWidth
+              />
+            </div>
+
             <ToggleSwitch
               label={t("sim.autoTrim")}
               testId="toggle-auto-trim"

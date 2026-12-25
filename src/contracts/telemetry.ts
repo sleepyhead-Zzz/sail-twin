@@ -36,6 +36,13 @@ export type MutableTelemetryFrame = Record<TelemetryFieldKey, number> & {
 export type RawTelemetryRecord = Readonly<Record<string, string | number | null | undefined>>;
 export type DatasetSourceKind = "builtin" | "recorded" | "imported-csv" | "imported-json";
 
+export interface DatasetSeaState {
+  readonly waveHeightM: number;
+  readonly wavePeriodSec: number;
+  /** Meteorological COMING FROM bearing, clockwise from north in [0, 2π), like trueWindDirRad. */
+  readonly waveDirRad: number;
+}
+
 export interface TelemetryDatasetMeta {
   readonly id: string;
   readonly name: string;
@@ -43,12 +50,100 @@ export interface TelemetryDatasetMeta {
   readonly durationSec: number;
   readonly frameCount: number;
   readonly originGeo: GeoCoord | null;
+  /** Optional sea state captured with or associated to the dataset. */
+  readonly seaState?: DatasetSeaState;
 }
 
 export interface TelemetryDataset {
   readonly meta: TelemetryDatasetMeta;
   readonly fieldProvenance: FieldProvenance;
   readonly frames: readonly CanonicalTelemetryFrame[];
+  /** Optional dataset-level sea state used by replay ocean rendering and HUD readouts. */
+  readonly seaState?: DatasetSeaState;
+}
+
+export type CanonicalTelemetryDataset = TelemetryDataset;
+
+/** Snapshot of one vessel's pose and rig state for multi-vessel / ghost-boat rendering. */
+export interface VesselPoseSnapshot {
+  readonly vesselId: string;
+  readonly label: string;
+  readonly color: string;
+  readonly active: boolean;
+  readonly timestampSec: number;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly headingRad: number;
+  readonly pitchRad: number;
+  readonly rollRad: number;
+  readonly sogMps: number;
+  readonly mainSailAngleRad: number;
+  readonly jibSailAngleRad: number;
+  readonly rudderAngleRad: number;
+  readonly apparentWindAngleRad: number;
+  readonly apparentWindSpeedMps: number;
+}
+
+declare const writableVesselPose: unique symbol;
+export type MutableVesselPoseSnapshot = {
+  -readonly [K in keyof VesselPoseSnapshot]: VesselPoseSnapshot[K];
+} & {
+  readonly [writableVesselPose]: true;
+};
+
+export function getDatasetSeaState(
+  dataset: TelemetryDataset | null | undefined,
+): DatasetSeaState | null {
+  return dataset?.seaState ?? dataset?.meta.seaState ?? null;
+}
+
+export function createNeutralVesselPoseSnapshot(
+  overrides?: Partial<VesselPoseSnapshot>,
+): MutableVesselPoseSnapshot {
+  return {
+    vesselId: "",
+    label: "",
+    color: "#38bdf8",
+    active: false,
+    timestampSec: 0,
+    x: 0,
+    y: 0,
+    z: 0,
+    headingRad: 0,
+    pitchRad: 0,
+    rollRad: 0,
+    sogMps: 0,
+    mainSailAngleRad: 0,
+    jibSailAngleRad: 0,
+    rudderAngleRad: 0,
+    apparentWindAngleRad: 0,
+    apparentWindSpeedMps: 0,
+    ...overrides,
+  } as MutableVesselPoseSnapshot;
+}
+
+export function copyVesselPoseSnapshot(
+  target: MutableVesselPoseSnapshot,
+  source: VesselPoseSnapshot,
+): void {
+  target.vesselId = source.vesselId;
+  target.label = source.label;
+  target.color = source.color;
+  target.active = source.active;
+  target.timestampSec = source.timestampSec;
+  target.x = source.x;
+  target.y = source.y;
+  target.z = source.z;
+  target.headingRad = source.headingRad;
+  target.pitchRad = source.pitchRad;
+  target.rollRad = source.rollRad;
+  target.sogMps = source.sogMps;
+  target.mainSailAngleRad = source.mainSailAngleRad;
+  target.jibSailAngleRad = source.jibSailAngleRad;
+  target.rudderAngleRad = source.rudderAngleRad;
+  target.apparentWindAngleRad = source.apparentWindAngleRad;
+  target.apparentWindSpeedMps = source.apparentWindSpeedMps;
 }
 
 export function createNeutralTelemetryFrame(

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { createNeutralTelemetryFrame, type CanonicalTelemetryFrame } from "@/contracts";
 import {
   createRecordingBuffer,
@@ -157,6 +157,50 @@ describe("recordingBuffer", () => {
     for (const minIntervalSec of [-1, NaN, Infinity]) {
       expect(() => createRecordingBuffer({ minIntervalSec })).toThrow(RangeError);
     }
+  });
+
+  it("exposes capacityReached, statusRevision, and asynchronous onAutoStop notification at maxFrames", async () => {
+    const buffer = createRecordingBuffer({ minIntervalSec: 0, maxFrames: 3 });
+    expect(buffer.getMaxFrames()).toBe(3);
+    expect(buffer.isCapacityReached()).toBe(false);
+    const rev0 = buffer.getStatusRevision();
+
+    const listener = vi.fn();
+    const unsubscribe = buffer.onAutoStop(listener);
+
+    buffer.start();
+    const revStart = buffer.getStatusRevision();
+    expect(revStart).toBeGreaterThan(rev0);
+    expect(buffer.isCapacityReached()).toBe(false);
+
+    buffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 0 }));
+    buffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 1 }));
+    expect(buffer.isCapacityReached()).toBe(false);
+    expect(buffer.getStatusRevision()).toBe(revStart);
+
+    // Third frame hits capacity: stops synchronously without invoking listeners synchronously inside useFrame.
+    buffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 2 }));
+    expect(buffer.isRecording()).toBe(false);
+    expect(buffer.isCapacityReached()).toBe(true);
+    expect(buffer.getStatusRevision()).toBeGreaterThan(revStart);
+    expect(listener).not.toHaveBeenCalled();
+
+    // Microtask delivers auto-stop notification cleanly outside the frame call stack.
+    await Promise.resolve();
+    expect(listener).toHaveBeenCalledOnce();
+
+    // Restarting resets capacityReached and skips stale notifications if restarted immediately.
+    unsubscribe();
+    const listener2 = vi.fn();
+    buffer.onAutoStop(listener2);
+    buffer.start();
+    expect(buffer.isCapacityReached()).toBe(false);
+    buffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 0 }));
+    buffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 1 }));
+    buffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 2 }));
+    buffer.start(); // restarted before microtask flushes
+    await Promise.resolve();
+    expect(listener2).not.toHaveBeenCalled();
   });
 });
 

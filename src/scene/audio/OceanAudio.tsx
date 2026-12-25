@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { telemetryChannel, useAppStore } from "@/store";
+import { resolveEffectiveSeaState } from "../ocean/waveUniforms";
 import { computeOceanAudioMix, createSilentOceanAudioMix } from "./audioMix";
 
 const NOISE_DURATION_SEC = 4;
@@ -303,10 +304,15 @@ export function OceanAudio() {
     const graph = graphRef.current;
     if (!graph || graph.context.state !== "running") return;
     const state = useAppStore.getState();
-    const active = state.audioEnabled && (state.mode === "simulation" || state.playback.isPlaying);
+    const active =
+      state.audioEnabled &&
+      (state.mode === "simulation" ||
+        state.mode === "training" ||
+        state.mode === "live" ||
+        state.playback.isPlaying);
     const mix = computeOceanAudioMix(
       telemetryChannel.getLiveFrame(),
-      state.seaState,
+      resolveEffectiveSeaState(state.mode, state.seaState, state.activeDataset),
       active,
       mixRef.current,
     );

@@ -1,4 +1,3 @@
-import { useEffect, useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Color, DoubleSide, ShaderMaterial } from "three";
 import type { CanonicalTelemetryFrame, TelemetryDataset } from "@/contracts";
@@ -95,13 +94,12 @@ const createTrail = () => new Trail();
 
 function ReferenceRoute({ dataset }: { dataset: TelemetryDataset }) {
   const material = useDisposable(createReferenceMaterial);
-  const ribbon = useMemo(() => {
+  const ribbon = useDisposable(() => {
     const route = new TrackRibbon(dataset.frames.length, 0.08, 0.25);
     for (const { x, z } of dataset.frames) route.push(x, z);
     route.commit();
     return route;
   }, [dataset]);
-  useEffect(() => () => ribbon.dispose(), [ribbon]);
   return (
     <mesh geometry={ribbon.geometry} material={material} frustumCulled={false} renderOrder={1} />
   );

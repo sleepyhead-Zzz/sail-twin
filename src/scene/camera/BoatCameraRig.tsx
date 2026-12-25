@@ -10,6 +10,7 @@ import {
   type WaveSlopeTarget,
 } from "@/domain";
 import { telemetryChannel, useAppStore } from "@/store";
+import { resolveEffectiveSeaState } from "../ocean/waveUniforms";
 
 interface PresetView {
   /** Look-at point in the boat's level heading frame (+X starboard, -Z forward). */
@@ -91,7 +92,8 @@ export function BoatCameraRig() {
     const rig = rigRef.current;
     if (!controls) return;
     const { timestampSec, x, y, z, headingRad, rollRad } = telemetryChannel.getLiveFrame();
-    const { cameraPreset, seaState } = useAppStore.getState();
+    const { cameraPreset, mode, seaState, activeDataset } = useAppStore.getState();
+    const effectiveSeaState = resolveEffectiveSeaState(mode, seaState, activeDataset);
     const view = PRESET_VIEWS[cameraPreset];
     const isCockpit = cameraPreset === "cockpit";
     const { boat, focus, offset, scratch, viewDir, current, goal, waves, waveTarget } = rig;
@@ -148,7 +150,13 @@ export function BoatCameraRig() {
     controls.target.copy(focus).applyAxisAngle(UP, rig.yaw).add(boat);
     camera.position.copy(controls.target).add(offset);
 
-    waves.sampleInto(waveTarget, camera.position.x, camera.position.z, timestampSec, seaState);
+    waves.sampleInto(
+      waveTarget,
+      camera.position.x,
+      camera.position.z,
+      timestampSec,
+      effectiveSeaState,
+    );
     const clearanceM = isCockpit ? COCKPIT_WAVE_CLEARANCE_M : CAMERA_WAVE_CLEARANCE_M;
     const unclampedY = camera.position.y;
     camera.position.y = clampCameraAboveWave(unclampedY, waveTarget.elevationM, clearanceM);

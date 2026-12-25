@@ -3,21 +3,38 @@ import {
   BOAT_NODE_NAMES,
   BOAT_RIG_DIMENSIONS,
   DEFAULT_AUTOPILOT_STATE,
+  DEFAULT_COURSE_SPEC,
+  DEFAULT_CURRENT_PARAMS,
   DEFAULT_SEA_STATE,
   DEFAULT_WIND_PARAMS,
+  DEFAULT_WIND_VARIATION,
   DEG_TO_RAD,
+  GRAVITY_MPS2,
   KNOTS_TO_MPS,
   MAX_RUDDER_RAD,
   MPS_TO_KNOTS,
   RAD_TO_DEG,
   SEA_STATE_PRESETS,
   TELEMETRY_FIELD_KEYS,
+  composeWindFieldParams,
+  copyCollisionEvent,
   copyTelemetryFrame,
+  copyVesselPoseSnapshot,
   createDefaultFieldProvenance,
+  createEmptyCollisionEvent,
   createNeutralTelemetryFrame,
+  createNeutralVesselPoseSnapshot,
+  getDatasetSeaState,
   isFiniteTelemetryFrame,
+  type AppMode,
   type CameraPreset,
+  type GraphicsQuality,
+  type PhysicsEngineStatus,
+  type ReefLevel,
   type SeaStatePresetId,
+  type TelemetryDataset,
+  type VesselProfileId,
+  type WeatherPresetId,
 } from "../index";
 
 describe("sloop geometry and sea state", () => {
@@ -141,5 +158,63 @@ describe("canonical telemetry", () => {
     expect(180 * DEG_TO_RAD).toBeCloseTo(Math.PI, 12);
     expect(DEG_TO_RAD * RAD_TO_DEG).toBeCloseTo(1, 12);
     expect(MAX_RUDDER_RAD).toBeCloseTo((35 * Math.PI) / 180, 12);
+    expect(GRAVITY_MPS2).toBe(9.80665);
+  });
+
+  it("supports M1 seaState resolution, multi-vessel pose snapshots, wind field, and course/collision contracts", () => {
+    const modes: readonly AppMode[] = ["replay", "simulation", "training", "live"];
+    const vessels: readonly VesselProfileId[] = ["trainer-7m", "racer-11m", "cruiser-13m"];
+    const weathers: readonly WeatherPresetId[] = ["midday", "golden", "squall", "dusk"];
+    const qualities: readonly GraphicsQuality[] = ["low", "medium", "high"];
+    const reefs: readonly ReefLevel[] = [0, 1, 2];
+    const statuses: readonly PhysicsEngineStatus[] = ["idle", "loading", "ready", "error"];
+    expect(modes).toHaveLength(4);
+    expect(vessels).toHaveLength(3);
+    expect(weathers).toHaveLength(4);
+    expect(qualities).toHaveLength(3);
+    expect(reefs).toEqual([0, 1, 2]);
+    expect(statuses).toHaveLength(4);
+
+    const sea = { waveHeightM: 2.1, wavePeriodSec: 6.4, waveDirRad: 1.1 };
+    const dsMetaSea: TelemetryDataset = {
+      meta: {
+        id: "m",
+        name: "m",
+        source: "imported-csv",
+        durationSec: 0,
+        frameCount: 0,
+        originGeo: null,
+        seaState: sea,
+      },
+      fieldProvenance: createDefaultFieldProvenance(),
+      frames: [],
+    };
+    const dsTopSea: TelemetryDataset = { ...dsMetaSea, seaState: DEFAULT_SEA_STATE };
+    expect(getDatasetSeaState(null)).toBeNull();
+    expect(getDatasetSeaState(dsMetaSea)).toEqual(sea);
+    expect(getDatasetSeaState(dsTopSea)).toEqual(DEFAULT_SEA_STATE);
+
+    const poseA = createNeutralVesselPoseSnapshot({ vesselId: "ghost-1", active: true, x: 12 });
+    const poseB = createNeutralVesselPoseSnapshot();
+    copyVesselPoseSnapshot(poseB, poseA);
+    expect(poseB).toStrictEqual(poseA);
+
+    const windField = composeWindFieldParams(DEFAULT_WIND_PARAMS, DEFAULT_WIND_VARIATION);
+    expect(windField).toEqual({ ...DEFAULT_WIND_PARAMS, ...DEFAULT_WIND_VARIATION });
+    expect(DEFAULT_CURRENT_PARAMS).toEqual({ speedMps: 0, setDirRad: 0 });
+    expect(DEFAULT_COURSE_SPEC.marks).toHaveLength(2);
+
+    const ev = createEmptyCollisionEvent();
+    copyCollisionEvent(ev, {
+      kind: "buoy",
+      targetId: "mark-windward",
+      impactSpeedMps: 3.2,
+      timestampSec: 15,
+      worldX: -9.5,
+      worldZ: -23.5,
+    });
+    expect(ev.kind).toBe("buoy");
+    expect(ev.targetId).toBe("mark-windward");
+    expect(ev.impactSpeedMps).toBe(3.2);
   });
 });

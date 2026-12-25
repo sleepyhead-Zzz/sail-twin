@@ -2,84 +2,169 @@ import { create } from "zustand";
 import {
   DEFAULT_AUTOPILOT_STATE,
   DEFAULT_CONTROL_INPUTS,
+  DEFAULT_COURSE_SPEC,
+  DEFAULT_CURRENT_PARAMS,
   DEFAULT_LAYER_VISIBILITY,
   DEFAULT_PLAYBACK_STATE,
   DEFAULT_SEA_STATE,
   DEFAULT_WIND_PARAMS,
+  DEFAULT_WIND_VARIATION,
   type AppMode,
   type AutopilotState,
   type CameraPreset,
   type ControlInputs,
+  type CourseSpec,
+  type CurrentParams,
+  type GraphicsQuality,
   type LayerVisibility,
+  type PhysicsEngineStatus,
   type PlaybackState,
+  type ReefLevel,
   type SailboatPoseSnapshot,
   type SeaStateParams,
   type TelemetryDataset,
   type TelemetryDatasetMeta,
+  type VesselProfileId,
+  type WeatherPresetId,
   type WindParams,
+  type WindVariationParams,
 } from "@/contracts";
 import { recordingBuffer } from "./recordingBuffer";
 import { telemetryChannel } from "./telemetryChannel";
+
+export interface EnterSimulationOptions {
+  readonly mode?: "simulation" | "training";
+  readonly handoffPose?: SailboatPoseSnapshot | null;
+  readonly wind?: WindParams;
+  readonly seaState?: SeaStateParams;
+}
 
 export interface AppState {
   mode: AppMode;
   playback: PlaybackState;
   wind: WindParams;
+  windVariation: WindVariationParams;
+  current: CurrentParams;
   seaState: SeaStateParams;
   windWaveCoupled: boolean;
   controls: ControlInputs;
+  reefLevel: ReefLevel;
   autopilot: AutopilotState;
+  vesselProfileId: VesselProfileId;
+  weatherPreset: WeatherPresetId;
+  graphicsQuality: GraphicsQuality;
+  physicsEngineStatus: PhysicsEngineStatus;
+  activeCourse: CourseSpec;
   cameraPreset: CameraPreset;
   layers: LayerVisibility;
   audioEnabled: boolean;
+  datasetRegistry: readonly TelemetryDataset[];
+  activeDatasetId: string | null;
   activeDataset: TelemetryDataset | null;
   activeDatasetMeta: TelemetryDatasetMeta | null;
   builtinDataset: TelemetryDataset | null;
   recordedDataset: TelemetryDataset | null;
+  /** Internal replay target preserved across Replay -> Simulation -> Replay switches. */
+  preferredReplayDatasetId: string | null;
   isRecording: boolean;
   handoffPose: SailboatPoseSnapshot | null;
   simResetVersion: number;
   setMode(mode: AppMode): void;
+  enterSimulation(options?: EnterSimulationOptions): void;
   setPlayback(patch: Partial<PlaybackState>): void;
   setWind(patch: Partial<WindParams>): void;
+  setWindVariation(patch: Partial<WindVariationParams>): void;
+  setCurrent(patch: Partial<CurrentParams>): void;
   setSeaState(patch: Partial<SeaStateParams>): void;
   setWindWaveCoupled(windWaveCoupled: boolean): void;
   setControls(patch: Partial<ControlInputs>): void;
+  setReefLevel(reefLevel: ReefLevel): void;
   setAutopilot(patch: Partial<AutopilotState>): void;
+  setVesselProfileId(vesselProfileId: VesselProfileId): void;
+  setWeatherPreset(weatherPreset: WeatherPresetId): void;
+  setGraphicsQuality(graphicsQuality: GraphicsQuality): void;
+  setPhysicsEngineStatus(physicsEngineStatus: PhysicsEngineStatus): void;
+  setActiveCourse(activeCourse: CourseSpec): void;
   setCameraPreset(cameraPreset: CameraPreset): void;
   setLayers(patch: Partial<LayerVisibility>): void;
   setAudioEnabled(audioEnabled: boolean): void;
+  registerDataset(dataset: TelemetryDataset): void;
+  selectDataset(id: string): boolean;
+  removeDataset(id: string): void;
   setActiveDataset(dataset: TelemetryDataset | null): void;
   setRecordedDataset(dataset: TelemetryDataset | null): void;
   setRecording(isRecording: boolean): void;
   requestSimReset(): void;
 }
 
-function selectDataset(dataset: TelemetryDataset | null) {
+function upsertDataset(
+  registry: readonly TelemetryDataset[],
+  dataset: TelemetryDataset,
+): readonly TelemetryDataset[] {
+  const index = registry.findIndex((entry) => entry.meta.id === dataset.meta.id);
+  if (index === -1) return [...registry, dataset];
+  const next = registry.slice();
+  next[index] = dataset;
+  return next;
+}
+
+function buildActiveDatasetPatch(dataset: TelemetryDataset | null) {
   return {
     activeDataset: dataset,
     activeDatasetMeta: dataset?.meta ?? null,
+    activeDatasetId: dataset?.meta.id ?? null,
     playback: dataset
       ? { ...DEFAULT_PLAYBACK_STATE, durationSec: dataset.meta.durationSec }
       : DEFAULT_PLAYBACK_STATE,
   };
 }
 
-export const useAppStore = create<AppState>((set) => ({
+function resolveReplayDataset(state: AppState): TelemetryDataset | null {
+  if (state.preferredReplayDatasetId !== null) {
+    const preferred = state.datasetRegistry.find(
+      (entry) => entry.meta.id === state.preferredReplayDatasetId,
+    );
+    if (preferred) return preferred;
+    if (state.activeDataset?.meta.id === state.preferredReplayDatasetId) return state.activeDataset;
+  }
+  return state.recordedDataset ?? state.builtinDataset;
+}
+
+function snapshotLiveHandoff(): { handoffPose: SailboatPoseSnapshot; wind: WindParams } {
+  const { x, y, z, headingRad, pitchRad, rollRad, vx, vy, vz, trueWindSpeedMps, trueWindDirRad } =
+    telemetryChannel.getLiveFrame();
+  return {
+    handoffPose: { x, y, z, headingRad, pitchRad, rollRad, vx, vy, vz },
+    wind: { trueWindSpeedMps, trueWindDirRad },
+  };
+}
+
+export const useAppStore = create<AppState>((set, get) => ({
   mode: "replay",
   playback: DEFAULT_PLAYBACK_STATE,
   wind: DEFAULT_WIND_PARAMS,
+  windVariation: DEFAULT_WIND_VARIATION,
+  current: DEFAULT_CURRENT_PARAMS,
   seaState: DEFAULT_SEA_STATE,
   windWaveCoupled: true,
   controls: DEFAULT_CONTROL_INPUTS,
+  reefLevel: 0,
   autopilot: DEFAULT_AUTOPILOT_STATE,
+  vesselProfileId: "racer-11m",
+  weatherPreset: "golden",
+  graphicsQuality: "high",
+  physicsEngineStatus: "idle",
+  activeCourse: DEFAULT_COURSE_SPEC,
   cameraPreset: "chase",
   layers: DEFAULT_LAYER_VISIBILITY,
   audioEnabled: false,
+  datasetRegistry: [],
+  activeDatasetId: null,
   activeDataset: null,
   activeDatasetMeta: null,
   builtinDataset: null,
   recordedDataset: null,
+  preferredReplayDatasetId: null,
   isRecording: false,
   handoffPose: null,
   simResetVersion: 0,
@@ -87,9 +172,20 @@ export const useAppStore = create<AppState>((set) => ({
   setMode: (mode) =>
     set((state) => {
       if (mode === "replay") {
+        const target = resolveReplayDataset(state);
         return {
           mode,
-          ...selectDataset(state.recordedDataset ?? state.builtinDataset),
+          ...buildActiveDatasetPatch(target),
+          preferredReplayDatasetId: target?.meta.id ?? null,
+          isRecording: false,
+          handoffPose: null,
+          autopilot: DEFAULT_AUTOPILOT_STATE,
+        };
+      }
+      if (mode === "live") {
+        return {
+          mode,
+          playback: { ...state.playback, isPlaying: false },
           isRecording: false,
           handoffPose: null,
           autopilot: DEFAULT_AUTOPILOT_STATE,
@@ -98,42 +194,148 @@ export const useAppStore = create<AppState>((set) => ({
       const playback = { ...state.playback, isPlaying: false };
       if (mode === state.mode) return state.playback.isPlaying ? { playback } : state;
       if (telemetryChannel.size === 0) return { mode, playback, handoffPose: null };
-      const {
-        x,
-        y,
-        z,
-        headingRad,
-        pitchRad,
-        rollRad,
-        vx,
-        vy,
-        vz,
-        trueWindSpeedMps,
-        trueWindDirRad,
-      } = telemetryChannel.getLiveFrame();
+      const { handoffPose, wind } = snapshotLiveHandoff();
+      return { mode, playback, handoffPose, wind };
+    }),
+
+  enterSimulation: (options = {}) =>
+    set((state) => {
+      const targetMode = options.mode ?? "simulation";
+      const playback = { ...state.playback, isPlaying: false };
+      const hasLive = telemetryChannel.size > 0;
+      const liveSnapshot = hasLive ? snapshotLiveHandoff() : null;
+      const handoffPose =
+        options.handoffPose !== undefined
+          ? options.handoffPose
+          : (liveSnapshot?.handoffPose ?? null);
+      const wind = options.wind ?? liveSnapshot?.wind ?? state.wind;
+      const seaState = options.seaState ?? state.seaState;
       return {
-        mode,
+        mode: targetMode,
         playback,
-        handoffPose: { x, y, z, headingRad, pitchRad, rollRad, vx, vy, vz },
-        wind: { trueWindSpeedMps, trueWindDirRad },
+        handoffPose,
+        wind,
+        seaState,
       };
     }),
+
   setPlayback: (patch) => set(({ playback }) => ({ playback: { ...playback, ...patch } })),
   setWind: (patch) => set(({ wind }) => ({ wind: { ...wind, ...patch } })),
+  setWindVariation: (patch) =>
+    set(({ windVariation }) => ({ windVariation: { ...windVariation, ...patch } })),
+  setCurrent: (patch) => set(({ current }) => ({ current: { ...current, ...patch } })),
   setSeaState: (patch) => set(({ seaState }) => ({ seaState: { ...seaState, ...patch } })),
   setWindWaveCoupled: (windWaveCoupled) => set({ windWaveCoupled }),
   setControls: (patch) => set(({ controls }) => ({ controls: { ...controls, ...patch } })),
+  setReefLevel: (reefLevel) => set({ reefLevel }),
   setAutopilot: (patch) => set(({ autopilot }) => ({ autopilot: { ...autopilot, ...patch } })),
+  setVesselProfileId: (vesselProfileId) => set({ vesselProfileId }),
+  setWeatherPreset: (weatherPreset) => set({ weatherPreset }),
+  setGraphicsQuality: (graphicsQuality) => set({ graphicsQuality }),
+  setPhysicsEngineStatus: (physicsEngineStatus) => set({ physicsEngineStatus }),
+  setActiveCourse: (activeCourse) => set({ activeCourse }),
   setCameraPreset: (cameraPreset) => set({ cameraPreset }),
   setLayers: (patch) => set(({ layers }) => ({ layers: { ...layers, ...patch } })),
   setAudioEnabled: (audioEnabled) => set({ audioEnabled }),
-  setActiveDataset: (dataset) =>
+
+  registerDataset: (dataset) =>
     set((state) => ({
-      ...selectDataset(dataset),
-      builtinDataset: dataset?.meta.source === "builtin" ? dataset : state.builtinDataset,
+      datasetRegistry: upsertDataset(state.datasetRegistry, dataset),
+      builtinDataset: dataset.meta.source === "builtin" ? dataset : state.builtinDataset,
+      recordedDataset: dataset.meta.source === "recorded" ? dataset : state.recordedDataset,
     })),
-  setRecordedDataset: (recordedDataset) => set({ recordedDataset }),
+
+  selectDataset: (id) => {
+    const found = get().datasetRegistry.find((entry) => entry.meta.id === id);
+    if (!found) return false;
+    set({
+      ...buildActiveDatasetPatch(found),
+      preferredReplayDatasetId: found.meta.id,
+    });
+    return true;
+  },
+
+  removeDataset: (id) =>
+    set((state) => {
+      const nextRegistry = state.datasetRegistry.filter((entry) => entry.meta.id !== id);
+      const nextBuiltin = state.builtinDataset?.meta.id === id ? null : state.builtinDataset;
+      const nextRecorded = state.recordedDataset?.meta.id === id ? null : state.recordedDataset;
+      const preferred =
+        state.preferredReplayDatasetId === id ? null : state.preferredReplayDatasetId;
+      if (state.activeDatasetId !== id) {
+        return {
+          datasetRegistry: nextRegistry,
+          builtinDataset: nextBuiltin,
+          recordedDataset: nextRecorded,
+          preferredReplayDatasetId: preferred,
+        };
+      }
+      const fallback = nextRecorded ?? nextBuiltin ?? nextRegistry[0] ?? null;
+      return {
+        datasetRegistry: nextRegistry,
+        builtinDataset: nextBuiltin,
+        recordedDataset: nextRecorded,
+        preferredReplayDatasetId: fallback?.meta.id ?? null,
+        ...buildActiveDatasetPatch(fallback),
+      };
+    }),
+
+  setActiveDataset: (dataset) =>
+    set((state) => {
+      if (dataset === null) {
+        return {
+          ...buildActiveDatasetPatch(null),
+          preferredReplayDatasetId: null,
+        };
+      }
+      return {
+        ...buildActiveDatasetPatch(dataset),
+        datasetRegistry: upsertDataset(state.datasetRegistry, dataset),
+        builtinDataset: dataset.meta.source === "builtin" ? dataset : state.builtinDataset,
+        recordedDataset: dataset.meta.source === "recorded" ? dataset : state.recordedDataset,
+        preferredReplayDatasetId: dataset.meta.id,
+      };
+    }),
+
+  setRecordedDataset: (recordedDataset) =>
+    set((state) => {
+      if (recordedDataset === null) {
+        const droppedId = state.recordedDataset?.meta.id ?? null;
+        const nextRegistry =
+          droppedId === null
+            ? state.datasetRegistry
+            : state.datasetRegistry.filter(
+                (entry) => !(entry.meta.id === droppedId && entry.meta.source === "recorded"),
+              );
+        const droppedWasActive =
+          droppedId !== null &&
+          state.activeDatasetId === droppedId &&
+          state.activeDataset?.meta.source === "recorded";
+        if (droppedWasActive) {
+          const fallback = state.builtinDataset ?? nextRegistry[0] ?? null;
+          return {
+            recordedDataset: null,
+            datasetRegistry: nextRegistry,
+            preferredReplayDatasetId: fallback?.meta.id ?? null,
+            ...buildActiveDatasetPatch(fallback),
+          };
+        }
+        return {
+          recordedDataset: null,
+          datasetRegistry: nextRegistry,
+          preferredReplayDatasetId:
+            state.preferredReplayDatasetId === droppedId ? null : state.preferredReplayDatasetId,
+        };
+      }
+      return {
+        recordedDataset,
+        datasetRegistry: upsertDataset(state.datasetRegistry, recordedDataset),
+        preferredReplayDatasetId: recordedDataset.meta.id,
+      };
+    }),
+
   setRecording: (isRecording) => set({ isRecording }),
+
   requestSimReset: () => {
     // The simulation clock restarts at zero, so later frames cannot extend the same take.
     recordingBuffer.stop();

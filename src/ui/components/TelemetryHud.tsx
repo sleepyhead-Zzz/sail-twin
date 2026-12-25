@@ -1,8 +1,24 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { RAD_TO_DEG, type CanonicalTelemetryFrame, type TelemetryFieldKey } from "@/contracts";
+import {
+  DEFAULT_SEA_STATE,
+  RAD_TO_DEG,
+  getDatasetSeaState,
+  type AppMode,
+  type CanonicalTelemetryFrame,
+  type CollisionEvent,
+  type SeaStateParams,
+  type TelemetryDataset,
+  type TelemetryFieldKey,
+} from "@/contracts";
 import { computeVmgMps } from "@/domain";
-import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
+import {
+  collisionChannel,
+  telemetryChannel,
+  useAppStore,
+  useThrottledTelemetry,
+  type CollisionChannel,
+} from "@/store";
 import {
   formatBearing,
   formatClock,
@@ -12,10 +28,86 @@ import {
 } from "../format";
 import { DerivedBadge } from "./DerivedBadge";
 import { Sparklines } from "./Sparklines";
+import { FOCUS_RING } from "./controls";
 
 const MINUS = "\u2212";
+const VMG_SOURCE_FIELDS: readonly TelemetryFieldKey[] = ["vx", "vz", "trueWindDirRad"];
+const COLLISION_POLL_HZ = 12;
+const COLLISION_TOAST_MS = 4500;
 
 export type VmgDirection = "upwind" | "downwind" | "neutral";
+
+/** Resolves the sea state displayed by the HUD and CompassRose for the current mode. */
+export function resolveDisplayedSeaState(
+  mode: AppMode,
+  activeDataset: TelemetryDataset | null,
+  simSeaState: SeaStateParams,
+): SeaStateParams {
+  if (mode === "replay") {
+    const datasetSeaState = getDatasetSeaState(activeDataset);
+    if (datasetSeaState !== null) return datasetSeaState;
+    if (activeDataset?.meta.source === "builtin") return DEFAULT_SEA_STATE;
+  }
+  return simSeaState;
+}
+
+interface CollisionSnapshot {
+  readonly event: CollisionEvent;
+  readonly revision: number;
+  readonly totalCount: number;
+}
+
+function readCollisionSnapshot(channel: CollisionChannel): CollisionSnapshot | null {
+  const latest = channel.getLatest();
+  if (latest === null) return null;
+  return {
+    event: { ...latest },
+    revision: channel.revision,
+    totalCount: channel.totalCount,
+  };
+}
+
+/** Polls collisionChannel at 12Hz, updating React state only when a new collision revision arrives. */
+function useLatestCollision(channel = collisionChannel, hz = COLLISION_POLL_HZ) {
+  const lastRef = useRef({ channel, revision: channel.revision });
+  const [snapshot, setSnapshot] = useState<CollisionSnapshot | null>(() =>
+    readCollisionSnapshot(channel),
+  );
+  const [dismissedRevision, setDismissedRevision] = useState(-1);
+
+  useEffect(() => {
+    function syncCollision() {
+      if (lastRef.current.channel === channel && lastRef.current.revision === channel.revision) {
+        return;
+      }
+      lastRef.current.channel = channel;
+      lastRef.current.revision = channel.revision;
+      setSnapshot(readCollisionSnapshot(channel));
+    }
+
+    syncCollision();
+    const interval = setInterval(syncCollision, 1000 / hz);
+    return () => clearInterval(interval);
+  }, [channel, hz]);
+
+  const activeRevision =
+    snapshot !== null && snapshot.revision !== dismissedRevision ? snapshot.revision : null;
+
+  useEffect(() => {
+    if (activeRevision === null) return;
+    const timer = setTimeout(() => {
+      setDismissedRevision(activeRevision);
+    }, COLLISION_TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [activeRevision]);
+
+  return {
+    collision: activeRevision !== null ? snapshot : null,
+    dismiss: () => {
+      if (snapshot !== null) setDismissedRevision(snapshot.revision);
+    },
+  };
+}
 
 /** Formats velocity made good along the true wind axis into knots and upwind/downwind direction. */
 export function formatVmgReadout(
@@ -58,8 +150,13 @@ function Unit({ children }: { children: ReactNode }) {
 }
 
 /** Heading-up card: the bow stays at 12 o'clock, so wind and wave ticks read relative to the boat. */
-function CompassRose({ frame }: { frame: CanonicalTelemetryFrame }) {
-  const waveDirRad = useAppStore((state) => state.seaState.waveDirRad);
+function CompassRose({
+  frame,
+  waveDirRad,
+}: {
+  frame: CanonicalTelemetryFrame;
+  waveDirRad: number;
+}) {
   const headingDeg = frame.headingRad * RAD_TO_DEG;
   const trueWindDeg = frame.trueWindDirRad * RAD_TO_DEG - headingDeg;
   const apparentWindDeg = frame.apparentWindAngleRad * RAD_TO_DEG;
@@ -223,11 +320,72 @@ function RigReadout({
   );
 }
 
+function CollisionNotice({
+  snapshot,
+  onDismiss,
+}: {
+  snapshot: CollisionSnapshot;
+  onDismiss: () => void;
+}) {
+  const { t } = useTranslation();
+  const activeCourse = useAppStore((state) => state.activeCourse);
+  const { event, totalCount } = snapshot;
+  const targetLabel =
+    activeCourse.marks.find((mark) => mark.id === event.targetId)?.label ??
+    activeCourse.obstacles.find((obstacle) => obstacle.id === event.targetId)?.label ??
+    event.targetId;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="collision-indicator"
+      data-collision-kind={event.kind}
+      className="mx-3 mb-2 flex items-start gap-2 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-2 text-xs text-amber-100"
+    >
+      <svg
+        viewBox="0 0 16 16"
+        className="mt-0.5 size-3.5 shrink-0 fill-amber-300"
+        aria-hidden="true"
+      >
+        <path d="M8 1.5 15 14H1L8 1.5zm-.8 4.2v3.8h1.6V5.7H7.2zm0 5v1.6h1.6v-1.6H7.2z" />
+      </svg>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="font-medium text-amber-100">{t(`collisionKind.${event.kind}`)}</span>
+          <span className="font-mono text-[11px] tabular-nums text-amber-200">
+            {t("hud.collisionImpact", { speed: formatKnots(event.impactSpeedMps) })}
+          </span>
+        </div>
+        <div className="mt-0.5 flex items-baseline justify-between gap-2 text-[11px] text-amber-200/80">
+          <span className="truncate">{targetLabel}</span>
+          {totalCount > 1 && <span className="shrink-0 font-mono tabular-nums">×{totalCount}</span>}
+        </div>
+      </div>
+      <button
+        type="button"
+        aria-label={t("hud.collisionDismiss")}
+        onClick={onDismiss}
+        className={`grid size-5 shrink-0 cursor-pointer place-items-center rounded text-amber-200/80 transition-colors hover:bg-amber-400/20 hover:text-amber-50 ${FOCUS_RING}`}
+      >
+        <svg viewBox="0 0 16 16" className="size-3 stroke-current" aria-hidden="true">
+          <path d="M4 4l8 8M12 4l-8 8" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
 export function TelemetryHud() {
   const { t } = useTranslation();
   const visible = useAppStore((state) => state.layers.hud);
-  const seaState = useAppStore((state) => state.seaState);
+  const mode = useAppStore((state) => state.mode);
+  const activeDataset = useAppStore((state) => state.activeDataset);
+  const simSeaState = useAppStore((state) => state.seaState);
+  const seaState = resolveDisplayedSeaState(mode, activeDataset, simSeaState);
   const frame = useThrottledTelemetry(telemetryChannel, 12);
+  const { collision, dismiss } = useLatestCollision();
+  const showCollision = collision !== null && (mode === "simulation" || mode === "training");
   const heel = formatSidedDeg(frame.rollRad);
   const vmg = formatVmgReadout(frame);
 
@@ -242,35 +400,46 @@ export function TelemetryHud() {
     >
       <header className="flex items-baseline justify-between px-4 py-2.5">
         <span className="text-xs font-medium text-slate-300">{t("hud.title")}</span>
-        <span data-testid="hud-time" className="font-mono text-xs text-slate-300">
+        <span data-testid="hud-time" className="font-mono text-xs tabular-nums text-slate-300">
           {formatClock(frame.timestampSec)}
         </span>
       </header>
+
+      {showCollision && <CollisionNotice snapshot={collision} onDismiss={dismiss} />}
 
       <Section title={t("hud.navigation")}>
         <div className="flex items-center justify-between">
           <dl className="space-y-2">
             <div data-testid="hud-speed">
               <FieldLabel label={t("hud.speed")} field="sogMps" />
-              <dd className="font-mono text-3xl leading-tight font-medium">
+              <dd className="font-mono text-3xl leading-tight font-medium tabular-nums">
                 {formatKnots(frame.sogMps)}
                 <Unit>kn</Unit>
               </dd>
-              <dd className="font-mono text-xs text-slate-400">{frame.sogMps.toFixed(2)} m/s</dd>
+              <dd className="font-mono text-xs tabular-nums text-slate-400">
+                {frame.sogMps.toFixed(2)} m/s
+              </dd>
             </div>
             <div data-testid="hud-heading">
               <FieldLabel label={t("hud.heading")} field="headingRad" />
-              <dd className="font-mono text-2xl leading-tight font-medium">
+              <dd className="font-mono text-2xl leading-tight font-medium tabular-nums">
                 {formatBearing(frame.headingRad)}°
               </dd>
             </div>
           </dl>
-          <CompassRose frame={frame} />
+          <CompassRose frame={frame} waveDirRad={seaState.waveDirRad} />
         </div>
         <dl className="mt-2 border-t border-white/5 pt-1.5">
           <div data-testid="hud-vmg" className="flex items-baseline justify-between">
-            <dt className="text-xs text-slate-300">{t("hud.vmg")}</dt>
-            <dd className="font-mono text-sm leading-tight font-medium">
+            <dt className="flex items-baseline gap-1.5 text-xs text-slate-300">
+              {t("hud.vmg")}
+              <DerivedBadge
+                id="vmg"
+                fields={VMG_SOURCE_FIELDS}
+                formula={t("hud.vmgDerivedFormula")}
+              />
+            </dt>
+            <dd className="font-mono text-sm leading-tight font-medium tabular-nums">
               {vmg.direction !== "neutral" && (
                 <span
                   aria-label={t(vmg.direction === "upwind" ? "hud.vmgUpwind" : "hud.vmgDownwind")}

@@ -6,7 +6,7 @@ import { telemetryChannel, useAppStore } from "@/store";
 import { SEA_COLOR, SKY_GLSL, glslColor } from "../sky/atmosphere";
 import { BLACK_TEXEL, FLAT_NORMAL_TEXEL, TextureUniform } from "../TextureUniform";
 import { useDisposable } from "../useDisposable";
-import { OCEAN_HALF_SIZE_M, WAVE_GLSL, oceanWaves } from "./waveUniforms";
+import { OCEAN_HALF_SIZE_M, WAVE_GLSL, oceanWaves, resolveEffectiveSeaState } from "./waveUniforms";
 
 /** The outermost flat skirt reaches far enough for haze to hide its edge. */
 const HORIZON_HALF_SIZE_M = 1300;
@@ -381,7 +381,8 @@ export function OceanSurface() {
     // The telemetry clock drives the sea, so it matches the recorded heave and freezes on pause.
     const { x, y, z, headingRad, pitchRad, rollRad, sogMps, waveHeightM, timestampSec } =
       telemetryChannel.getLiveFrame();
-    oceanWaves.update(x, z, timestampSec, useAppStore.getState().seaState);
+    const { mode, seaState, activeDataset } = useAppStore.getState();
+    oceanWaves.update(x, z, timestampSec, resolveEffectiveSeaState(mode, seaState, activeDataset));
     const center = oceanWaves.uniforms.uWaveCenter.value;
     mesh.position.set(center.x, 0, center.y);
     const boat = mesh.material.uniforms.uBoat!.value as Vector4;

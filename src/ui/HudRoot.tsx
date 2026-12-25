@@ -10,6 +10,7 @@ import { TimelineBar } from "./components/TimelineBar";
 import { FOCUS_RING } from "./components/controls";
 import { useBootstrapBuiltinTrack } from "./hooks/useBootstrapBuiltinTrack";
 import { setAppLocale } from "./i18n";
+import { switchMode } from "./recording";
 
 const HEADER_BUTTON_BASE = `pointer-events-auto h-7 cursor-pointer rounded-lg border bg-slate-950/72 text-xs font-medium whitespace-nowrap backdrop-blur-md transition-colors hover:text-white ${FOCUS_RING}`;
 const HEADER_BUTTON = `${HEADER_BUTTON_BASE} border-white/10 px-2.5 text-slate-200`;
@@ -73,11 +74,59 @@ function LocaleToggle() {
   );
 }
 
+function PhysicsEngineStatusPill() {
+  const { t } = useTranslation();
+  const status = useAppStore((state) => state.physicsEngineStatus);
+  if (status !== "loading" && status !== "error") return null;
+
+  if (status === "loading") {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="physics-status-pill"
+        data-status="loading"
+        className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-cyan-300/30 bg-slate-950/78 px-3.5 py-1.5 text-xs font-medium text-cyan-100 shadow-lg backdrop-blur-md"
+      >
+        <span
+          aria-hidden="true"
+          className="size-2.5 rounded-full border-2 border-cyan-300/30 border-t-cyan-300 animate-spin motion-reduce:animate-none"
+        />
+        <span>{t("physics.loading")}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      role="alert"
+      data-testid="physics-status-pill"
+      data-status="error"
+      className="pointer-events-auto inline-flex items-center gap-3 rounded-xl border border-amber-400/40 bg-slate-950/85 px-3.5 py-2 text-xs text-amber-100 shadow-xl backdrop-blur-md"
+    >
+      <svg viewBox="0 0 16 16" className="size-3.5 shrink-0 fill-amber-300" aria-hidden="true">
+        <path d="M8 1.5 15 14H1L8 1.5zm-.8 4.2v3.8h1.6V5.7H7.2zm0 5v1.6h1.6v-1.6H7.2z" />
+      </svg>
+      <span className="font-medium">{t("physics.error")}</span>
+      <button
+        type="button"
+        data-testid="btn-physics-return-replay"
+        onClick={() => switchMode("replay")}
+        className={`h-6 cursor-pointer rounded-md border border-amber-300/30 bg-amber-400/15 px-2.5 text-[11px] font-medium text-amber-50 transition-colors hover:bg-amber-400/25 ${FOCUS_RING}`}
+      >
+        {t("physics.returnToReplay")}
+      </button>
+    </div>
+  );
+}
+
 export function HudRoot() {
   useBootstrapBuiltinTrack();
   const { t } = useTranslation();
   const [importing, setImporting] = useState(false);
-  const simulating = useAppStore((state) => state.mode === "simulation");
+  const simulating = useAppStore(
+    (state) => state.mode === "simulation" || state.mode === "training",
+  );
   const hudVisible = useAppStore((state) => state.layers.hud);
   const setLayers = useAppStore((state) => state.setLayers);
 
@@ -104,6 +153,11 @@ export function HudRoot() {
       </header>
 
       <div className="relative min-h-0 flex-1">
+        {simulating && (
+          <div className="pointer-events-none absolute top-0 left-1/2 z-10 -translate-x-1/2">
+            <PhysicsEngineStatusPill />
+          </div>
+        )}
         <div className="absolute top-0 left-0 flex max-h-full">
           <TelemetryHud />
         </div>

@@ -1,4 +1,4 @@
-import type { SeaStateParams, Vec3, WindParams } from "@/contracts";
+import { GRAVITY_MPS2, type SeaStateParams, type Vec3, type WindParams } from "@/contracts";
 import { normalizeAngle2Pi, normalizeAnglePi } from "./coordinates";
 
 export interface MutableVec3 {
@@ -84,7 +84,7 @@ export function getWaveUniformComponents(
       const bearing = seaState.waveDirRad + dirOffsetRad;
       // Deep-water dispersion: ω² = gk. The bearing points back to the source.
       const angularFreq = peakFrequency / Math.sqrt(wavelengthRatio);
-      const waveNumber = (angularFreq * angularFreq) / 9.81;
+      const waveNumber = (angularFreq * angularFreq) / GRAVITY_MPS2;
       const amplitudeM = amplitude * weight;
       const rawHorizAmpM = amplitudeM * steepness;
       totalSteepness += waveNumber * rawHorizAmpM;

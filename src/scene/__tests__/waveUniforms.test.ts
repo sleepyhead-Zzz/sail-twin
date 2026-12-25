@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SEA_STATE, SEA_STATE_PRESETS, type SeaStateParams } from "@/contracts";
+import {
+  DEFAULT_SEA_STATE,
+  SEA_STATE_PRESETS,
+  createDefaultFieldProvenance,
+  type SeaStateParams,
+  type TelemetryDataset,
+} from "@/contracts";
 import { createWaveFieldSampler } from "@/domain";
 import { createOceanGeometry } from "../ocean/OceanSurface";
-import { WAVE_COMPONENT_COUNT, createWaveUniforms } from "../ocean/waveUniforms";
+import {
+  WAVE_COMPONENT_COUNT,
+  createWaveUniforms,
+  resolveEffectiveSeaState,
+} from "../ocean/waveUniforms";
 
 type WaveUniformsHandle = ReturnType<typeof createWaveUniforms>;
 
@@ -284,5 +294,65 @@ describe("ocean multi-tier geometry", () => {
     }
     expect(boundaryEdges).toBe(224);
     geometry.dispose();
+  });
+});
+
+describe("resolveEffectiveSeaState", () => {
+  const datasetSea: SeaStateParams = {
+    waveHeightM: 2.8,
+    wavePeriodSec: 7.4,
+    waveDirRad: 1.9,
+  };
+  const simSea: SeaStateParams = {
+    waveHeightM: 0.6,
+    wavePeriodSec: 4.2,
+    waveDirRad: 0.5,
+  };
+
+  function makeDataset(
+    seaState?: SeaStateParams,
+    source: TelemetryDataset["meta"]["source"] = "imported-csv",
+  ): TelemetryDataset {
+    return {
+      meta: {
+        id: "ds-1",
+        name: "Test",
+        source,
+        durationSec: 10,
+        frameCount: 0,
+        originGeo: null,
+        ...(seaState ? { seaState } : {}),
+      },
+      fieldProvenance: createDefaultFieldProvenance(),
+      frames: [],
+      ...(seaState ? { seaState } : {}),
+    };
+  }
+
+  it("uses the active dataset seaState in replay mode when present", () => {
+    const ds = makeDataset(datasetSea);
+    expect(resolveEffectiveSeaState("replay", simSea, ds)).toBe(datasetSea);
+  });
+
+  it("uses DEFAULT_SEA_STATE for built-in tracks without explicit seaState even if sim seaState is storm", () => {
+    const stormSea: SeaStateParams = {
+      waveHeightM: SEA_STATE_PRESETS.storm.waveHeightM,
+      wavePeriodSec: SEA_STATE_PRESETS.storm.wavePeriodSec,
+      waveDirRad: 1.2,
+    };
+    const builtin = makeDataset(undefined, "builtin");
+    expect(resolveEffectiveSeaState("replay", stormSea, builtin)).toBe(DEFAULT_SEA_STATE);
+  });
+
+  it("falls back to store seaState in replay mode when a non-builtin dataset has no seaState", () => {
+    expect(resolveEffectiveSeaState("replay", simSea, makeDataset())).toBe(simSea);
+    expect(resolveEffectiveSeaState("replay", simSea, null)).toBe(simSea);
+  });
+
+  it("always uses store seaState in simulation, training, and live modes", () => {
+    const ds = makeDataset(datasetSea);
+    expect(resolveEffectiveSeaState("simulation", simSea, ds)).toBe(simSea);
+    expect(resolveEffectiveSeaState("training", simSea, ds)).toBe(simSea);
+    expect(resolveEffectiveSeaState("live", simSea, ds)).toBe(simSea);
   });
 });

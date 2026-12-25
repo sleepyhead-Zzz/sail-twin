@@ -5,7 +5,7 @@ import {
   type PlaybackState,
   type TelemetryDataset,
 } from "@/contracts";
-import { sampleDatasetAtTime } from "@/domain";
+import { trySampleDatasetAtTime } from "@/domain";
 import { telemetryChannel, useAppStore } from "@/store";
 
 /** Ahead of OrbitControls (-1) and every pose consumer (0). Negative keeps auto-rendering on. */
@@ -71,8 +71,9 @@ export function ReplayDriver() {
     stepReplayClock(clock, activeDataset, playback, delta);
     if (!clock.shouldPublish) return;
 
-    sampleDatasetAtTime(activeDataset, clock.localTimeSec, scratchFrameRef.current);
-    telemetryChannel.publishFrame(scratchFrameRef.current);
+    if (trySampleDatasetAtTime(activeDataset, clock.localTimeSec, scratchFrameRef.current)) {
+      telemetryChannel.publishFrame(scratchFrameRef.current);
+    }
   }, DRIVER_PRIORITY);
 
   return null;

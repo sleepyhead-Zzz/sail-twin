@@ -87,6 +87,17 @@ describe("dictionaries", () => {
       expect(Object.keys(zhCN[section]).toSorted()).toEqual([...TELEMETRY_FIELD_KEYS].toSorted());
     }
   });
+
+  it("covers all app modes and collision kinds in both locales", () => {
+    for (const mode of ["replay", "simulation", "training", "live"] as const) {
+      expect(en.mode[mode]).toBeTruthy();
+      expect(zhCN.mode[mode]).toBeTruthy();
+    }
+    for (const kind of ["buoy", "dock", "breakwater", "boundary"] as const) {
+      expect(en.collisionKind[kind]).toBeTruthy();
+      expect(zhCN.collisionKind[kind]).toBeTruthy();
+    }
+  });
 });
 
 describe("resolveInitialLocale", () => {

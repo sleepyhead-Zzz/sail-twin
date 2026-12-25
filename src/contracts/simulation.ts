@@ -1,26 +1,98 @@
+import type { BoatRigDimensions } from "./boat";
 import type { Vec3 } from "./coordinates";
-import type { CanonicalTelemetryFrame } from "./telemetry";
+import type { CanonicalTelemetryFrame, DatasetSeaState } from "./telemetry";
 
-export type AppMode = "replay" | "simulation";
+/** Standard gravitational acceleration in m/s² shared across waves, buoyancy, and Rapier. */
+export const GRAVITY_MPS2 = 9.80665;
+
+export type AppMode = "replay" | "simulation" | "training" | "live";
 export type CameraPreset = "chase" | "stern" | "cockpit" | "overview";
 export type PlaybackSpeed = 0.5 | 1 | 2 | 4;
 export type SeaStatePresetId = "calm" | "moderate" | "fresh" | "storm";
 export type AutopilotMode = "off" | "heading" | "awa";
+export type VesselProfileId = "trainer-7m" | "racer-11m" | "cruiser-13m";
+export type WeatherPresetId = "midday" | "golden" | "squall" | "dusk";
+export type GraphicsQuality = "low" | "medium" | "high";
+export type ReefLevel = 0 | 1 | 2;
+export type PhysicsEngineStatus = "idle" | "loading" | "ready" | "error";
 
 export type WindParams = Pick<CanonicalTelemetryFrame, "trueWindSpeedMps" | "trueWindDirRad">;
 
-export interface SeaStateParams {
-  readonly waveHeightM: number;
-  readonly wavePeriodSec: number;
-  /** Meteorological COMING FROM bearing, clockwise from north in [0, 2π), like trueWindDirRad. */
-  readonly waveDirRad: number;
+/** Deterministic wind gust and oscillating shift modulation layered onto base WindParams. */
+export interface WindVariationParams {
+  /** Peak gust amplitude in m/s (>= 0). Zero disables gusts. */
+  readonly gustAmplitudeMps: number;
+  /** Dominant gust period in seconds (> 0). */
+  readonly gustPeriodSec: number;
+  /** Oscillating direction shift amplitude in rad (>= 0). Zero disables shifts. */
+  readonly shiftAmplitudeRad: number;
+  /** Dominant shift oscillation period in seconds (> 0). */
+  readonly shiftPeriodSec: number;
+  /** Deterministic PRNG seed for gust/shift phases. */
+  readonly seed: number;
 }
+
+export interface WindFieldParams extends WindParams, WindVariationParams {}
+
+export interface CurrentParams {
+  /** Steady ocean current speed in m/s (>= 0). */
+  readonly speedMps: number;
+  /** Set bearing the current flows TOWARD, clockwise from north in [0, 2π) rad. */
+  readonly setDirRad: number;
+}
+
+export type SeaStateParams = DatasetSeaState;
 
 export interface SeaStatePreset {
   readonly id: SeaStatePresetId;
   readonly trueWindSpeedMps: number;
   readonly waveHeightM: number;
   readonly wavePeriodSec: number;
+}
+
+export interface PolarTable {
+  /** True wind speed breakpoints in m/s, strictly ascending. */
+  readonly twsMps: readonly number[];
+  /** True wind angle magnitudes in rad in [0, π], strictly ascending. */
+  readonly twaRad: readonly number[];
+  /** Target boat speed in m/s indexed as speedsMps[twsIndex][twaIndex]. */
+  readonly speedsMps: readonly (readonly number[])[];
+}
+
+export interface StabilityCurveParams {
+  /** Initial metacentric height GM in metres. */
+  readonly gmM: number;
+  /** Maximum hydrostatic righting arm GZ_max in metres. */
+  readonly maxGzM: number;
+  /** Heel angle at which GZ_max occurs (rad), typically ~0.85–1.15 rad. */
+  readonly maxGzAngleRad: number;
+  /** Angle of vanishing stability AVS (rad), typically ~1.85–2.25 rad. */
+  readonly avsRad: number;
+}
+
+export interface VesselProfile {
+  readonly id: VesselProfileId;
+  readonly name: string;
+  readonly dimensions: BoatRigDimensions;
+  /** Principal moments of inertia (pitch, yaw, roll) in kg·m² about the waterline origin. */
+  readonly inertiaDiagonal: Vec3;
+  readonly mainSailAreaM2: number;
+  readonly jibSailAreaM2: number;
+  readonly sailCeHeightM: number;
+  readonly mainCeZM: number;
+  readonly jibCeZM: number;
+  /** Minimum close-hauled no-go angle magnitude in rad. */
+  readonly noGoRad: number;
+  /** Displacement hull speed threshold in m/s where wave-making drag rises steeply. */
+  readonly hullSpeedMps: number;
+  readonly hullDragScale: number;
+  readonly keelAuthorityScale: number;
+  readonly rudderAuthorityScale: number;
+  readonly angularDampingScale: number;
+  readonly stability: StabilityCurveParams;
+  readonly polar: PolarTable;
+  /** Uniform visual scale factor relative to the 11m reference sloop model. */
+  readonly visualScale: number;
 }
 
 export interface AutopilotState {
@@ -49,17 +121,39 @@ export interface PlaybackState {
   readonly speed: PlaybackSpeed;
 }
 
+/** Independent aerodynamic sail fill/luff state driven by actual trim vs apparent wind. */
+export interface SailAerodynamicState {
+  /** Mainsail leeward fill fullness in [-1, 1] (negative = port, positive = starboard). */
+  readonly mainFill: number;
+  /** Mainsail luffing intensity in [0, 1]. */
+  readonly mainLuff: number;
+  /** Jib leeward fill fullness in [-1, 1] (negative = port, positive = starboard). */
+  readonly jibFill: number;
+  /** Jib luffing intensity in [0, 1]. */
+  readonly jibLuff: number;
+}
+
 export interface ForceTorqueResult {
   /** World-frame force in N for Rapier addForce. */
   readonly forceWorld: Vec3;
   /** World-frame torque in N·m for Rapier addTorque. */
   readonly torqueWorld: Vec3;
+  /** Submersion ratio in [0, 1] across buoyancy stations (0 when airborne). */
+  readonly submersionRatio?: number;
+  /** Independent aerodynamic state of mainsail and jib for visual cloth/tell-tales. */
+  readonly sailState?: SailAerodynamicState;
 }
 
 export type SailboatPoseSnapshot = Pick<
   CanonicalTelemetryFrame,
   "x" | "y" | "z" | "headingRad" | "pitchRad" | "rollRad" | "vx" | "vy" | "vz"
->;
+> & {
+  /** Optional world-frame angular velocity in rad/s for smooth replay -> simulation handoff. */
+  readonly angularVelocityWorld?: Vec3;
+  readonly rudderAngleRad?: number;
+  readonly mainSailAngleRad?: number;
+  readonly jibSailAngleRad?: number;
+};
 
 export const SEA_STATE_PRESETS: Readonly<Record<SeaStatePresetId, SeaStatePreset>> = {
   calm: { id: "calm", trueWindSpeedMps: 3.5, waveHeightM: 0.45, wavePeriodSec: 4.5 },
@@ -69,6 +163,17 @@ export const SEA_STATE_PRESETS: Readonly<Record<SeaStatePresetId, SeaStatePreset
 };
 
 export const DEFAULT_WIND_PARAMS: WindParams = { trueWindSpeedMps: 6, trueWindDirRad: Math.PI / 4 };
+export const DEFAULT_WIND_VARIATION: WindVariationParams = {
+  gustAmplitudeMps: 0,
+  gustPeriodSec: 18,
+  shiftAmplitudeRad: 0,
+  shiftPeriodSec: 45,
+  seed: 2026,
+};
+export const DEFAULT_CURRENT_PARAMS: CurrentParams = {
+  speedMps: 0,
+  setDirRad: 0,
+};
 export const DEFAULT_SEA_STATE: SeaStateParams = {
   waveHeightM: 1.25,
   wavePeriodSec: 5.8,
@@ -95,3 +200,18 @@ export const DEFAULT_PLAYBACK_STATE: PlaybackState = {
   isPlaying: false,
   speed: 1,
 };
+
+export function composeWindFieldParams(
+  wind: WindParams,
+  variation: WindVariationParams,
+): WindFieldParams {
+  return {
+    trueWindSpeedMps: wind.trueWindSpeedMps,
+    trueWindDirRad: wind.trueWindDirRad,
+    gustAmplitudeMps: variation.gustAmplitudeMps,
+    gustPeriodSec: variation.gustPeriodSec,
+    shiftAmplitudeRad: variation.shiftAmplitudeRad,
+    shiftPeriodSec: variation.shiftPeriodSec,
+    seed: variation.seed,
+  };
+}

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Quaternion, type Group, type Mesh } from "three";
 import { BOAT_NODE_NAMES } from "@/contracts";
 import { telemetryChannel } from "@/store";
 import { TextureUniform, tileColorTexture } from "../TextureUniform";
+import { useDisposable } from "../useDisposable";
 import { applyBoatPose } from "./boatPose";
 import { createSailGeometry, type RigLayout, type SailPlan } from "./sailGeometry";
 import {
@@ -61,8 +62,7 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
   const forestayPivotRef = useRef<Group>(null);
   const jibSailRef = useRef<Mesh>(null);
   const motionRef = useRef(createMotion());
-  const [sails] = useState(() => createSails(layout));
-  useEffect(() => () => sails.dispose(), [sails]);
+  const sails = useDisposable(() => createSails(layout), [layout]);
 
   useFrame(() => {
     const boatRoot = boatRootRef.current;

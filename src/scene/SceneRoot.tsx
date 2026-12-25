@@ -1,6 +1,6 @@
-import { Suspense } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { Environment } from "@react-three/drei";
-import { Canvas } from "@react-three/fiber";
+import { Canvas, useThree } from "@react-three/fiber";
 import { Bloom, EffectComposer, ToneMapping } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
 import { useTranslation } from "react-i18next";
@@ -21,6 +21,42 @@ import { SkyDome } from "./sky/SkyDome";
 import { SunLight } from "./sky/SunLight";
 import { ENVIRONMENT_INTENSITY, FOG_DENSITY, HDRI_YAW_RAD, HORIZON_COLOR } from "./sky/atmosphere";
 
+/** Subscribes a WebGL canvas to context loss/restore events, calling preventDefault on loss. */
+export function bindWebGLContextHandlers(
+  canvas: EventTarget,
+  onContextLost: () => void,
+  onContextRestored: () => void,
+): () => void {
+  const handleLost = (event: Event) => {
+    event.preventDefault();
+    onContextLost();
+  };
+  const handleRestored = () => {
+    onContextRestored();
+  };
+  canvas.addEventListener("webglcontextlost", handleLost, false);
+  canvas.addEventListener("webglcontextrestored", handleRestored, false);
+  return () => {
+    canvas.removeEventListener("webglcontextlost", handleLost, false);
+    canvas.removeEventListener("webglcontextrestored", handleRestored, false);
+  };
+}
+
+function WebGLContextMonitor({
+  onContextLost,
+  onContextRestored,
+}: {
+  readonly onContextLost: () => void;
+  readonly onContextRestored: () => void;
+}) {
+  const gl = useThree((state) => state.gl);
+  useEffect(
+    () => bindWebGLContextHandlers(gl.domElement, onContextLost, onContextRestored),
+    [gl, onContextLost, onContextRestored],
+  );
+  return null;
+}
+
 function SceneUnavailable() {
   const { t } = useTranslation();
   return (
@@ -32,6 +68,37 @@ function SceneUnavailable() {
       >
         <p className="text-sm font-semibold text-slate-100">{t("scene.unavailableTitle")}</p>
         <p className="mt-2 text-xs leading-relaxed text-slate-300">{t("scene.unavailableBody")}</p>
+      </div>
+    </div>
+  );
+}
+
+function WebGLContextRecoveryOverlay({ onRetry }: { readonly onRetry: () => void }) {
+  const { i18n } = useTranslation();
+  const isZh = i18n.language.toLowerCase().startsWith("zh");
+  return (
+    <div className="pointer-events-auto fixed inset-0 z-20 grid place-items-center bg-slate-950/80 p-6 backdrop-blur-md">
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="webgl-context-lost"
+        className="max-w-sm rounded-xl border border-amber-400/30 bg-slate-900/85 px-6 py-5 text-center shadow-2xl"
+      >
+        <p className="text-sm font-semibold text-amber-300">
+          {isZh ? "WebGL 图形上下文已中断" : "WebGL context lost"}
+        </p>
+        <p className="mt-2 text-xs leading-relaxed text-slate-300">
+          {isZh
+            ? "正在等待浏览器自动恢复 3D 视图。若长时间未恢复，可点击下方按钮重新初始化渲染器。"
+            : "Waiting for the browser to restore the 3D view automatically. If it does not resume shortly, reload the renderer below."}
+        </p>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="mt-4 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-4 py-1.5 text-xs font-medium text-cyan-200 transition hover:bg-cyan-500/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+        >
+          {isZh ? "重新加载 3D 视图" : "Reload 3D view"}
+        </button>
       </div>
     </div>
   );
@@ -59,15 +126,29 @@ function SkyLight() {
 
 export function SceneRoot() {
   useKeyboardHelm();
+  const [contextLost, setContextLost] = useState(false);
+  const [recoveryKey, setRecoveryKey] = useState(0);
+  const handleContextLost = useCallback(() => setContextLost(true), []);
+  const handleContextRestored = useCallback(() => setContextLost(false), []);
+  const handleRetry = useCallback(() => {
+    setContextLost(false);
+    setRecoveryKey((n) => n + 1);
+  }, []);
+
   return (
     <div className="fixed inset-0">
       <ErrorBoundary fallback={<SceneUnavailable />}>
         <Canvas
+          key={recoveryKey}
           shadows
           dpr={[1, 2]}
-          gl={{ antialias: true, toneMapping: NoToneMapping }}
+          gl={{ antialias: false, toneMapping: NoToneMapping }}
           camera={{ fov: 45, near: 0.2, far: 1500, position: [14, 7, 16] }}
         >
+          <WebGLContextMonitor
+            onContextLost={handleContextLost}
+            onContextRestored={handleContextRestored}
+          />
           <fogExp2 attach="fog" args={[HORIZON_COLOR, FOG_DENSITY]} />
           <hemisphereLight args={["#cfe6f7", "#1c5166", 0.2]} />
           <SunLight />
@@ -97,6 +178,7 @@ export function SceneRoot() {
           </EffectComposer>
         </Canvas>
       </ErrorBoundary>
+      {contextLost && <WebGLContextRecoveryOverlay onRetry={handleRetry} />}
     </div>
   );
 }

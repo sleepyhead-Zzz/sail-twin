@@ -16,7 +16,7 @@ import {
 } from "@/contracts";
 import { useAppStore } from "@/store";
 import { formatBearing, formatClock, formatKnots, formatSignedDeg } from "../format";
-import { loadImported } from "../recording";
+import { attachDatasetSeaState, loadImported } from "../recording";
 import { FOCUS_RING } from "./controls";
 
 const PREVIEW_ROWS = 5;
@@ -448,7 +448,7 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
             disabled={dataset === null}
             onClick={() => {
               if (!dataset) return;
-              loadImported(dataset);
+              loadImported(attachDatasetSeaState(dataset, seaState));
               onClose();
             }}
             className={`h-9 cursor-pointer rounded-lg bg-slate-100 px-4 text-xs font-semibold whitespace-nowrap text-slate-950 transition-colors hover:bg-white disabled:cursor-default disabled:opacity-40 ${FOCUS_RING}`}

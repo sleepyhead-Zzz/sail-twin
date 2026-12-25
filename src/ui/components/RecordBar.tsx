@@ -1,16 +1,25 @@
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { recordingBuffer, telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { formatDuration } from "../format";
-import { downloadRecording, finishRecording, replayRecording, startRecording } from "../recording";
+import {
+  downloadRecording,
+  ensureRecordingAutoStopSync,
+  finishRecording,
+  replayRecording,
+  startRecording,
+  syncRecordingAutoStop,
+} from "../recording";
 import { FOCUS_RING, ViewportControls } from "./controls";
 
 function LiveTake() {
   const { t } = useTranslation();
   // The buffer is not reactive; the throttled telemetry tick re-reads it.
   useThrottledTelemetry(telemetryChannel, 12);
+  const full = recordingBuffer.isCapacityReached();
   return (
     <>
-      <span className="size-2 shrink-0 rounded-full bg-red-500" />
+      <span className={`size-2 shrink-0 rounded-full ${full ? "bg-amber-400" : "bg-red-500"}`} />
       {t(recordingBuffer.isRecording() ? "record.recording" : "record.full", {
         duration: formatDuration(recordingBuffer.getDurationSec()),
         frames: recordingBuffer.getCount(),
@@ -19,12 +28,19 @@ function LiveTake() {
   );
 }
 
-const ACTION_BUTTON = `h-8 cursor-pointer rounded-lg px-3 text-xs font-medium whitespace-nowrap transition-colors ${FOCUS_RING}`;
+const ACTION_BUTTON = `h-8 cursor-pointer rounded-lg px-3 text-xs font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`;
 
 export function RecordBar() {
   const { t } = useTranslation();
   const isRecording = useAppStore((state) => state.isRecording);
   const recorded = useAppStore((state) => state.recordedDataset);
+  const hasRecordedFrames = recorded !== null && recorded.frames.length > 0;
+  const reachedCap = !isRecording && recorded !== null && recordingBuffer.isCapacityReached();
+
+  useEffect(() => {
+    ensureRecordingAutoStopSync();
+    syncRecordingAutoStop();
+  }, [isRecording, recorded]);
 
   return (
     <div
@@ -51,15 +67,18 @@ export function RecordBar() {
         </button>
         <span
           data-testid="rec-status"
-          className="flex min-w-0 flex-1 items-center gap-2 font-mono text-xs whitespace-nowrap text-slate-300"
+          className="flex min-w-0 flex-1 items-center gap-2 font-mono text-xs tabular-nums whitespace-nowrap text-slate-300"
         >
           {isRecording ? (
             <LiveTake />
           ) : recorded ? (
-            t("record.recorded", {
-              duration: formatDuration(recorded.meta.durationSec),
-              frames: recorded.meta.frameCount,
-            })
+            <>
+              {reachedCap && <span className="size-2 shrink-0 rounded-full bg-amber-400" />}
+              {t(reachedCap ? "record.full" : "record.recorded", {
+                duration: formatDuration(recorded.meta.durationSec),
+                frames: recorded.meta.frameCount,
+              })}
+            </>
           ) : (
             t("record.ready")
           )}
@@ -69,6 +88,7 @@ export function RecordBar() {
             <button
               type="button"
               data-testid="btn-export-json"
+              disabled={!hasRecordedFrames}
               onClick={() => downloadRecording(recorded)}
               className={`${ACTION_BUTTON} text-slate-300 hover:bg-white/5 hover:text-slate-50`}
             >
@@ -77,6 +97,7 @@ export function RecordBar() {
             <button
               type="button"
               data-testid="btn-replay-recorded"
+              disabled={!hasRecordedFrames}
               onClick={() => replayRecording(recorded)}
               className={`${ACTION_BUTTON} bg-white/15 text-slate-50 hover:bg-white/20`}
             >

@@ -3,6 +3,8 @@ import {
   BOAT_RIG_DIMENSIONS,
   DEFAULT_CONTROL_INPUTS,
   DEFAULT_SEA_STATE,
+  DEG_TO_RAD,
+  GRAVITY_MPS2,
   MAX_RUDDER_RAD,
   type AutopilotState,
   type Vec3,
@@ -12,11 +14,13 @@ import {
   BOAT_INERTIA_DIAGONAL,
   computeAutopilotRudder,
   computeVmgMps,
+  createAutopilotController,
   createSailboatPhysicsModel,
   createWaveFieldSampler,
   createWindModel,
   normalizeAngle2Pi,
   shortestAngleDelta,
+  type AutopilotController,
   type HullState,
 } from "../index";
 
@@ -69,12 +73,15 @@ function simulateAutopilot(
   steps: number,
   wind: WindParams,
   autopilot: AutopilotState,
+  controller?: AutopilotController,
 ): HullState {
   const model = createSailboatPhysicsModel();
   const momentum = { x: 0, y: 0, z: 0 };
   let s = initial;
   for (let i = 0; i < steps; i++) {
-    const rudderAngleRad = computeAutopilotRudder(s, wind, autopilot);
+    const rudderAngleRad = controller
+      ? controller.computeRudder(s, wind, autopilot, dt)
+      : computeAutopilotRudder(s, wind, autopilot);
     const { forceWorld: f, torqueWorld: t } = model.computeForces(
       s,
       wind,
@@ -83,7 +90,7 @@ function simulateAutopilot(
       waves,
     );
     const vx = s.vx + (dt * f.x) / mass;
-    const vy = s.vy + dt * (f.y / mass - 9.81);
+    const vy = s.vy + dt * (f.y / mass - GRAVITY_MPS2);
     const vz = s.vz + (dt * f.z) / mass;
     momentum.x += dt * t.x;
     momentum.y += dt * t.y;
@@ -232,6 +239,69 @@ describe("autopilot rudder controller", () => {
     expect(computeAutopilotRudder(rest, widerPortDownwind, { mode: "awa", targetRad: 2.6 })).toBe(
       MAX_RUDDER_RAD,
     );
+  });
+
+  it("eliminates steady-state upwind heading error (< 1 deg within 15s) using PID integral with anti-windup", () => {
+    const northWind: WindParams = { trueWindSpeedMps: 10, trueWindDirRad: 0 };
+    const targetHeading = 50 * DEG_TO_RAD;
+    const start: HullState = {
+      ...rest,
+      headingRad: targetHeading,
+      vx: 3 * Math.sin(targetHeading),
+      vz: -3 * Math.cos(targetHeading),
+    };
+
+    const pdFinal = simulateAutopilot(start, 900, northWind, {
+      mode: "heading",
+      targetRad: targetHeading,
+    });
+    const pid = createAutopilotController();
+    const pidFinal = simulateAutopilot(
+      start,
+      900,
+      northWind,
+      { mode: "heading", targetRad: targetHeading },
+      pid,
+    );
+
+    const pdError = Math.abs(shortestAngleDelta(pdFinal.headingRad, targetHeading));
+    const pidError = Math.abs(shortestAngleDelta(pidFinal.headingRad, targetHeading));
+    expect(pidError).toBeLessThan(1 * DEG_TO_RAD);
+    expect(pidError).toBeLessThan(pdError);
+  });
+
+  it("prevents integral windup under saturation and resets cleanly on mode change or large target jump", () => {
+    const pid = createAutopilotController();
+    const state = { ...rest, headingRad: 0 };
+    // Saturated error (+90°): integral must not wind up while rudder is clamped at MAX_RUDDER_RAD.
+    for (let i = 0; i < 300; i++) {
+      const cmd = pid.computeRudder(
+        state,
+        beamWind,
+        { mode: "heading", targetRad: Math.PI / 2 },
+        dt,
+      );
+      expect(cmd).toBe(MAX_RUDDER_RAD);
+    }
+    expect(pid.getIntegral()).toBe(0);
+
+    // Small error accumulates integral smoothly.
+    for (let i = 0; i < 60; i++) {
+      pid.computeRudder(state, beamWind, { mode: "heading", targetRad: 0.08 }, dt);
+    }
+    expect(pid.getIntegral()).toBeGreaterThan(0.05);
+
+    // Large target jump (> 0.35 rad) resets integral before recomputing.
+    pid.computeRudder(state, beamWind, { mode: "heading", targetRad: 1.5 }, dt);
+    expect(pid.getIntegral()).toBe(0);
+
+    // Disengaging resets integral.
+    for (let i = 0; i < 30; i++) {
+      pid.computeRudder(state, beamWind, { mode: "heading", targetRad: 0.06 }, dt);
+    }
+    expect(pid.getIntegral()).toBeGreaterThan(0);
+    expect(pid.computeRudder(state, beamWind, { mode: "off", targetRad: 0.06 }, dt)).toBe(0);
+    expect(pid.getIntegral()).toBe(0);
   });
 });
 

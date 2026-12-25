@@ -1,10 +1,22 @@
-import { act, createRoot, extend } from "@react-three/fiber";
 import { createElement } from "react";
+import { act, createRoot, extend } from "@react-three/fiber";
+import { Euler, Group, Mesh, Object3D, type WebGLRenderer } from "three";
+import {
+  DEFAULT_COURSE_SPEC,
+  MAX_RUDDER_RAD,
+  createNeutralTelemetryFrame,
+  type CollisionEvent,
+  type Vec3,
+} from "@/contracts";
+import { getVesselProfile } from "@/domain";
+import { collisionChannel, recordingBuffer, telemetryChannel, useAppStore } from "@/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Euler, Object3D, type WebGLRenderer } from "three";
-import { createNeutralTelemetryFrame, MAX_RUDDER_RAD } from "@/contracts";
-import { recordingBuffer, telemetryChannel, useAppStore } from "@/store";
-import { createPoseReader, handoffPose, PhysicsRig } from "../physics/PhysicsRig";
+import {
+  PhysicsRig,
+  createPoseReader,
+  estimateAngularVelocityFromHistory,
+  handoffPose,
+} from "../physics/PhysicsRig";
 import { handleHelmKeyDown, nextRudderAngle } from "../physics/useKeyboardHelm";
 
 const initialState = useAppStore.getInitialState();
@@ -13,11 +25,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
   useAppStore.setState(initialState, true);
   telemetryChannel.reset();
+  collisionChannel.reset();
   recordingBuffer.clear();
 });
 
 describe("replay handoff", () => {
-  it("preserves an off-origin pose, a western heading and world velocity through YXZ", () => {
+  it("preserves an off-origin pose, a western heading, angular velocity and world velocity through YXZ", () => {
     const source = createNeutralTelemetryFrame({
       x: 175.5,
       y: -0.35,
@@ -29,11 +42,18 @@ describe("replay handoff", () => {
       vy: 0.35,
       vz: -4,
     });
-    const { translation, rotation, linvel } = handoffPose(source);
+    const angvel = { x: 0.05, y: -0.22, z: 0.11 };
+    const {
+      translation,
+      rotation,
+      linvel,
+      angvel: outAngvel,
+    } = handoffPose({ ...source, angularVelocityWorld: angvel });
     const angles = new Euler().setFromQuaternion(rotation, "YXZ");
     expect(angles.x).toBeCloseTo(source.pitchRad, 10);
     expect(angles.y).toBeCloseTo(2 * Math.PI - source.headingRad, 10);
     expect(angles.z).toBeCloseTo(-source.rollRad, 10);
+    expect(outAngvel).toEqual(angvel);
 
     const frame = createNeutralTelemetryFrame();
     const readPose = createPoseReader();
@@ -52,9 +72,28 @@ describe("replay handoff", () => {
       expect(frame[key]).toBeCloseTo(source[key], 10);
     }
   });
+
+  it("estimates world-frame angular velocity from consecutive replay history frames", () => {
+    const dt = 0.05;
+    const yawRateRadPerSec = 0.4; // Turning starboard (+heading => -Y world rotation)
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({ timestampSec: 10, headingRad: 0.5 }),
+    );
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({
+        timestampSec: 10 + dt,
+        headingRad: 0.5 + yawRateRadPerSec * dt,
+      }),
+    );
+
+    const estimated = estimateAngularVelocityFromHistory(telemetryChannel);
+    expect(estimated.y).toBeCloseTo(-yawRateRadPerSec, 2);
+    expect(Math.abs(estimated.x)).toBeLessThan(1e-3);
+    expect(Math.abs(estimated.z)).toBeLessThan(1e-3);
+  });
 });
 
-describe("simulation start", () => {
+describe("simulation start and Rapier 3D world", () => {
   const replayFrame = createNeutralTelemetryFrame({
     timestampSec: 42,
     x: 175.5,
@@ -64,10 +103,10 @@ describe("simulation start", () => {
     vz: -4,
   });
 
-  /** Mounts the real rig and Rapier on a canvas that never draws. */
+  /** Mounts the real lazy PhysicsRig and Rapier on a canvas that never draws. */
   async function mountRig() {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    extend({ Object3D });
+    extend({ Object3D, Group, Mesh });
     const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
     const root = createRoot(canvas as unknown as HTMLCanvasElement);
     await root.configure({
@@ -76,10 +115,15 @@ describe("simulation start", () => {
       gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
     });
     const store = await act(async () => root.render(createElement(PhysicsRig)));
-    const isLoaded = () => store.getState().scene.children.length > 0;
+    const vesselObject = () => store.getState().scene.getObjectByName("physics-vessel");
+    const buoyObject = (id: string) => store.getState().scene.getObjectByName(`physics-buoy-${id}`);
+    const isLoaded = () => vesselObject() !== undefined;
     return {
       isLoaded,
-      hullPosition: () => store.getState().scene.children[0]!.position.toArray(),
+      sceneChildCount: () => store.getState().scene.children.length,
+      vesselObject,
+      buoyObject,
+      hullPosition: () => vesselObject()!.position.toArray(),
       async load() {
         while (!isLoaded()) await act(() => new Promise<void>((done) => setTimeout(done, 10)));
       },
@@ -88,15 +132,37 @@ describe("simulation start", () => {
     };
   }
 
-  // Must stay first: the Rapier module is cached once loaded, and later mounts never suspend.
-  it("honors a reset requested before Rapier has loaded", async () => {
+  // Must stay first: verifies replay/live modes never mount PhysicsWorld or download Rapier.
+  it("lazy shell does not mount PhysicsWorld in replay or live mode", async () => {
+    useAppStore.getState().setMode("replay");
+    const rig = await mountRig();
+    await act(() => new Promise<void>((done) => setTimeout(done, 30)));
+    expect(rig.isLoaded()).toBe(false);
+    expect(rig.sceneChildCount()).toBe(0);
+    expect(useAppStore.getState().physicsEngineStatus).toBe("idle");
+
+    await rig.advance(0.1);
+    expect(rig.isLoaded()).toBe(false);
+    expect(telemetryChannel.size).toBe(0);
+
+    await act(async () => useAppStore.getState().setMode("live"));
+    await act(() => new Promise<void>((done) => setTimeout(done, 20)));
+    expect(rig.isLoaded()).toBe(false);
+    expect(useAppStore.getState().physicsEngineStatus).toBe("idle");
+    await rig.unmount();
+  });
+
+  // Must stay first simulation test: Rapier is cached once loaded, and later mounts resolve fast.
+  it("honors a reset requested before Rapier has loaded and transitions status to ready", async () => {
     telemetryChannel.publishFrame(replayFrame);
     useAppStore.getState().setMode("simulation");
     const rig = await mountRig();
     expect(rig.isLoaded()).toBe(false);
+    expect(useAppStore.getState().physicsEngineStatus).toBe("loading");
     useAppStore.getState().requestSimReset();
     await rig.load();
 
+    expect(useAppStore.getState().physicsEngineStatus).toBe("ready");
     const { timestampSec, x, y, z, headingRad, pitchRad, rollRad, vx, vy, vz } =
       telemetryChannel.getLiveFrame();
     for (const value of [timestampSec, x, y, z, headingRad, pitchRad, rollRad, vx, vy, vz])
@@ -109,9 +175,31 @@ describe("simulation start", () => {
     await rig.unmount();
   });
 
-  it("continues from the replay pose when the last reset predates the switch", async () => {
+  it("continues from the replay pose with smooth rudder and angular velocity handoff", async () => {
     useAppStore.getState().requestSimReset();
-    telemetryChannel.publishFrame(replayFrame);
+    const dt = 0.05;
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({
+        timestampSec: 42 - dt,
+        x: 175.6,
+        z: -319.8,
+        headingRad: 5.81,
+        vx: -2.5,
+        vz: -4,
+        rudderAngleRad: 0.22,
+      }),
+    );
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({
+        timestampSec: 42,
+        x: 175.5,
+        z: -320,
+        headingRad: 5.83,
+        vx: -2.5,
+        vz: -4,
+        rudderAngleRad: 0.24,
+      }),
+    );
     useAppStore.getState().setMode("simulation");
     const rig = await mountRig();
     await rig.load();
@@ -121,6 +209,9 @@ describe("simulation start", () => {
     expect(live.timestampSec).toBeCloseTo(42 + 1 / 60, 10);
     expect(Math.hypot(live.x - replayFrame.x, live.z - replayFrame.z)).toBeLessThan(0.2);
     expect(live.headingRad).toBeCloseTo(replayFrame.headingRad, 1);
+    // Rudder preserves the live replay deflection rather than snapping to zero.
+    expect(live.rudderAngleRad).toBeCloseTo(0.24, 5);
+    expect(useAppStore.getState().controls.rudderAngleRad).toBeCloseTo(0.24, 5);
     await rig.unmount();
   });
 
@@ -136,7 +227,7 @@ describe("simulation start", () => {
     await rig.unmount();
   });
 
-  it("neither steps nor publishes in replay mode", async () => {
+  it("unmounts PhysicsWorld and neither steps nor publishes when returning to replay mode", async () => {
     telemetryChannel.publishFrame(replayFrame);
     useAppStore.getState().setMode("simulation");
     const rig = await mountRig();
@@ -147,13 +238,13 @@ describe("simulation start", () => {
     expect(sailed).not.toEqual(start);
 
     await act(async () => useAppStore.getState().setMode("replay"));
+    expect(rig.isLoaded()).toBe(false);
+    expect(useAppStore.getState().physicsEngineStatus).toBe("idle");
     telemetryChannel.reset();
     telemetryChannel.publishFrame(replayFrame);
     for (const timeSec of [0.2, 0.3, 0.4]) await rig.advance(timeSec);
     expect(telemetryChannel.size).toBe(1);
     expect(telemetryChannel.getLiveFrame()).toEqual(replayFrame);
-    // Gravity alone would move an unpaused body, even with every load and publish skipped.
-    expect(rig.hullPosition()).toEqual(sailed);
     await rig.unmount();
   });
 
@@ -179,7 +270,7 @@ describe("simulation start", () => {
     await rig.unmount();
   });
 
-  it("drives rudder smoothly via autopilot without mutating store controls", async () => {
+  it("drives rudder smoothly via PID autopilot without mutating store controls", async () => {
     const sailingFrame = createNeutralTelemetryFrame({
       timestampSec: 10,
       headingRad: 0,
@@ -222,28 +313,148 @@ describe("simulation start", () => {
     expect(telemetryChannel.getLiveFrame().rudderAngleRad).toBeCloseTo(-0.18, 10);
     await rig.unmount();
   });
+
+  it("displaces a tethered course buoy > 0.5m on boat collision and records kind 'buoy' in collisionChannel", async () => {
+    const targetMark = DEFAULT_COURSE_SPEC.marks[0]!;
+    // Spawn directly south of the windward mark, sailing straight north into it at 6 m/s.
+    const collisionStart = createNeutralTelemetryFrame({
+      timestampSec: 5,
+      x: targetMark.anchorX + 0.35,
+      y: 0,
+      z: targetMark.anchorZ + 7.5,
+      headingRad: 0,
+      vx: 0,
+      vy: 0,
+      vz: -6.0,
+      trueWindSpeedMps: 6,
+      trueWindDirRad: Math.PI / 2,
+    });
+    telemetryChannel.publishFrame(collisionStart);
+    useAppStore.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
+    useAppStore.getState().enterSimulation({
+      mode: "simulation",
+      handoffPose: collisionStart,
+    });
+
+    const rig = await mountRig();
+    await rig.load();
+
+    const buoy = rig.buoyObject(targetMark.id);
+    expect(buoy).toBeDefined();
+
+    let maxDisplacementM = 0;
+    let maxTiltMag = 0;
+    for (let step = 1; step <= 110; step++) {
+      await rig.advance(step / 60);
+      const dx = buoy!.position.x - targetMark.anchorX;
+      const dz = buoy!.position.z - targetMark.anchorZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist > maxDisplacementM) maxDisplacementM = dist;
+      const tilt = Math.hypot(buoy!.quaternion.x, buoy!.quaternion.z);
+      if (tilt > maxTiltMag) maxTiltMag = tilt;
+    }
+
+    expect(maxDisplacementM).toBeGreaterThan(0.5);
+    expect(maxTiltMag).toBeGreaterThan(0.05);
+
+    const events: CollisionEvent[] = [];
+    collisionChannel.peek((ev) => events.push({ ...ev }));
+    expect(events.length).toBeGreaterThanOrEqual(1);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: "buoy",
+        targetId: targetMark.id,
+      }),
+    );
+    const buoyHit = events.find((e) => e.kind === "buoy" && e.targetId === targetMark.id)!;
+    expect(buoyHit.impactSpeedMps).toBeGreaterThan(0.5);
+
+    // Advance further after the boat passes; the mooring tether must keep the buoy bounded and pull back.
+    for (let step = 111; step <= 260; step++) {
+      await rig.advance(step / 60);
+    }
+    const settledDist = Math.hypot(
+      buoy!.position.x - targetMark.anchorX,
+      buoy!.position.z - targetMark.anchorZ,
+    );
+    expect(settledDist).toBeLessThan(maxDisplacementM);
+    await rig.unmount();
+  });
+
+  it("updates Rapier rigid-body mass and principal inertia dynamically when VesselProfile changes", async () => {
+    telemetryChannel.publishFrame(replayFrame);
+    useAppStore.getState().enterSimulation({ mode: "training", handoffPose: null });
+
+    const rig = await mountRig();
+    await rig.load();
+
+    const readMassProps = () => {
+      const vessel = rig.vesselObject()!;
+      const getter = vessel.userData.getMassProperties as
+        | (() => { mass: number; inertia: Vec3 })
+        | undefined;
+      expect(getter).toBeTypeOf("function");
+      return getter!();
+    };
+
+    const racer = getVesselProfile("racer-11m");
+    const racerProps = readMassProps();
+    expect(racerProps.mass).toBeCloseTo(racer.dimensions.displacementKg, 1);
+    expect(racerProps.inertia.x).toBeCloseTo(racer.inertiaDiagonal.x, 0);
+    expect(racerProps.inertia.y).toBeCloseTo(racer.inertiaDiagonal.y, 0);
+    expect(racerProps.inertia.z).toBeCloseTo(racer.inertiaDiagonal.z, 0);
+
+    await act(async () => useAppStore.getState().setVesselProfileId("trainer-7m"));
+    const trainer = getVesselProfile("trainer-7m");
+    const trainerProps = readMassProps();
+    expect(trainerProps.mass).toBeCloseTo(trainer.dimensions.displacementKg, 1);
+    expect(trainerProps.inertia.x).toBeCloseTo(trainer.inertiaDiagonal.x, 0);
+    expect(trainerProps.inertia.y).toBeCloseTo(trainer.inertiaDiagonal.y, 0);
+    expect(trainerProps.inertia.z).toBeCloseTo(trainer.inertiaDiagonal.z, 0);
+
+    await act(async () => useAppStore.getState().setVesselProfileId("cruiser-13m"));
+    const cruiser = getVesselProfile("cruiser-13m");
+    const cruiserProps = readMassProps();
+    expect(cruiserProps.mass).toBeCloseTo(cruiser.dimensions.displacementKg, 1);
+    expect(cruiserProps.inertia.x).toBeCloseTo(cruiser.inertiaDiagonal.x, 0);
+    expect(cruiserProps.inertia.y).toBeCloseTo(cruiser.inertiaDiagonal.y, 0);
+    expect(cruiserProps.inertia.z).toBeCloseTo(cruiser.inertiaDiagonal.z, 0);
+    expect(cruiserProps.mass).toBeGreaterThan(racerProps.mass);
+    expect(racerProps.mass).toBeGreaterThan(trainerProps.mass);
+
+    await rig.unmount();
+  });
 });
 
 describe("keyboard helm", () => {
-  it.each(["a", "A", "ArrowLeft"])("steers port with %s", (key) => {
+  it.each(["a", "A", "ArrowLeft"])("steers port with %s in simulation and training", (key) => {
     expect(nextRudderAngle("simulation", key, 0, null)).toBe(-Math.PI / 72);
+    expect(nextRudderAngle("training", key, 0, null)).toBe(-Math.PI / 72);
     expect(nextRudderAngle("simulation", key, -MAX_RUDDER_RAD + 0.01, null)).toBe(-MAX_RUDDER_RAD);
   });
-  it.each(["d", "D", "ArrowRight"])("steers starboard with %s", (key) => {
-    expect(nextRudderAngle("simulation", key, 0, null)).toBe(Math.PI / 72);
-    expect(nextRudderAngle("simulation", key, MAX_RUDDER_RAD - 0.01, null)).toBe(MAX_RUDDER_RAD);
-  });
+  it.each(["d", "D", "ArrowRight"])(
+    "steers starboard with %s in simulation and training",
+    (key) => {
+      expect(nextRudderAngle("simulation", key, 0, null)).toBe(Math.PI / 72);
+      expect(nextRudderAngle("training", key, 0, null)).toBe(Math.PI / 72);
+      expect(nextRudderAngle("simulation", key, MAX_RUDDER_RAD - 0.01, null)).toBe(MAX_RUDDER_RAD);
+    },
+  );
   it("centers on Space and ignores unrelated keys", () => {
     expect(nextRudderAngle("simulation", " ", 0.35, null)).toBe(0);
     expect(nextRudderAngle("simulation", "w", 0.35, null)).toBeNull();
   });
-  it.each(["a", "d", "ArrowLeft", "ArrowRight", " "])("leaves %s to replay and editors", (key) => {
-    expect(nextRudderAngle("replay", key, 0.1, null)).toBeNull();
-    for (const tagName of ["INPUT", "TEXTAREA", "SELECT", "DIV"]) {
-      const target = { tagName, isContentEditable: tagName === "DIV", role: null };
-      expect(nextRudderAngle("simulation", key, 0.1, target)).toBeNull();
-    }
-  });
+  it.each(["a", "d", "ArrowLeft", "ArrowRight", " "])(
+    "leaves %s to replay, live, and editors",
+    (key) => {
+      expect(nextRudderAngle("replay", key, 0.1, null)).toBeNull();
+      expect(nextRudderAngle("live", key, 0.1, null)).toBeNull();
+      for (const tagName of ["INPUT", "TEXTAREA", "SELECT", "DIV"]) {
+        const target = { tagName, isContentEditable: tagName === "DIV", role: null };
+        expect(nextRudderAngle("simulation", key, 0.1, target)).toBeNull();
+      }
+    },
+  );
 
   describe("keydown handling", () => {
     class FakeElement {

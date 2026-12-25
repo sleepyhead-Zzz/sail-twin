@@ -18,11 +18,16 @@ import {
   DEG_TO_RAD,
   KNOTS_TO_MPS,
   SEA_STATE_PRESETS,
+  createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
+  type TelemetryDataset,
 } from "@/contracts";
+import { createBuiltinTrackGenerator } from "@/adapters";
 import { deriveSeaStateFromWind } from "@/domain";
-import { telemetryChannel, useAppStore } from "@/store";
+import { collisionChannel, telemetryChannel, useAppStore } from "@/store";
 import { HudRoot } from "../HudRoot";
+import { DatasetSourceBadge } from "../components/ModeSwitchBar";
+import { RecordBar } from "../components/RecordBar";
 import {
   SimControlPanel,
   applyManualRudder,
@@ -32,6 +37,7 @@ import {
   nudgeAutopilotTarget,
   selectAutopilotMode,
   setWindWaveCoupledWithSync,
+  toggleWindVariation,
   updateWindWithCoupling,
 } from "../components/SimControlPanel";
 import { TelemetryHud, formatVmgReadout } from "../components/TelemetryHud";
@@ -45,6 +51,7 @@ function renderHtml(element: ReturnType<typeof createElement>): string {
 beforeEach(async () => {
   useAppStore.setState(useAppStore.getInitialState(), true);
   telemetryChannel.reset();
+  collisionChannel.reset();
   await i18next.changeLanguage("en");
 });
 
@@ -362,5 +369,254 @@ describe("ViewportControls and HudRoot header toggles", () => {
     await i18next.changeLanguage("zh-CN");
     const zhHtml = renderHtml(createElement(HudRoot));
     expect(zhHtml).toContain('aria-label="静音海洋音效"');
+  });
+
+  it("renders non-blocking physics loading and error pills in simulation mode", async () => {
+    // Hidden in replay mode even if status is set.
+    useAppStore.getState().setPhysicsEngineStatus("loading");
+    expect(renderHtml(createElement(HudRoot))).not.toContain('data-testid="physics-status-pill"');
+
+    // Shown in simulation mode while loading.
+    useAppStore.getState().enterSimulation({ mode: "simulation" });
+    const loadingHtml = renderHtml(createElement(HudRoot));
+    expect(loadingHtml).toContain('data-testid="physics-status-pill"');
+    expect(loadingHtml).toContain('data-status="loading"');
+    expect(loadingHtml).toContain("Loading physics engine");
+
+    await i18next.changeLanguage("zh-CN");
+    expect(renderHtml(createElement(HudRoot))).toContain("正在加载物理引擎");
+    await i18next.changeLanguage("en");
+
+    // Shown with recovery action on error.
+    useAppStore.getState().setPhysicsEngineStatus("error");
+    const errorHtml = renderHtml(createElement(HudRoot));
+    expect(errorHtml).toContain('data-testid="physics-status-pill"');
+    expect(errorHtml).toContain('data-status="error"');
+    expect(errorHtml).toContain('data-testid="btn-physics-return-replay"');
+
+    // Hidden once ready.
+    useAppStore.getState().setPhysicsEngineStatus("ready");
+    expect(renderHtml(createElement(HudRoot))).not.toContain('data-testid="physics-status-pill"');
+  });
+
+  it("renders a dataset switcher dropdown when multiple datasets are registered", () => {
+    const builtin = createBuiltinTrackGenerator().generate();
+    const imported: TelemetryDataset = {
+      ...builtin,
+      meta: { ...builtin.meta, id: "import-csv-1", name: "regatta.csv", source: "imported-csv" },
+    };
+    const recorded: TelemetryDataset = {
+      ...builtin,
+      meta: { ...builtin.meta, id: "recorded-1", name: "Recorded simulation", source: "recorded" },
+    };
+
+    useAppStore.getState().setActiveDataset(builtin);
+    const singleHtml = renderHtml(createElement(DatasetSourceBadge));
+    expect(singleHtml).toContain('data-testid="dataset-source-badge"');
+    expect(singleHtml).not.toContain('data-testid="dataset-switcher"');
+
+    useAppStore.getState().registerDataset(recorded);
+    useAppStore.getState().setActiveDataset(imported);
+    const multiHtml = renderHtml(createElement(DatasetSourceBadge));
+    expect(multiHtml).toContain('data-testid="dataset-source-badge"');
+    expect(multiHtml).toContain('data-source="imported-csv"');
+    expect(multiHtml).toContain('data-testid="dataset-switcher"');
+    expect(multiHtml).toContain(`value="${builtin.meta.id}"`);
+    expect(multiHtml).toContain(`value="${recorded.meta.id}"`);
+    expect(multiHtml).toContain(`value="${imported.meta.id}"`);
+    expect(multiHtml).toContain("regatta.csv");
+  });
+});
+
+describe("TelemetryHud replay seaState, VMG DerivedBadge, and collision indicator", () => {
+  function makeDataset(overrides: Partial<TelemetryDataset> = {}): TelemetryDataset {
+    const frame = createNeutralTelemetryFrame({
+      headingRad: 30 * DEG_TO_RAD,
+      trueWindDirRad: 0,
+      vx: 0,
+      vz: -4 * KNOTS_TO_MPS,
+    });
+    return {
+      meta: {
+        id: "test-ds",
+        name: "Test Track",
+        source: "imported-csv",
+        durationSec: 10,
+        frameCount: 1,
+        originGeo: null,
+      },
+      fieldProvenance: createDefaultFieldProvenance("measured"),
+      frames: [frame],
+      ...overrides,
+    };
+  }
+
+  it("displays active dataset DatasetSeaState in replay mode instead of sim store seaState", () => {
+    useAppStore.getState().setSeaState({
+      waveHeightM: 3.3,
+      wavePeriodSec: 7.6,
+      waveDirRad: 15 * DEG_TO_RAD,
+    });
+    const dataset = makeDataset({
+      seaState: {
+        waveHeightM: 0.65,
+        wavePeriodSec: 4.9,
+        waveDirRad: 210 * DEG_TO_RAD,
+      },
+    });
+    useAppStore.getState().setActiveDataset(dataset);
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({
+        headingRad: 30 * DEG_TO_RAD,
+        waveHeightM: 0.12,
+      }),
+    );
+
+    const replayHtml = renderHtml(createElement(TelemetryHud));
+    // waveDeg = 210 - 30 = 180
+    expect(replayHtml).toContain('transform="rotate(180)"');
+    expect(replayHtml).toContain("0.65");
+    expect(replayHtml).toContain("210°");
+    expect(replayHtml).toContain("4.9 s");
+    expect(replayHtml).not.toContain("3.30");
+    expect(replayHtml).not.toContain("7.6 s");
+
+    // In simulation mode, the HUD switches back to the sim store seaState.
+    useAppStore.getState().enterSimulation({ mode: "simulation" });
+    const simHtml = renderHtml(createElement(TelemetryHud));
+    // waveDeg = 15 - 30 = -15
+    expect(simHtml).toContain('transform="rotate(-15)"');
+    expect(simHtml).toContain("3.30");
+    expect(simHtml).toContain("015°");
+    expect(simHtml).toContain("7.6 s");
+  });
+
+  it("uses default sea state for builtin replay track even when sim seaState was changed to storm", () => {
+    const builtin = createBuiltinTrackGenerator().generate();
+    useAppStore.getState().setActiveDataset(builtin);
+    useAppStore.getState().setSeaState({
+      waveHeightM: 3.3,
+      wavePeriodSec: 7.6,
+      waveDirRad: 300 * DEG_TO_RAD,
+    });
+    telemetryChannel.publishFrame(builtin.frames[0]!);
+
+    const html = renderHtml(createElement(TelemetryHud));
+    expect(html).toContain("1.25");
+    expect(html).toContain("045°");
+    expect(html).toContain("5.8 s");
+    expect(html).not.toContain("3.30");
+  });
+
+  it("renders DerivedBadge on VMG whenever any of vx, vz, or trueWindDirRad is derived in replay", () => {
+    const allMeasured = makeDataset({
+      fieldProvenance: {
+        ...createDefaultFieldProvenance("measured"),
+        pitchRad: "derived",
+      },
+    });
+    useAppStore.getState().setActiveDataset(allMeasured);
+    expect(renderHtml(createElement(TelemetryHud))).not.toContain(
+      'data-testid="badge-derived-vmg"',
+    );
+
+    for (const key of ["vx", "vz", "trueWindDirRad"] as const) {
+      const partial = makeDataset({
+        fieldProvenance: {
+          ...createDefaultFieldProvenance("measured"),
+          [key]: "derived",
+        },
+      });
+      useAppStore.getState().setActiveDataset(partial);
+      expect(renderHtml(createElement(TelemetryHud)), `derived ${key}`).toContain(
+        'data-testid="badge-derived-vmg"',
+      );
+    }
+
+    // Derived badges are never shown in simulation mode.
+    useAppStore.getState().enterSimulation({ mode: "simulation" });
+    expect(renderHtml(createElement(TelemetryHud))).not.toContain(
+      'data-testid="badge-derived-vmg"',
+    );
+  });
+
+  it("shows collision feedback indicator in simulation mode when collisionChannel registers a hit", () => {
+    useAppStore.getState().enterSimulation({ mode: "simulation" });
+    expect(renderHtml(createElement(TelemetryHud))).not.toContain(
+      'data-testid="collision-indicator"',
+    );
+
+    collisionChannel.pushFields("buoy", "mark-windward", 2.5, 14.2, -9.5, -23.5);
+    const hitHtml = renderHtml(createElement(TelemetryHud));
+    expect(hitHtml).toContain('data-testid="collision-indicator"');
+    expect(hitHtml).toContain("Windward Mark");
+    expect(hitHtml).toContain("4.9");
+
+    // Switching back to replay hides live physics collision feedback.
+    useAppStore.getState().setMode("replay");
+    expect(renderHtml(createElement(TelemetryHud))).not.toContain(
+      'data-testid="collision-indicator"',
+    );
+  });
+});
+
+describe("SimControlPanel M1 vessel, reefing, gusts/shifts, and current controls", () => {
+  it("renders vessel profile selector, reefing control, wind variation, and ocean current controls", () => {
+    useAppStore.getState().setVesselProfileId("trainer-7m");
+    useAppStore.getState().setReefLevel(1);
+    useAppStore.getState().setCurrent({ speedMps: 1.5, setDirRad: 90 * DEG_TO_RAD });
+
+    const baseHtml = renderHtml(createElement(SimControlPanel));
+    expect(baseHtml).toContain('data-testid="btn-vessel-trainer-7m"');
+    expect(baseHtml).toContain('data-testid="btn-vessel-racer-11m"');
+    expect(baseHtml).toContain('data-testid="btn-vessel-cruiser-13m"');
+    expect(baseHtml).toMatch(/data-testid="btn-vessel-trainer-7m"[^>]*aria-pressed="true"/);
+
+    expect(baseHtml).toContain('data-testid="btn-reef-0"');
+    expect(baseHtml).toContain('data-testid="btn-reef-1"');
+    expect(baseHtml).toContain('data-testid="btn-reef-2"');
+    expect(baseHtml).toMatch(/data-testid="btn-reef-1"[^>]*aria-pressed="true"/);
+
+    expect(baseHtml).toContain('data-testid="toggle-wind-variation"');
+    expect(baseHtml).not.toContain('data-testid="slider-gust-amplitude"');
+    expect(baseHtml).not.toContain('data-testid="slider-shift-amplitude"');
+
+    expect(baseHtml).toContain('data-testid="slider-current-speed"');
+    expect(baseHtml).toContain('data-testid="slider-current-dir"');
+    expect(baseHtml).toContain("090°");
+
+    toggleWindVariation(true);
+    const gustState = useAppStore.getState().windVariation;
+    expect(gustState.gustAmplitudeMps).toBeGreaterThan(0);
+    expect(gustState.shiftAmplitudeRad).toBeGreaterThan(0);
+
+    const activeHtml = renderHtml(createElement(SimControlPanel));
+    expect(activeHtml).toContain('data-testid="slider-gust-amplitude"');
+    expect(activeHtml).toContain('data-testid="slider-shift-amplitude"');
+
+    toggleWindVariation(false);
+    expect(useAppStore.getState().windVariation.gustAmplitudeMps).toBe(0);
+    expect(useAppStore.getState().windVariation.shiftAmplitudeRad).toBe(0);
+  });
+});
+
+describe("RecordBar empty recording guard", () => {
+  it("disables replay and export buttons when a recorded dataset has zero frames", () => {
+    const emptyRecorded: TelemetryDataset = {
+      meta: {
+        id: "recorded-empty",
+        name: "Empty recording",
+        source: "recorded",
+        durationSec: 0,
+        frameCount: 0,
+        originGeo: null,
+      },
+      fieldProvenance: createDefaultFieldProvenance("measured"),
+      frames: [],
+    };
+    useAppStore.getState().setRecordedDataset(emptyRecorded);
+    const html = renderHtml(createElement(RecordBar));
+    expect(html).toMatch(/data-testid="btn-replay-recorded"[^>]*disabled/);
+    expect(html).toMatch(/data-testid="btn-export-json"[^>]*disabled/);
   });
 });

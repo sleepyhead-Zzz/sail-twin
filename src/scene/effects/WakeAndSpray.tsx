@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
   Object3D,
@@ -13,8 +13,9 @@ import { BOAT_RIG_DIMENSIONS, type CanonicalTelemetryFrame } from "@/contracts";
 import { createWaveFieldSampler, type WaveSlopeTarget } from "@/domain";
 import { telemetryChannel, useAppStore } from "@/store";
 import { BLACK_TEXEL, TextureUniform } from "../TextureUniform";
+import { useDisposable } from "../useDisposable";
 import { applyBoatPose } from "../boat/boatPose";
-import { WAVE_GLSL, oceanWaves } from "../ocean/waveUniforms";
+import { WAVE_GLSL, oceanWaves, resolveEffectiveSeaState } from "../ocean/waveUniforms";
 import { SKY_GLSL } from "../sky/atmosphere";
 import { SprayPool, WakeRibbon } from "./wakeBuffers";
 import { computeSprayEmissionRate } from "./wakeMath";
@@ -210,8 +211,7 @@ function throwSpray(
 
 /** Foam trailing from the transom and droplets breaking off the bow. */
 export function WakeAndSpray() {
-  const [effects] = useState(createEffects);
-  useEffect(() => () => effects.dispose(), [effects]);
+  const effects = useDisposable(createEffects);
   const motionRef = useRef(createSprayMotion());
   const sprayRef = useRef<Points<BufferGeometry, ShaderMaterial>>(null);
   const { wake, spray, wakeMaterial, sprayMaterial } = effects;
@@ -243,13 +243,13 @@ export function WakeAndSpray() {
     motion.prevBowY = motion.bowPoint.y;
     motion.hasPrevBowY = true;
 
-    const { seaState } = useAppStore.getState();
+    const { mode, seaState, activeDataset } = useAppStore.getState();
     motion.waves.sampleInto(
       motion.bowWave,
       motion.bowPoint.x,
       motion.bowPoint.z,
       frame.timestampSec,
-      seaState,
+      resolveEffectiveSeaState(mode, seaState, activeDataset),
     );
     const bowImmersion = motion.bowWave.elevationM - motion.bowPoint.y;
     const wetContact = Math.max(0, Math.min(1, (bowImmersion + 0.35) / 0.55));

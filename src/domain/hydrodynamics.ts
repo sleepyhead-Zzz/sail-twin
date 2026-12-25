@@ -1,17 +1,25 @@
-import type {
-  ControlInputs,
-  ForceTorqueResult,
-  SailboatPoseSnapshot,
-  SeaStateParams,
-  Vec3,
-  WindParams,
+import {
+  BOAT_RIG_DIMENSIONS,
+  type ControlInputs,
+  type CurrentParams,
+  type ForceTorqueResult,
+  type ReefLevel,
+  type SailboatPoseSnapshot,
+  type SeaStateParams,
+  type Vec3,
+  type VesselProfile,
+  type WindFieldParams,
+  type WindParams,
 } from "@/contracts";
 import { addBuoyancy } from "./buoyancy";
-import { createAttitudeConverter } from "./coordinates";
+import { createAttitudeConverter, type MutableEulerYXZ } from "./coordinates";
+import { evaluateCurrentVector, evaluateWindAt, type MutableWindSample } from "./environment";
 import { addKeelResistance } from "./keel";
 import { addRudder } from "./rudder";
-import { addSails } from "./sail";
-import type { WaveFieldSampler } from "./waves";
+import { addSails, type MutableSailAerodynamicState } from "./sail";
+import { VESSEL_PROFILES } from "./vessels";
+import type { MutableVec3, WaveFieldSampler } from "./waves";
+import type { MutableApparentWindResult, MutableSailTrimResult } from "./wind";
 
 export interface HullState extends SailboatPoseSnapshot {
   readonly timestampSec: number;
@@ -19,64 +27,188 @@ export interface HullState extends SailboatPoseSnapshot {
   readonly angularVelocityWorld: Vec3;
 }
 
+export interface HydrodynamicsOptions {
+  readonly vessel?: VesselProfile;
+  readonly current?: CurrentParams;
+  readonly reefLevel?: ReefLevel;
+}
+
+export interface MutableForceTorqueResult {
+  readonly forceWorld: MutableVec3;
+  readonly torqueWorld: MutableVec3;
+  submersionRatio: number;
+  readonly sailState: MutableSailAerodynamicState;
+}
+
 export interface SailboatPhysicsModel {
   computeForces(
     state: HullState,
-    wind: WindParams,
+    wind: WindParams | WindFieldParams,
     seaState: SeaStateParams,
     controls: ControlInputs,
     waves: WaveFieldSampler,
+    options?: HydrodynamicsOptions,
   ): ForceTorqueResult;
+  /** Allocation-free per-step force solver writing directly into a pre-allocated target. */
+  computeForcesInto(
+    target: MutableForceTorqueResult,
+    state: HullState,
+    wind: WindParams | WindFieldParams,
+    seaState: SeaStateParams,
+    controls: ControlInputs,
+    waves: WaveFieldSampler,
+    options?: HydrodynamicsOptions,
+  ): void;
 }
 
-/** Principal moments in kg·m² about the waterline origin (pitch, yaw, roll). */
-export const BOAT_INERTIA_DIAGONAL: Vec3 = { x: 46_000, y: 51_000, z: 10_500 };
+/** Principal moments in kg·m² about the waterline origin (pitch, yaw, roll) for the 11m baseline. */
+export const BOAT_INERTIA_DIAGONAL: Vec3 = VESSEL_PROFILES["racer-11m"].inertiaDiagonal;
 
+const DEFAULT_VESSEL = VESSEL_PROFILES["racer-11m"];
+const BASE_FORCE_LIMIT_N = 230_000;
+const BASE_TORQUE_LIMIT_NM = 450_000;
 const attitude = createAttitudeConverter();
 
-// One transform for every load. Keep arms relative to the CG, including far from origin.
-export class HullLoads {
-  readonly sinH: number;
-  readonly cosH: number;
-  readonly starboard: Vec3;
-  readonly up: Vec3;
-  readonly stern: Vec3;
-  readonly velocity: Vec3;
-  readonly omega: Vec3;
-  /** Depth-attenuated world-frame horizontal water orbital velocity accumulated by buoyancy. */
-  readonly waterVelocity = { x: 0, y: 0, z: 0 };
-  readonly forceWorld = { x: 0, y: 0, z: 0 };
-  readonly torqueWorld = { x: 0, y: 0, z: 0 };
+const NEUTRAL_HULL_STATE: HullState = {
+  x: 0,
+  y: 0,
+  z: 0,
+  vx: 0,
+  vy: 0,
+  vz: 0,
+  headingRad: 0,
+  pitchRad: 0,
+  rollRad: 0,
+  timestampSec: 0,
+  angularVelocityWorld: { x: 0, y: 0, z: 0 },
+};
 
-  constructor(readonly state: HullState) {
+export function createMutableForceTorqueResult(): MutableForceTorqueResult {
+  return {
+    forceWorld: { x: 0, y: 0, z: 0 },
+    torqueWorld: { x: 0, y: 0, z: 0 },
+    submersionRatio: 0,
+    sailState: { mainFill: 0, mainLuff: 0, jibFill: 0, jibLuff: 0 },
+  };
+}
+
+function clampInto(target: MutableVec3, source: Vec3, max: number): void {
+  target.x = Math.max(-max, Math.min(max, source.x));
+  target.y = Math.max(-max, Math.min(max, source.y));
+  target.z = Math.max(-max, Math.min(max, source.z));
+}
+
+// One reusable scratch workspace for every load, achieving zero per-step heap allocations.
+export class HullLoads {
+  state: HullState = NEUTRAL_HULL_STATE;
+  vessel: VesselProfile = DEFAULT_VESSEL;
+  sinH = 0;
+  cosH = 1;
+  submersionRatio = 0;
+  readonly starboard: MutableVec3 = { x: 1, y: 0, z: 0 };
+  readonly up: MutableVec3 = { x: 0, y: 1, z: 0 };
+  readonly stern: MutableVec3 = { x: 0, y: 0, z: 1 };
+  readonly velocity: MutableVec3 = { x: 0, y: 0, z: 0 };
+  readonly omega: MutableVec3 = { x: 0, y: 0, z: 0 };
+  /** Depth-attenuated world-frame horizontal water velocity (orbital + steady ocean current). */
+  readonly waterVelocity: MutableVec3 = { x: 0, y: 0, z: 0 };
+  readonly currentVelocity: MutableVec3 = { x: 0, y: 0, z: 0 };
+  readonly forceWorld: MutableVec3 = { x: 0, y: 0, z: 0 };
+  readonly torqueWorld: MutableVec3 = { x: 0, y: 0, z: 0 };
+  readonly sailState: MutableSailAerodynamicState = {
+    mainFill: 0,
+    mainLuff: 0,
+    jibFill: 0,
+    jibLuff: 0,
+  };
+  readonly waveTarget = {
+    elevationM: 0,
+    slopeX: 0,
+    slopeZ: 0,
+    orbitalVelocity: { x: 0, y: 0, z: 0 },
+    crestFactor: 0,
+  };
+  readonly windSampleScratch: MutableWindSample = {
+    trueWindSpeedMps: 0,
+    trueWindDirRad: 0,
+  };
+  readonly apparentWindScratch: MutableApparentWindResult = {
+    apparentWindSpeedMps: 0,
+    apparentWindAngleRad: 0,
+  };
+  readonly autoTrimScratch: MutableSailTrimResult = {
+    mainSailAngleRad: 0,
+    jibSailAngleRad: 0,
+  };
+  private readonly armScratch: MutableVec3 = { x: 0, y: 0, z: 0 };
+  private readonly eulerScratch: MutableEulerYXZ = { x: 0, y: 0, z: 0, order: "YXZ" };
+
+  constructor(initialState?: HullState, initialVessel?: VesselProfile) {
+    if (initialState) this.reset(initialState, initialVessel ?? DEFAULT_VESSEL);
+  }
+
+  reset(state: HullState, vessel: VesselProfile, current?: CurrentParams): void {
+    this.state = state;
+    this.vessel = vessel;
+    this.submersionRatio = 0;
+
     // Bound transient inputs before the quadratic and cubic drag laws.
-    this.velocity = saturate({ x: state.vx, y: state.vy, z: state.vz }, 60);
-    this.omega = saturate(state.angularVelocityWorld, 30);
-    const { x, y, z } = attitude.toEulerYXZ(state);
-    const sx = Math.sin(x),
-      cx = Math.cos(x);
-    const sy = Math.sin(y),
-      cy = Math.cos(y);
-    const sz = Math.sin(z),
-      cz = Math.cos(z);
+    this.velocity.x = Math.max(-60, Math.min(60, state.vx));
+    this.velocity.y = Math.max(-60, Math.min(60, state.vy));
+    this.velocity.z = Math.max(-60, Math.min(60, state.vz));
+    clampInto(this.omega, state.angularVelocityWorld, 30);
+
+    attitude.toEulerYXZ(state, this.eulerScratch);
+    const { x, y, z } = this.eulerScratch;
+    const sx = Math.sin(x);
+    const cx = Math.cos(x);
+    const sy = Math.sin(y);
+    const cy = Math.cos(y);
+    const sz = Math.sin(z);
+    const cz = Math.cos(z);
     this.sinH = -sy;
     this.cosH = cy;
+
     // Columns of Ry(y) Rx(x) Rz(z).
-    this.starboard = { x: cy * cz + sy * sx * sz, y: cx * sz, z: cy * sx * sz - sy * cz };
-    this.up = { x: sy * sx * cz - cy * sz, y: cx * cz, z: cy * sx * cz + sy * sz };
-    this.stern = { x: sy * cx, y: -sx, z: cy * cx };
+    this.starboard.x = cy * cz + sy * sx * sz;
+    this.starboard.y = cx * sz;
+    this.starboard.z = cy * sx * sz - sy * cz;
+
+    this.up.x = sy * sx * cz - cy * sz;
+    this.up.y = cx * cz;
+    this.up.z = cy * sx * cz + sy * sz;
+
+    this.stern.x = sy * cx;
+    this.stern.y = -sx;
+    this.stern.z = cy * cx;
+
+    this.waterVelocity.x = 0;
+    this.waterVelocity.y = 0;
+    this.waterVelocity.z = 0;
+    evaluateCurrentVector(current, this.currentVelocity);
+
+    this.forceWorld.x = 0;
+    this.forceWorld.y = 0;
+    this.forceWorld.z = 0;
+    this.torqueWorld.x = 0;
+    this.torqueWorld.y = 0;
+    this.torqueWorld.z = 0;
+    this.sailState.mainFill = 0;
+    this.sailState.mainLuff = 0;
+    this.sailState.jibFill = 0;
+    this.sailState.jibLuff = 0;
   }
 
-  arm(x: number, y: number, z: number): Vec3 {
-    const { starboard: a, up: b, stern: c } = this;
-    return {
-      x: a.x * x + b.x * y + c.x * z,
-      y: a.y * x + b.y * y + c.y * z,
-      z: a.z * x + b.z * y + c.z * z,
-    };
+  /** Computes a world-frame lever arm into an internal scratch vector (zero alloc). */
+  setArm(x: number, y: number, z: number): MutableVec3 {
+    const { starboard: a, up: b, stern: c, armScratch: out } = this;
+    out.x = a.x * x + b.x * y + c.x * z;
+    out.y = a.y * x + b.y * y + c.y * z;
+    out.z = a.z * x + b.z * y + c.z * z;
+    return out;
   }
 
-  addHorizontal(forward: number, side: number, r: Vec3) {
+  addHorizontal(forward: number, side: number, r: Vec3): void {
     this.addAt(
       side * this.cosH + forward * this.sinH,
       0,
@@ -85,7 +217,7 @@ export class HullLoads {
     );
   }
 
-  addAt(fx: number, fy: number, fz: number, r: Vec3) {
+  addAt(fx: number, fy: number, fz: number, r: Vec3): void {
     const { forceWorld: f, torqueWorld: t } = this;
     f.x += fx;
     f.y += fy;
@@ -95,33 +227,71 @@ export class HullLoads {
     t.z += r.x * fy - r.y * fx;
   }
 
-  addMoment(axis: Vec3, moment: number) {
+  addMoment(axis: Vec3, moment: number): void {
     this.torqueWorld.x += axis.x * moment;
     this.torqueWorld.y += axis.y * moment;
     this.torqueWorld.z += axis.z * moment;
   }
 }
 
-function saturate(v: Vec3, max: number): Vec3 {
-  return {
-    x: Math.max(-max, Math.min(max, v.x)),
-    y: Math.max(-max, Math.min(max, v.y)),
-    z: Math.max(-max, Math.min(max, v.z)),
-  };
-}
-
 /** Gravity is supplied by the rigid-body integrator. */
 export function createSailboatPhysicsModel(): SailboatPhysicsModel {
+  const loads = new HullLoads();
+
+  function evaluate(
+    state: HullState,
+    wind: WindParams | WindFieldParams,
+    seaState: SeaStateParams,
+    controls: ControlInputs,
+    waves: WaveFieldSampler,
+    options?: HydrodynamicsOptions,
+  ): number {
+    const vessel = options?.vessel ?? DEFAULT_VESSEL;
+    const reefLevel = options?.reefLevel ?? 0;
+    loads.reset(state, vessel, options?.current);
+    const resolvedWind = evaluateWindAt(
+      wind,
+      state.timestampSec,
+      state.x,
+      state.z,
+      loads.windSampleScratch,
+    );
+    addBuoyancy(loads, seaState, waves);
+    addKeelResistance(loads);
+    addSails(loads, resolvedWind, controls, reefLevel);
+    addRudder(loads, controls.rudderAngleRad);
+
+    return Math.max(1, vessel.dimensions.displacementKg / BOAT_RIG_DIMENSIONS.displacementKg);
+  }
+
   return {
-    computeForces(state, wind, seaState, controls, waves) {
-      const loads = new HullLoads(state);
-      addBuoyancy(loads, seaState, waves);
-      addKeelResistance(loads);
-      addSails(loads, wind, controls);
-      addRudder(loads, controls.rudderAngleRad);
+    computeForcesInto(target, state, wind, seaState, controls, waves, options) {
+      const massScale = evaluate(state, wind, seaState, controls, waves, options);
+      clampInto(target.forceWorld, loads.forceWorld, BASE_FORCE_LIMIT_N * massScale);
+      clampInto(target.torqueWorld, loads.torqueWorld, BASE_TORQUE_LIMIT_NM * massScale);
+      target.submersionRatio = loads.submersionRatio;
+      target.sailState.mainFill = loads.sailState.mainFill;
+      target.sailState.mainLuff = loads.sailState.mainLuff;
+      target.sailState.jibFill = loads.sailState.jibFill;
+      target.sailState.jibLuff = loads.sailState.jibLuff;
+    },
+
+    computeForces(state, wind, seaState, controls, waves, options) {
+      const massScale = evaluate(state, wind, seaState, controls, waves, options);
+      const forceWorld = { x: 0, y: 0, z: 0 };
+      const torqueWorld = { x: 0, y: 0, z: 0 };
+      clampInto(forceWorld, loads.forceWorld, BASE_FORCE_LIMIT_N * massScale);
+      clampInto(torqueWorld, loads.torqueWorld, BASE_TORQUE_LIMIT_NM * massScale);
       return {
-        forceWorld: saturate(loads.forceWorld, 230_000),
-        torqueWorld: saturate(loads.torqueWorld, 450_000),
+        forceWorld,
+        torqueWorld,
+        submersionRatio: loads.submersionRatio,
+        sailState: {
+          mainFill: loads.sailState.mainFill,
+          mainLuff: loads.sailState.mainLuff,
+          jibFill: loads.sailState.jibFill,
+          jibLuff: loads.sailState.jibLuff,
+        },
       };
     },
   };
