@@ -2,6 +2,28 @@
   "name": "vela-sim",
   "version": "0.1.0",
   "private": true,
+  "description": "WebGL / WebAssembly 3D sailing digital twin with dual-mode Rapier physics simulation and multi-source telemetry replay",
+  "keywords": [
+    "digital-twin",
+    "rapier",
+    "react-three-fiber",
+    "sailing",
+    "telemetry",
+    "threejs",
+    "typescript",
+    "vite",
+    "webassembly",
+    "webgl"
+  ],
+  "homepage": "https://sail.sleepyhead.top",
+  "bugs": {
+    "url": "https://github.com/sleepyhead-Zzz/sail-twin/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sleepyhead-Zzz/sail-twin.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -42,6 +64,9 @@
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   },
   "packageManager": "pnpm@12.21.0"
 }
