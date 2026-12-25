@@ -18,6 +18,22 @@ import {
 import { showcaseTourController } from "../showcaseTour";
 import { trainingController } from "../trainingController";
 
+let shouldFailTacticalChart = false;
+
+vi.mock("../components/chart/TacticalChart2D", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../components/chart/TacticalChart2D")>();
+  const ActualTacticalChart2D = actual.TacticalChart2D;
+  return {
+    ...actual,
+    TacticalChart2D() {
+      if (shouldFailTacticalChart) {
+        throw new Error("simulated TacticalChart2D chunk failure");
+      }
+      return <ActualTacticalChart2D />;
+    },
+  };
+});
+
 function renderWithI18n(ui: React.ReactElement) {
   return render(<I18nextProvider i18n={i18next}>{ui}</I18nextProvider>);
 }
@@ -130,11 +146,13 @@ function resetState() {
 let mediaCtrl: MockMatchMediaController | null = null;
 
 beforeEach(async () => {
+  shouldFailTacticalChart = false;
   await i18next.changeLanguage("en");
   resetState();
 });
 
 afterEach(() => {
+  shouldFailTacticalChart = false;
   mediaCtrl?.restore();
   mediaCtrl = null;
   showcaseTourController.stop();
@@ -835,5 +853,117 @@ describe("R1 Adversarial regressions: LazyChunkBoundary, resize/presentation men
     });
     expect(await screen.findByTestId("analytics-drawer")).toBeTruthy();
     expect(screen.queryByTestId("tactical-chart-panel")).toBeNull();
+  });
+
+  it("renders lazy-chunk-error and retries LazyTacticalChart2D cleanly on both desktop and mobile viewports", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    markOnboardingDismissed();
+
+    // 1) Desktop: chart fails on mount -> floating error pill renders -> clicking retry re-opens chart
+    mediaCtrl = mockViewportMedia(1440, false);
+    shouldFailTacticalChart = true;
+    renderWithI18n(<HudRoot />);
+
+    await waitFor(() => {
+      expect(useAppStore.getState().tacticalChartOpen).toBe(false);
+      expect(screen.getByTestId("lazy-chunk-error")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("tactical-chart-panel")).toBeNull();
+
+    shouldFailTacticalChart = false;
+    fireEvent.click(screen.getByTestId("btn-lazy-chunk-retry"));
+    expect(await screen.findByTestId("tactical-chart-panel")).toBeTruthy();
+    expect(useAppStore.getState().tacticalChartOpen).toBe(true);
+    expect(screen.queryByTestId("lazy-chunk-error")).toBeNull();
+
+    cleanup();
+    mediaCtrl.restore();
+    resetState();
+    markOnboardingDismissed();
+
+    // 2) Mobile: open chart via menu -> fails -> floating error pill renders -> retry sets activeMobilePanel("chart") and re-opens chart
+    mediaCtrl = mockViewportMedia(390, true);
+    renderWithI18n(<HudRoot />);
+    expect(screen.queryByTestId("tactical-chart-panel")).toBeNull();
+
+    shouldFailTacticalChart = true;
+    fireEvent.click(screen.getByTestId("btn-mobile-menu"));
+    fireEvent.click(screen.getByTestId("btn-toggle-chart"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("lazy-chunk-error")).toBeTruthy();
+      expect(useAppStore.getState().activeMobilePanel).toBeNull();
+      expect(useAppStore.getState().tacticalChartOpen).toBe(false);
+    });
+    expect(screen.queryByTestId("tactical-chart-panel")).toBeNull();
+
+    shouldFailTacticalChart = false;
+    fireEvent.click(screen.getByTestId("btn-lazy-chunk-retry"));
+    expect(await screen.findByTestId("tactical-chart-panel")).toBeTruthy();
+    expect(useAppStore.getState().activeMobilePanel).toBe("chart");
+    expect(useAppStore.getState().tacticalChartOpen).toBe(true);
+    expect(screen.queryByTestId("lazy-chunk-error")).toBeNull();
+
+    errorSpy.mockRestore();
+  });
+
+  it("clears stale LazySlot slotFailed state after reopening via normal trigger/hotkey so closing does not resurrect lazy-chunk-error", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    markOnboardingDismissed();
+
+    // 1) active transition false -> true: fail '?' modal -> reopen via '?' hotkey -> close -> NO stale error pill
+    const showModalSpy = vi
+      .spyOn(HTMLDialogElement.prototype, "showModal")
+      .mockImplementationOnce(() => {
+        throw new Error("dialog top-layer failed");
+      });
+    renderWithI18n(<HudRoot />);
+
+    fireEvent.keyDown(window, { key: "?" });
+    await waitFor(() => {
+      expect(useAppStore.getState().shortcutHelpOpen).toBe(false);
+      expect(screen.getByTestId("lazy-chunk-error")).toBeTruthy();
+    });
+
+    // Reopen via normal '?' hotkey (NOT via btn-lazy-chunk-retry)
+    fireEvent.keyDown(window, { key: "?" });
+    const shortcutDialog = (await screen.findByTestId("shortcut-help-modal")) as HTMLDialogElement;
+    expect(screen.queryByTestId("lazy-chunk-error")).toBeNull();
+
+    // Close modal -> stale error pill must NOT reappear
+    shortcutDialog.close();
+    await waitFor(() => {
+      expect(useAppStore.getState().shortcutHelpOpen).toBe(false);
+      expect(screen.queryByTestId("shortcut-help-modal")).toBeNull();
+    });
+    expect(screen.queryByTestId("lazy-chunk-error")).toBeNull();
+
+    // 2) resetKey transition to truthy while active stays true: fail Mission Hall -> reopen via btn-open-missions -> close & leave training -> NO stale error pill
+    showModalSpy.mockImplementationOnce(() => {
+      throw new Error("mission hall transient failure");
+    });
+    fireEvent.click(screen.getByTestId("btn-mode-training"));
+    await waitFor(() => {
+      expect(useAppStore.getState().mode).toBe("training");
+      expect(useAppStore.getState().trainingPanelOpen).toBe(false);
+      expect(screen.getByTestId("lazy-chunk-error")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("btn-open-missions"));
+    const hallDialog = (await screen.findByTestId("training-mission-hall")) as HTMLDialogElement;
+    expect(screen.queryByTestId("lazy-chunk-error")).toBeNull();
+
+    hallDialog.close();
+    await waitFor(() => {
+      expect(useAppStore.getState().trainingPanelOpen).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("btn-mode-replay"));
+    await waitFor(() => {
+      expect(useAppStore.getState().mode).toBe("replay");
+    });
+    expect(screen.queryByTestId("lazy-chunk-error")).toBeNull();
+
+    showModalSpy.mockRestore();
+    errorSpy.mockRestore();
   });
 });

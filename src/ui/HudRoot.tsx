@@ -255,17 +255,17 @@ export function HudRoot() {
               />
             </LazySlot>
           </div>
-          {ctrl.showTacticalChart && (
+          <LazySlot
+            active={ctrl.showTacticalChart}
+            onError={() => store.setTacticalChartOpen(false)}
+            onRetry={() =>
+              ctrl.isMobile ? store.setActiveMobilePanel("chart") : store.setTacticalChartOpen(true)
+            }
+          >
             <div className="flex max-h-full min-h-0 max-w-full shrink-0 flex-col items-end overflow-x-auto">
-              <LazySlot
-                active={ctrl.showTacticalChart}
-                onError={() => store.setTacticalChartOpen(false)}
-                onRetry={() => store.setTacticalChartOpen(true)}
-              >
-                <LazyTacticalChart2D />
-              </LazySlot>
+              <LazyTacticalChart2D />
             </div>
-          )}
+          </LazySlot>
         </div>
       </div>
 

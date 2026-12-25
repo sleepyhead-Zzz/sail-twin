@@ -127,6 +127,18 @@ export function LazySlot({
 }) {
   const { t } = useTranslation();
   const [slotFailed, setSlotFailed] = useState(false);
+  const [prevActive, setPrevActive] = useState(active);
+  const [prevResetKey, setPrevResetKey] = useState(resetKey);
+
+  if (active !== prevActive || resetKey !== prevResetKey) {
+    const activated = !prevActive && active;
+    const resetTriggered = resetKey !== prevResetKey && Boolean(resetKey);
+    setPrevActive(active);
+    setPrevResetKey(resetKey);
+    if (slotFailed && (activated || resetTriggered)) {
+      setSlotFailed(false);
+    }
+  }
 
   const handleBoundaryError = useCallback(() => {
     setSlotFailed(true);

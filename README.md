@@ -46,7 +46,7 @@
   - **Non-Blocking Onboarding**: Glassmorphic first-visit welcome card with 3 one-click launch paths (30s Immersive Showcase, Take the Helm, Explore Replay), `localStorage` persistence, and unified top-layer `ModalDialog` + single-layer `Escape` stack integration.
 - **60fps Zero-Re-Render Pipeline & Mechanically Enforced Architecture**
   - High-frequency physics/replay/live frames mutate pre-allocated channels (`TelemetryChannel`, `ForceChannel`, `CollisionChannel`, `LiveBuffer`, `MultiVesselChannel`) in place inside `useFrame` (zero allocations, zero React `setState` per frame). HUD widgets consume throttled snapshots at 10–15 Hz.
-  - Strict six-layer unidirectional dependencies (`contracts → domain → adapters → store → scene / ui`) and `import/no-cycle` enforced by `.oxlintrc.json`, with pure SI internals (`m`, `m/s`, `rad`, `s`), bilingual `zh-CN` / `en` localization, and **`736` tests across `59` test files**.
+  - Strict six-layer unidirectional dependencies (`contracts → domain → adapters → store → scene / ui`) and `import/no-cycle` enforced by `.oxlintrc.json`, with pure SI internals (`m`, `m/s`, `rad`, `s`), bilingual `zh-CN` / `en` localization, and **`739` tests across `59` test files**.
 
 ## Architecture
 
@@ -71,7 +71,7 @@ pnpm install
 # Start local development server
 pnpm dev
 
-# Run full verification gate (format + lint + typecheck + 736 unit & DOM tests)
+# Run full verification gate (format + lint + typecheck + 739 unit & DOM tests)
 pnpm check
 
 # Build production static bundle (outputs to dist/)

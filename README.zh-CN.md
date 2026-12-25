@@ -46,7 +46,7 @@
   - **非遮挡式首访引导轻卡**：首次访问展示玻璃拟态欢迎轻卡（直达 30s 沉浸展演 / 亲自掌舵试航 / 自由探索回放），`localStorage` 持久化记住并融入统一 `ModalDialog` 与单层 `Escape` 退出栈。
 - **60fps 零重渲染管道与机械强制六层架构**
   - 渲染帧循环（`useFrame`）零对象分配就地写入 `TelemetryChannel` / `ForceChannel` / `CollisionChannel` / `LiveBuffer` / `MultiVesselChannel`，杜绝每帧 React 重渲染；HUD 与分析面板通过 10–15Hz 节流订阅消费。
-  - 通过 `.oxlintrc.json` 严格锁定 `contracts → domain → adapters → store → scene / ui` 单向依赖与 `import/no-cycle` 门禁，内部物理全程采用 SI 国际单位制，全链路中英双语且通过 **`736` 项单元与 DOM 自动化测试（`59` 个测试文件）**。
+  - 通过 `.oxlintrc.json` 严格锁定 `contracts → domain → adapters → store → scene / ui` 单向依赖与 `import/no-cycle` 门禁，内部物理全程采用 SI 国际单位制，全链路中英双语且通过 **`739` 项单元与 DOM 自动化测试（`59` 个测试文件）**。
 
 ## 目录架构
 
@@ -71,7 +71,7 @@ pnpm install
 # 启动本地开发服务器
 pnpm dev
 
-# 运行全量工程门禁（格式检查 + lint + 类型检查 + 736 项单元与 DOM 测试）
+# 运行全量工程门禁（格式检查 + lint + 类型检查 + 739 项单元与 DOM 测试）
 pnpm check
 
 # 构建生产静态产物（输出至 dist/）

@@ -6,6 +6,7 @@ import { BOAT_NODE_NAMES } from "@/contracts";
 import { useAppStore } from "@/store";
 
 let gltfMockMode: "throw" | "resolve" = "throw";
+let ghostImportAttempts = 0;
 
 function makeAnchor(name: string, x: number, y: number, z: number): Object3D {
   const node = new Object3D();
@@ -61,7 +62,13 @@ vi.mock("@react-three/fiber", async (importOriginal) => {
   };
 });
 
-import { SceneRoot, SceneUnavailable } from "../SceneRoot";
+vi.mock("../boat/GhostSailboat", () => {
+  ghostImportAttempts += 1;
+  throw new Error("simulated GhostSailboat chunk load failure");
+});
+
+import { ErrorBoundary } from "../ErrorBoundary";
+import { GhostFleetGate, SceneRoot, SceneUnavailable } from "../SceneRoot";
 import { SailboatRig } from "../boat/SailboatRig";
 
 describe("Scene readiness reporting (GLB happy path, SailboatRig fallback, and SceneUnavailable)", () => {
@@ -117,6 +124,30 @@ describe("Scene readiness reporting (GLB happy path, SailboatRig fallback, and S
     render(<SceneRoot />);
     expect(screen.getByTestId("scene-unavailable")).toBeTruthy();
     expect(useAppStore.getState().sceneReady).toBe(true);
+    errorSpy.mockRestore();
+  });
+
+  it("degrades a rejecting LazyGhostSailboat import inside GhostFleetGate to null without triggering SceneUnavailable", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    ghostImportAttempts = 0;
+    useAppStore.getState().setGhostDatasetId("coach-ghost");
+
+    render(
+      <ErrorBoundary fallback={<SceneUnavailable />}>
+        <div data-testid="canvas-survivor">
+          <GhostFleetGate />
+        </div>
+      </ErrorBoundary>,
+    );
+
+    await waitFor(() => {
+      expect(ghostImportAttempts).toBeGreaterThan(0);
+      expect(errorSpy).toHaveBeenCalled();
+    });
+
+    const survivor = screen.getByTestId("canvas-survivor");
+    expect(survivor.childElementCount).toBe(0);
+    expect(screen.queryByTestId("scene-unavailable")).toBeNull();
     errorSpy.mockRestore();
   });
 });

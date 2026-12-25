@@ -166,15 +166,17 @@ const LazyGhostSailboat = lazy(() =>
   import("./boat/GhostSailboat").then((mod) => ({ default: mod.GhostSailboat })),
 );
 
-function GhostFleetGate() {
+export function GhostFleetGate() {
   const hasGhosts = useAppStore(
     (state) => state.comparisonTracks.length > 0 || state.ghostDatasetId !== null,
   );
   if (!hasGhosts) return null;
   return (
-    <Suspense fallback={null}>
-      <LazyGhostSailboat />
-    </Suspense>
+    <ErrorBoundary fallback={null}>
+      <Suspense fallback={null}>
+        <LazyGhostSailboat />
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 
