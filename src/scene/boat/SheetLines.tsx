@@ -1,5 +1,4 @@
-import { useRef, type RefObject } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import {
   Color,
   CylinderGeometry,
@@ -92,65 +91,90 @@ interface Props {
   readonly boatRoot: RefObject<Object3D | null>;
   readonly boomPivot: RefObject<Object3D | null>;
   readonly jib: RefObject<Object3D | null>;
+  /** Bound by SheetLines and invoked by ArticulatedRig after posing the rig for this frame. */
+  readonly updateRef: RefObject<(() => void) | null>;
 }
 
-/** Moves a point from a descendant's space up to BoatRoot space. */
-function toBoatSpace(point: Vector3, from: Object3D, boatRoot: Object3D): Vector3 {
+/** Moves a point from a descendant's space up to BoatRoot space, refreshing every ancestor matrix. */
+export function toBoatSpace(point: Vector3, from: Object3D, boatRoot: Object3D): Vector3 {
   for (let node: Object3D | null = from; node && node !== boatRoot; node = node.parent) {
+    node.updateMatrix();
     point.applyMatrix4(node.matrix);
   }
   return point;
 }
 
-/** Mainsheet and both jib sheets, stretched every frame between the moving sails and the deck. */
-export function SheetLines({ layout, fittings, boatRoot, boomPivot, jib }: Props) {
+/** Stretches the mainsheet and both jib sheets to match the current rig pose. Allocation-free. */
+export function updateSheetLines(
+  mesh: InstancedMesh,
+  layout: RigLayout,
+  fittings: RigFittings,
+  root: Object3D,
+  boom: Object3D,
+  jibGroup: Object3D,
+  s: Scratch,
+): void {
+  const parts = fittings.mainsheetDeck.length;
+  toBoatSpace(setPoint(s.boomBlock, fittings.boomBlock), boom, root);
+  for (let i = 0; i < parts; i++) {
+    stretch(
+      mesh,
+      i,
+      s.boomBlock,
+      setPoint(s.to, fittings.mainsheetDeck[i]!),
+      MAINSHEET_RADIUS_M,
+      s,
+    );
+  }
+
+  toBoatSpace(setPoint(s.clew, layout.jibSail.clew), jibGroup, root);
+  const { leadBlock, winch } = fittings.jibSheet;
+  let index = parts;
+  for (let side = -1 as 1 | -1, k = 0; k < 2; side = 1, k++) {
+    const slack = sheetSlack(s.clew.x, side);
+    // The lazy sheet runs round the front of the mast, then sags to its lead.
+    s.around.set(side * 0.16, s.clew.y - 0.18, layout.mastGroup[2] - 0.24);
+    s.to.set(side * leadBlock[0], leadBlock[1], leadBlock[2]);
+    s.from.lerpVectors(s.clew, s.to, 0.4).lerp(s.around, slack);
+    stretch(mesh, index++, s.clew, s.from, JIB_SHEET_RADIUS_M, s);
+    s.around.lerpVectors(s.from, s.to, 0.55);
+    s.around.y -= 0.16 * slack;
+    stretch(mesh, index++, s.from, s.around, JIB_SHEET_RADIUS_M, s);
+    stretch(mesh, index++, s.around, s.to, JIB_SHEET_RADIUS_M, s);
+    s.from.set(side * winch[0], winch[1], winch[2]);
+    stretch(mesh, index++, s.to, s.from, JIB_SHEET_RADIUS_M, s);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+}
+
+/** Mainsheet and both jib sheets, stretched every frame after ArticulatedRig poses the sails. */
+export function SheetLines({ layout, fittings, boatRoot, boomPivot, jib, updateRef }: Props) {
   const parts = fittings.mainsheetDeck.length;
   const meshRef = useRef<InstancedMesh>(null);
   const sheets = useDisposable(() => createSheetAssets(parts), [parts]);
   const scratchRef = useRef<Scratch | null>(null);
 
-  useFrame(() => {
-    const root = boatRoot.current;
-    const boom = boomPivot.current;
-    const jibGroup = jib.current;
-    const mesh = meshRef.current;
-    if (!mesh || !root || !boom || !jibGroup) return;
-    const s = (scratchRef.current ??= createScratch());
-    boom.updateMatrix();
-    jibGroup.updateMatrix();
-    jibGroup.parent?.updateMatrix();
-
-    toBoatSpace(setPoint(s.boomBlock, fittings.boomBlock), boom, root);
-    for (let i = 0; i < parts; i++) {
-      stretch(
+  useLayoutEffect(() => {
+    updateRef.current = () => {
+      const root = boatRoot.current;
+      const boom = boomPivot.current;
+      const jibGroup = jib.current;
+      const mesh = meshRef.current;
+      if (!mesh || !root || !boom || !jibGroup) return;
+      updateSheetLines(
         mesh,
-        i,
-        s.boomBlock,
-        setPoint(s.to, fittings.mainsheetDeck[i]!),
-        MAINSHEET_RADIUS_M,
-        s,
+        layout,
+        fittings,
+        root,
+        boom,
+        jibGroup,
+        (scratchRef.current ??= createScratch()),
       );
-    }
-
-    toBoatSpace(setPoint(s.clew, layout.jibSail.clew), jibGroup, root);
-    const { leadBlock, winch } = fittings.jibSheet;
-    let index = parts;
-    for (let side = -1 as 1 | -1, k = 0; k < 2; side = 1, k++) {
-      const slack = sheetSlack(s.clew.x, side);
-      // The lazy sheet runs round the front of the mast, then sags to its lead.
-      s.around.set(side * 0.16, s.clew.y - 0.18, layout.mastGroup[2] - 0.24);
-      s.to.set(side * leadBlock[0], leadBlock[1], leadBlock[2]);
-      s.from.lerpVectors(s.clew, s.to, 0.4).lerp(s.around, slack);
-      stretch(mesh, index++, s.clew, s.from, JIB_SHEET_RADIUS_M, s);
-      s.around.lerpVectors(s.from, s.to, 0.55);
-      s.around.y -= 0.16 * slack;
-      stretch(mesh, index++, s.from, s.around, JIB_SHEET_RADIUS_M, s);
-      stretch(mesh, index++, s.around, s.to, JIB_SHEET_RADIUS_M, s);
-      s.from.set(side * winch[0], winch[1], winch[2]);
-      stretch(mesh, index++, s.to, s.from, JIB_SHEET_RADIUS_M, s);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-  });
+    };
+    return () => {
+      updateRef.current = null;
+    };
+  }, [layout, fittings, boatRoot, boomPivot, jib, updateRef]);
 
   return <primitive ref={meshRef} object={sheets.mesh} />;
 }

@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { Vector3 } from "three";
+import { Group, Matrix3, Vector3 } from "three";
 import { BOAT_NODE_NAMES } from "@/contracts";
 import { VESSEL_PROFILE_IDS, getVesselProfile } from "@/domain";
-import { sheetSlack } from "../boat/SheetLines";
-import { createGlbRig, type Point } from "../boat/sailGeometry";
+import { sheetSlack, toBoatSpace } from "../boat/SheetLines";
+import { createGlbRig, type Point, type SailPlan } from "../boat/sailGeometry";
 import { VESSEL_VISUALS } from "../boat/vesselVisuals";
+import {
+  BOAT_MIRROR_GLSL,
+  boatMirror,
+  updateMirrorPose,
+  updateMirrorSail,
+} from "../ocean/boatMirror";
 import { inspectGlbOnDisk, type GlbInspection } from "./helpers/glb";
 
 const REQUIRED_MESHES = [
@@ -98,5 +104,77 @@ describe("sheetSlack", () => {
       expect(sheetSlack(x, 1) + sheetSlack(x, -1)).toBeCloseTo(1, 12);
       expect(Math.abs(sheetSlack(x + 0.01, 1) - sheetSlack(x, 1))).toBeLessThan(0.03);
     }
+  });
+
+  it("toBoatSpace refreshes stale ancestor matrices including MastGroup", () => {
+    const root = new Group();
+    const mast = new Group();
+    const boom = new Group();
+    root.add(mast);
+    mast.add(boom);
+
+    // Move MastGroup and rotate BoomPivot without manually calling updateMatrix first.
+    mast.position.set(0, 1.2, -0.8);
+    boom.position.set(0, 0.5, 0.1);
+    boom.rotation.y = Math.PI / 2;
+
+    const pt = toBoatSpace(new Vector3(0, 0, 2), boom, root);
+    expect(pt.x).toBeCloseTo(2, 6);
+    expect(pt.y).toBeCloseTo(1.7, 6);
+    expect(pt.z).toBeCloseTo(-0.7, 6);
+  });
+});
+
+describe("boatMirror", () => {
+  it("keeps uMirrorAxes orthonormal and scales sail corners to true metres on scaled procedural hulls", () => {
+    const scale = 7 / 11;
+    const root = new Group();
+    const mast = new Group();
+    const boom = new Group();
+    root.add(mast);
+    mast.add(boom);
+
+    root.position.set(10, 0.2, -5);
+    root.rotation.set(0.1, 0.7, -0.2);
+    root.scale.setScalar(scale);
+    mast.position.set(0, 1.0, -0.5);
+    boom.position.set(0, 0.5, 0.2);
+
+    updateMirrorPose(root);
+
+    const axes = boatMirror.uniforms.uMirrorAxes.value;
+    const product = new Matrix3().copy(axes).transpose().multiply(axes);
+    const e = product.elements;
+    // R * R^T must equal identity (no inverse-scale distortion of reflections or normals).
+    expect(e[0]).toBeCloseTo(1, 6);
+    expect(e[4]).toBeCloseTo(1, 6);
+    expect(e[8]).toBeCloseTo(1, 6);
+    expect(Math.abs(e[1]!)).toBeLessThan(1e-6);
+    expect(Math.abs(e[2]!)).toBeLessThan(1e-6);
+    expect(Math.abs(e[5]!)).toBeLessThan(1e-6);
+    expect(axes.determinant()).toBeCloseTo(1, 6);
+
+    const plan: SailPlan = {
+      tack: [0, 0, 0],
+      clew: [0, 0, 4],
+      head: [0, 10, 0],
+      headChordM: 0.4,
+      roachM: 0.3,
+    };
+    updateMirrorSail(0, plan, boom, root);
+    const corners = boatMirror.uniforms.uMirrorSails.value;
+    // Tack in unscaled BoatRoot metres = scale * (mast + boom) = scale * (0, 1.5, -0.3)
+    expect(corners[0]!.x).toBeCloseTo(0, 6);
+    expect(corners[0]!.y).toBeCloseTo(1.5 * scale, 6);
+    expect(corners[0]!.z).toBeCloseTo(-0.3 * scale, 6);
+    // Head midpoint in unscaled metres = scale * (0, 11.5, -0.1)
+    expect(corners[2]!.y).toBeCloseTo(11.5 * scale, 6);
+    expect(corners[2]!.z).toBeCloseTo(-0.1 * scale, 6);
+  });
+
+  it("guards degenerate sail triangles and zero-length hull normals against NaN in GLSL", () => {
+    expect(BOAT_MIRROR_GLSL).toContain("float areaLen = length(area);");
+    expect(BOAT_MIRROR_GLSL).toContain("if (areaLen < 1e-5)");
+    expect(BOAT_MIRROR_GLSL).toContain("float hitLen = length(hit);");
   });
 });

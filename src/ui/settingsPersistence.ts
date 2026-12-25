@@ -50,8 +50,7 @@ export function loadPersistedSettings(): Partial<PersistedSettings> {
       VALID_QUALITIES.has(parsed.graphicsQuality as GraphicsQuality)
     ) {
       const quality = parsed.graphicsQuality as GraphicsQuality;
-      // Compat-Reason: files saved before adaptive quality carry no lock, but a tier other than the
-      // default can only have been picked by hand | Exit: once such files are no longer in browsers.
+      // Compat-Reason: pre-adaptive localStorage has no lock field | Exit: next storage schema bump
       const locked =
         typeof parsed.graphicsQualityLocked === "boolean"
           ? parsed.graphicsQualityLocked

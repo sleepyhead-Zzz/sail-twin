@@ -96,6 +96,7 @@ export function ArticulatedRig({
   const mainSailGroupRef = useRef<Group>(null);
   const forestayPivotRef = useRef<Group>(null);
   const jibPivotAlignRef = useRef<Group>(null);
+  const updateSheetsRef = useRef<(() => void) | null>(null);
   const motionRef = useRef<ReturnType<typeof createMotion> | null>(null);
   const sails = useDisposable(() => createSails(layout), [layout]);
   const insigniaTexture = useDisposable(() => createSailInsigniaTexture(vesselId), [vesselId]);
@@ -158,6 +159,7 @@ export function ArticulatedRig({
 
     if (mainGroup) updateMirrorSail(0, layout.mainSail, mainGroup, boatRoot);
     updateMirrorSail(1, layout.jibSail, jibAligned, boatRoot);
+    updateSheetsRef.current?.();
   });
 
   return (
@@ -171,6 +173,7 @@ export function ArticulatedRig({
         boatRoot={boatRootRef}
         boomPivot={boomPivotRef}
         jib={jibPivotAlignRef}
+        updateRef={updateSheetsRef}
       />
       <group
         ref={rudderPivotRef}

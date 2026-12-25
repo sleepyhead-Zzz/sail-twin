@@ -42,17 +42,18 @@ export const boatMirror = {
   },
 };
 
-const inverse = new Matrix4();
+const rotation = new Matrix4();
 
 /** Allocation-free. Call after the rig has posed the boat for this frame. */
 export function updateMirrorPose(boatRoot: Object3D): void {
   boatRoot.updateMatrix();
-  inverse.copy(boatRoot.matrix).invert();
-  boatMirror.uniforms.uMirrorAxes.value.setFromMatrix4(inverse);
+  rotation.extractRotation(boatRoot.matrix);
+  // Orthogonal rotation inverse is its transpose: stays orthonormal even when boatRoot is scaled.
+  boatMirror.uniforms.uMirrorAxes.value.setFromMatrix4(rotation).transpose();
   boatMirror.uniforms.uMirrorOrigin.value.copy(boatRoot.position);
 }
 
-/** Lifts a sail's three corners from its own group into BoatRoot space. Allocation-free. */
+/** Lifts a sail's three corners from its own group into unscaled BoatRoot metre space. Allocation-free. */
 export function updateMirrorSail(
   slot: 0 | 1,
   { tack, clew, head, headChordM }: SailPlan,
@@ -68,6 +69,10 @@ export function updateMirrorSail(
     node.updateMatrix();
     for (let i = first; i < first + 3; i++) corners[i]!.applyMatrix4(node.matrix);
   }
+  const { scale } = boatRoot;
+  if (scale.x !== 1 || scale.y !== 1 || scale.z !== 1) {
+    for (let i = first; i < first + 3; i++) corners[i]!.multiply(scale);
+  }
 }
 
 /** Needs SKY_GLSL first. Traces one ray from the water against the two sails and the topsides. */
@@ -82,7 +87,13 @@ uniform vec4 uHull;
 
 /** Soft-edged hit on a sail: returns its coverage and unit normal. */
 float sailCover(vec3 ro, vec3 rd, vec3 a, vec3 b, vec3 c, float blur, out vec3 n) {
-  n = normalize(cross(b - a, c - a));
+  vec3 area = cross(b - a, c - a);
+  float areaLen = length(area);
+  if (areaLen < 1e-5) {
+    n = vec3(0.0, 1.0, 0.0);
+    return 0.0;
+  }
+  n = area / areaLen;
   float slope = dot(rd, n);
   if (abs(slope) < 1e-3) return 0.0;
   float t = dot(a - ro, n) / slope;
@@ -107,7 +118,9 @@ float hullCover(vec3 ro, vec3 rd, float blur, out vec3 n) {
   if (t <= 0.0 && c > 0.0) return 0.0;
   float nearest = length(o + d * max(t, 0.0));
   float h = sqrt(max(b * b - a * c, 0.0));
-  n = normalize((o + d * max((-b - h) / a, 0.0)) / radii);
+  vec3 hit = (o + d * max((-b - h) / a, 0.0)) / radii;
+  float hitLen = length(hit);
+  n = hitLen > 1e-5 ? hit / hitLen : vec3(0.0, 1.0, 0.0);
   float soft = 0.05 + blur * 1.6;
   return 1.0 - smoothstep(1.0 - soft, 1.0 + soft, nearest);
 }

@@ -121,7 +121,7 @@ void main() {
 
   // The arms are real waves: tilt the mirror and let the sky and sun draw them.
   vec3 toEye = cameraPosition - vWorld;
-  float dist = length(toEye);
+  float dist = max(length(toEye), 1e-4);
   vec3 view = toEye / dist;
   vec2 outward = vSide * sign(vAcross);
   vec2 aft = vec2(-vSide.y, vSide.x);

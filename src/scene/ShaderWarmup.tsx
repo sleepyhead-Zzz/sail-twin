@@ -15,13 +15,17 @@ export function ShaderWarmup() {
     if (!sceneReady) return;
     const timer = setTimeout(() => {
       const { gl, scene, camera } = get();
+      if (gl.getContext().isContextLost()) return;
       // Programs depend on the output format, so compile against what the composer renders into.
       const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType });
       const previous = gl.getRenderTarget();
-      gl.setRenderTarget(target);
-      gl.compile(scene, camera);
-      gl.setRenderTarget(previous);
-      target.dispose();
+      try {
+        gl.setRenderTarget(target);
+        gl.compile(scene, camera);
+      } finally {
+        gl.setRenderTarget(previous);
+        target.dispose();
+      }
     }, 0);
     return () => clearTimeout(timer);
   }, [sceneReady, get]);
