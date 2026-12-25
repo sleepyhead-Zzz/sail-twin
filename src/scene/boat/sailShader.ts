@@ -69,7 +69,7 @@ export const VESSEL_SAIL_STYLES: Readonly<Record<VesselProfileId, VesselSailStyl
     headAccentMix: 0.35,
     translucency: 0.68,
     translucencyGamma: 1.5,
-    filmTransmission: 0.045,
+    filmTransmission: 0.03,
   },
   "cruiser-13m": {
     textureUrl: TEXTURE_ASSETS.sailWeave,

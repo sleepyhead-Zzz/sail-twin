@@ -25,9 +25,9 @@ export function rainCountForQuality(quality: GraphicsQuality): number {
     case "low":
       return 900;
     case "medium":
-      return 2400;
+      return 3000;
     case "high":
-      return 4800;
+      return 7200;
   }
 }
 
@@ -56,9 +56,9 @@ void main() {
   vec3 along = normalize(vec3(uVelocity.x, uVelocity.y * pace, uVelocity.z));
   float dist = length(local);
   // One exposure's worth of travel.
-  float streakM = 0.45 + 0.35 * aDrop.w;
+  float streakM = 0.65 + 0.5 * aDrop.w;
   vec3 across = normalize(cross(along, local / max(dist, 0.1)) + vec3(1e-5));
-  float halfWidthM = max(0.0022, 0.75 * uPixelM * dist);
+  float halfWidthM = max(0.0028, 0.95 * uPixelM * dist);
   vWorld = cameraPosition + local + along * (position.y - 0.5) * streakM + across * position.x * halfWidthM;
   vAcross = position.x;
   // Nothing passes right in front of the lens, and the box has no visible walls.
@@ -79,7 +79,7 @@ void main() {
   // A drop bends the bright sky behind and above it towards the eye.
   vec3 dir = normalize(vWorld - cameraPosition);
   vec3 light = 1.9 * skyRadiance(normalize(vec3(dir.x, abs(dir.y) + 0.05, dir.z))) + 0.16 * SUN_TINT;
-  gl_FragColor = vec4(light, 0.46 * uRain * vAlpha * (1.0 - vAcross * vAcross));
+  gl_FragColor = vec4(light, 0.62 * uRain * vAlpha * (1.0 - vAcross * vAcross));
 }
 `;
 
