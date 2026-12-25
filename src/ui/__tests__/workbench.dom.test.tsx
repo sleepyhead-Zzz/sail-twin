@@ -33,7 +33,7 @@ import { i18next, setAppLocale } from "../i18n";
 import { Z_LAYER } from "../layers";
 import { markOnboardingDismissed } from "../onboardingPersistence";
 import { switchMode } from "../recording";
-import { SETTINGS_STORAGE_KEY } from "../settingsPersistence";
+import { SETTINGS_STORAGE_KEY, loadPersistedSettings } from "../settingsPersistence";
 import { showcaseTourController } from "../showcaseTour";
 import { trainingController } from "../trainingController";
 import { getVesselProfile } from "@/domain";
@@ -197,6 +197,42 @@ describe("SettingsModal + localStorage persistence", () => {
       expect(await repo.listCourses()).toEqual([]);
     });
     expect(window.localStorage.getItem(SETTINGS_STORAGE_KEY)).toBeNull();
+  });
+
+  it("keeps a hand-picked quality across sessions, but never an adapted one", () => {
+    const load = (saved: object) => {
+      window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(saved));
+      const { graphicsQuality, graphicsQualityLocked } = loadPersistedSettings();
+      return { graphicsQuality, graphicsQualityLocked };
+    };
+    const picked = { graphicsQuality: "low", graphicsQualityLocked: true };
+    expect(load(picked)).toEqual(picked);
+    expect(load({ graphicsQuality: "low", graphicsQualityLocked: false })).toEqual({
+      graphicsQuality: "high",
+      graphicsQualityLocked: false,
+    });
+    // Files from before the lock existed: only a tier other than the default was a choice.
+    expect(load({ graphicsQuality: "medium" })).toEqual({
+      graphicsQuality: "medium",
+      graphicsQualityLocked: true,
+    });
+    expect(load({ graphicsQuality: "high" })).toEqual({
+      graphicsQuality: "high",
+      graphicsQualityLocked: false,
+    });
+  });
+
+  it("offers Auto in the settings, and hands quality back to it", async () => {
+    renderWithI18n(<HudRoot />);
+    fireEvent.click(screen.getByTestId("btn-header-more"));
+    fireEvent.click(screen.getByTestId("btn-open-settings"));
+    fireEvent.click(await screen.findByTestId("btn-setting-quality-low"));
+    expect(useAppStore.getState().graphicsQualityLocked).toBe(true);
+    fireEvent.click(screen.getByTestId("btn-setting-quality-auto"));
+    expect(useAppStore.getState()).toMatchObject({
+      graphicsQuality: "high",
+      graphicsQualityLocked: false,
+    });
   });
 
   it("hydrates persisted settings from localStorage on mount and applies speedUnit + magnetic variation in TelemetryHud", async () => {

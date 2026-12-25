@@ -560,6 +560,28 @@ describe("useAppStore", () => {
     expect(getState().audioVolume).toBe(1);
   });
 
+  it("adapts quality only until the user picks one, and again after Auto", () => {
+    expect(getState()).toMatchObject({
+      graphicsQuality: "high",
+      graphicsQualityLocked: false,
+      renderScale: 1,
+    });
+    getState().adaptGraphics({ quality: "medium", renderScale: 0.8 });
+    expect(getState()).toMatchObject({ graphicsQuality: "medium", renderScale: 0.8 });
+
+    getState().setGraphicsQuality("high");
+    getState().adaptGraphics({ quality: "low", renderScale: 1 });
+    expect(getState()).toMatchObject({
+      graphicsQuality: "high",
+      graphicsQualityLocked: true,
+      renderScale: 1,
+    });
+
+    getState().unlockGraphicsQuality();
+    getState().adaptGraphics({ quality: "low", renderScale: 1 });
+    expect(getState().graphicsQuality).toBe("low");
+  });
+
   it("manages UX Polish viewMode, showcaseTour, maneuverAssist, audioPrompt, AR layers, and clears forces on reset/mode switch", () => {
     expect(getState()).toMatchObject({
       viewMode: "showcase",
@@ -568,10 +590,11 @@ describe("useAppStore", () => {
       maneuverAssist: null,
       audioPromptDismissed: false,
     });
+    // Showcase opens on a clear sea; the expert view brings the full set of aids.
     expect(getState().layers).toMatchObject({
-      airflow: true,
+      airflow: false,
       forceVectors: false,
-      bowArc: true,
+      bowArc: false,
     });
 
     getState().setCameraPreset("cinematic");
@@ -579,8 +602,14 @@ describe("useAppStore", () => {
 
     getState().toggleViewMode();
     expect(getState().viewMode).toBe("pro");
+    expect(getState().layers).toMatchObject({ airflow: true, bowArc: true });
+    // Re-selecting the current view keeps what the user has switched by hand.
+    getState().setLayers({ bowArc: false });
+    getState().setViewMode("pro");
+    expect(getState().layers.bowArc).toBe(false);
     getState().setViewMode("showcase");
     expect(getState().viewMode).toBe("showcase");
+    expect(getState().layers).toMatchObject({ airflow: false, bowArc: false });
 
     getState().startShowcaseTour();
     expect(getState().showcaseTourActive).toBe(true);

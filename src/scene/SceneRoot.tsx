@@ -1,13 +1,14 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { Environment } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
-import { Bloom, EffectComposer, ToneMapping } from "@react-three/postprocessing";
+import { Bloom, EffectComposer, FXAA, ToneMapping } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
 import { useTranslation } from "react-i18next";
 import { NoToneMapping } from "three";
 import type { GraphicsQuality } from "@/contracts";
 import { useAppStore } from "@/store";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { QualityGovernor } from "./QualityGovernor";
 import { ENV_ASSETS } from "./assets";
 import { OceanAudio } from "./audio/OceanAudio";
 import { SailboatRig } from "./boat/SailboatRig";
@@ -44,10 +45,21 @@ export function getGraphicsQualityProfile(quality: GraphicsQuality): GraphicsQua
     case "low":
       return { dpr: 1, enableBloom: false, composerMultisampling: 0 };
     case "medium":
-      return { dpr: [1, 1.5], enableBloom: true, composerMultisampling: 0 };
+      return { dpr: [1, 1.5], enableBloom: true, composerMultisampling: 2 };
     case "high":
       return { dpr: [1, 2], enableBloom: true, composerMultisampling: 4 };
   }
+}
+
+/** Shrinks the drawing buffer under load: the tier's ratio for this screen, then the scale. */
+export function scaleDpr(
+  dpr: GraphicsQualityProfile["dpr"],
+  renderScale: number,
+  devicePixelRatio: number,
+): GraphicsQualityProfile["dpr"] {
+  if (renderScale === 1) return dpr;
+  if (typeof dpr === "number") return dpr * renderScale;
+  return Math.min(Math.max(devicePixelRatio, dpr[0]), dpr[1]) * renderScale;
 }
 
 /** Subscribes a WebGL canvas to context loss/restore events, calling preventDefault on loss. */
@@ -194,6 +206,7 @@ function WeatherEnvironmentLights() {
 export function SceneRoot() {
   useKeyboardHelm();
   const quality = useAppStore((state) => state.graphicsQuality);
+  const renderScale = useAppStore((state) => state.renderScale);
   const qualityProfile = getGraphicsQualityProfile(quality);
   const [contextLost, setContextLost] = useState(false);
   const [recoveryKey, setRecoveryKey] = useState(0);
@@ -212,7 +225,7 @@ export function SceneRoot() {
           <Canvas
             key={recoveryKey}
             shadows
-            dpr={qualityProfile.dpr}
+            dpr={scaleDpr(qualityProfile.dpr, renderScale, window.devicePixelRatio)}
             gl={{ antialias: false, toneMapping: NoToneMapping }}
             camera={{ fov: 45, near: 0.2, far: 1500, position: [14, 7, 16] }}
           >
@@ -224,6 +237,7 @@ export function SceneRoot() {
             <SunLight />
             <SkyDome />
             <SkyLight />
+            <QualityGovernor />
 
             <GamepadHelmBridge />
             <ReplayDriver />
@@ -246,7 +260,7 @@ export function SceneRoot() {
             <BoatCameraRig />
             <OceanAudio />
 
-            {/* All tiers keep linear HDR shaders and apply ACES Filmic once; Low drops Bloom & MSAA. */}
+            {/* Every tier tone maps once. Low trades bloom and MSAA for a cheap FXAA pass. */}
             {qualityProfile.enableBloom ? (
               <EffectComposer
                 key={`bloom-${qualityProfile.composerMultisampling}`}
@@ -263,6 +277,7 @@ export function SceneRoot() {
             ) : (
               <EffectComposer key="tonemap-only" multisampling={0}>
                 <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+                <FXAA />
               </EffectComposer>
             )}
           </Canvas>

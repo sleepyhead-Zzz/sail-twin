@@ -81,6 +81,9 @@ export const DEFAULT_APP_STATE = {
   vesselProfileId: "racer-11m" as VesselProfileId,
   weatherPreset: "golden" as WeatherPresetId,
   graphicsQuality: "high" as GraphicsQuality,
+  graphicsQualityLocked: false as boolean,
+  /** Adaptive multiplier on the device pixel ratio, in (0, 1]. */
+  renderScale: 1 as number,
   physicsEngineStatus: "idle" as PhysicsEngineStatus,
   sceneReady: false,
   activeCourse: DEFAULT_COURSE_SPEC,
@@ -195,7 +198,12 @@ export interface UiActions {
   stopShowcaseTour(): void;
   setShowcaseTourStep(step: number): void;
   dismissAudioPrompt(): void;
+  /** A choice by the user: fixes the tier at full resolution until `unlockGraphicsQuality`. */
   setGraphicsQuality(graphicsQuality: GraphicsQuality): void;
+  /** Hands quality back to the adaptive governor, starting from the default tier. */
+  unlockGraphicsQuality(): void;
+  /** The governor's own adjustment; ignored while the user's choice is locked. */
+  adaptGraphics(step: { readonly quality: GraphicsQuality; readonly renderScale: number }): void;
   setSceneReady(sceneReady: boolean): void;
   setCameraPreset(cameraPreset: CameraPreset): void;
   setLayers(patch: Partial<LayerVisibility>): void;

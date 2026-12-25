@@ -34,6 +34,7 @@ function useSettingsPersistence(): void {
         state.speedUnit === last.speedUnit &&
         state.magneticVariationRad === last.magneticVariationRad &&
         state.graphicsQuality === last.graphicsQuality &&
+        state.graphicsQualityLocked === last.graphicsQualityLocked &&
         state.audioVolume === last.audioVolume &&
         state.weatherPreset === last.weatherPreset
       ) {

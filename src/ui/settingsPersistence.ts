@@ -29,6 +29,7 @@ export function loadPersistedSettings(): Partial<PersistedSettings> {
       speedUnit?: SpeedUnit;
       magneticVariationRad?: number;
       graphicsQuality?: GraphicsQuality;
+      graphicsQualityLocked?: boolean;
       audioVolume?: number;
       weatherPreset?: WeatherPresetId;
     } = {};
@@ -48,7 +49,16 @@ export function loadPersistedSettings(): Partial<PersistedSettings> {
       typeof parsed.graphicsQuality === "string" &&
       VALID_QUALITIES.has(parsed.graphicsQuality as GraphicsQuality)
     ) {
-      result.graphicsQuality = parsed.graphicsQuality as GraphicsQuality;
+      const quality = parsed.graphicsQuality as GraphicsQuality;
+      // Compat-Reason: files saved before adaptive quality carry no lock, but a tier other than the
+      // default can only have been picked by hand | Exit: once such files are no longer in browsers.
+      const locked =
+        typeof parsed.graphicsQualityLocked === "boolean"
+          ? parsed.graphicsQualityLocked
+          : quality !== DEFAULT_PERSISTED_SETTINGS.graphicsQuality;
+      result.graphicsQualityLocked = locked;
+      // An adapted tier belongs to the session that measured it; the next one starts fresh.
+      result.graphicsQuality = locked ? quality : DEFAULT_PERSISTED_SETTINGS.graphicsQuality;
     }
     if (typeof parsed.audioVolume === "number" && Number.isFinite(parsed.audioVolume)) {
       result.audioVolume = parsed.audioVolume;
@@ -98,6 +108,7 @@ export function snapshotStoreSettings(): PersistedSettings {
     speedUnit: s.speedUnit,
     magneticVariationRad: s.magneticVariationRad,
     graphicsQuality: s.graphicsQuality,
+    graphicsQualityLocked: s.graphicsQualityLocked,
     audioVolume: s.audioVolume,
     weatherPreset: s.weatherPreset,
   };

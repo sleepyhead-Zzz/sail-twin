@@ -1,4 +1,10 @@
-import { MAX_MAGNETIC_VARIATION_RAD, MIN_MAGNETIC_VARIATION_RAD } from "@/contracts";
+import {
+  DEFAULT_PERSISTED_SETTINGS,
+  MAX_MAGNETIC_VARIATION_RAD,
+  MIN_MAGNETIC_VARIATION_RAD,
+  VIEW_MODE_LAYERS,
+  type ViewMode,
+} from "@/contracts";
 import type { AppSliceCreator, MobilePanelId, UiActions } from "./types";
 
 const CLOSED_MODALS_PATCH = {
@@ -29,17 +35,31 @@ function buildMobilePanelPatch(panel: MobilePanelId | null) {
   };
 }
 
+/** Entering a view brings its own overlay set. Re-selecting the current view keeps manual toggles. */
+function buildViewModePatch(current: { readonly viewMode: ViewMode }, viewMode: ViewMode) {
+  return current.viewMode === viewMode ? {} : { viewMode, layers: VIEW_MODE_LAYERS[viewMode] };
+}
+
 export const createUiSlice: AppSliceCreator<UiActions> = (set) => ({
-  setViewMode: (viewMode) => set({ viewMode }),
+  setViewMode: (viewMode) => set((state) => buildViewModePatch(state, viewMode)),
   toggleViewMode: () =>
-    set(({ viewMode }) => ({ viewMode: viewMode === "showcase" ? "pro" : "showcase" })),
+    set((state) => buildViewModePatch(state, state.viewMode === "showcase" ? "pro" : "showcase")),
   startShowcaseTour: () =>
     set({ showcaseTourActive: true, showcaseTourStep: 0, activeMobilePanel: null }),
   stopShowcaseTour: () => set({ showcaseTourActive: false }),
   setShowcaseTourStep: (step) => set({ showcaseTourStep: Math.max(0, Math.floor(step)) }),
   dismissAudioPrompt: () => set({ audioPromptDismissed: true }),
 
-  setGraphicsQuality: (graphicsQuality) => set({ graphicsQuality }),
+  setGraphicsQuality: (graphicsQuality) =>
+    set({ graphicsQuality, graphicsQualityLocked: true, renderScale: 1 }),
+  unlockGraphicsQuality: () =>
+    set({
+      graphicsQuality: DEFAULT_PERSISTED_SETTINGS.graphicsQuality,
+      graphicsQualityLocked: false,
+      renderScale: 1,
+    }),
+  adaptGraphics: ({ quality, renderScale }) =>
+    set((state) => (state.graphicsQualityLocked ? {} : { graphicsQuality: quality, renderScale })),
   setSceneReady: (sceneReady) => set({ sceneReady }),
   setCameraPreset: (cameraPreset) => set({ cameraPreset }),
   setLayers: (patch) => set(({ layers }) => ({ layers: { ...layers, ...patch } })),
@@ -88,6 +108,9 @@ export const createUiSlice: AppSliceCreator<UiActions> = (set) => ({
         : {}),
       ...(partial.graphicsQuality !== undefined
         ? { graphicsQuality: partial.graphicsQuality }
+        : {}),
+      ...(partial.graphicsQualityLocked !== undefined
+        ? { graphicsQualityLocked: partial.graphicsQualityLocked, renderScale: 1 }
         : {}),
       ...(partial.audioVolume !== undefined
         ? { audioVolume: clamp(partial.audioVolume, 0, 1) }

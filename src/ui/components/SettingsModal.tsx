@@ -30,9 +30,14 @@ const SPEED_UNITS: readonly {
 const WEATHER_PRESETS: readonly WeatherPresetId[] = ["midday", "golden", "squall", "dusk"];
 
 const QUALITY_LEVELS: readonly {
-  readonly value: GraphicsQuality;
-  readonly labelKey: "settings.qualityLow" | "settings.qualityMedium" | "settings.qualityHigh";
+  readonly value: GraphicsQuality | "auto";
+  readonly labelKey:
+    | "settings.qualityAuto"
+    | "settings.qualityLow"
+    | "settings.qualityMedium"
+    | "settings.qualityHigh";
 }[] = [
+  { value: "auto", labelKey: "settings.qualityAuto" },
   { value: "low", labelKey: "settings.qualityLow" },
   { value: "medium", labelKey: "settings.qualityMedium" },
   { value: "high", labelKey: "settings.qualityHigh" },
@@ -64,7 +69,9 @@ export function SettingsModal() {
   const weatherPreset = useAppStore((state) => state.weatherPreset);
   const setWeatherPreset = useAppStore((state) => state.setWeatherPreset);
   const graphicsQuality = useAppStore((state) => state.graphicsQuality);
+  const graphicsQualityLocked = useAppStore((state) => state.graphicsQualityLocked);
   const setGraphicsQuality = useAppStore((state) => state.setGraphicsQuality);
+  const unlockGraphicsQuality = useAppStore((state) => state.unlockGraphicsQuality);
   const audioVolume = useAppStore((state) => state.audioVolume);
   const setAudioVolume = useAppStore((state) => state.setAudioVolume);
   const audioStatus = useAppStore((state) => state.audioStatus);
@@ -183,10 +190,13 @@ export function SettingsModal() {
           label={t("settings.quality")}
           testIdPrefix="btn-setting-quality"
           options={QUALITY_LEVELS.map(({ value, labelKey }) => ({ value, label: t(labelKey) }))}
-          value={graphicsQuality}
-          onChange={setGraphicsQuality}
+          value={graphicsQualityLocked ? graphicsQuality : "auto"}
+          onChange={(value) =>
+            value === "auto" ? unlockGraphicsQuality() : setGraphicsQuality(value)
+          }
           fullWidth
         />
+        <p className="text-[11px] leading-relaxed text-slate-400">{t("settings.qualityHint")}</p>
       </div>
 
       <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.03] p-3">

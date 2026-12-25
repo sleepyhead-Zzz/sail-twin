@@ -34,6 +34,8 @@ export interface PersistedSettings {
   /** Magnetic declination/variation in radians, clamped to [-π/6, π/6] (east positive). */
   readonly magneticVariationRad: number;
   readonly graphicsQuality: GraphicsQuality;
+  /** True once the user has picked a quality; adaptive quality then leaves it alone. */
+  readonly graphicsQualityLocked: boolean;
   /** Master ocean/interaction audio volume in [0, 1]. */
   readonly audioVolume: number;
   readonly weatherPreset: WeatherPresetId;
@@ -48,6 +50,7 @@ export const DEFAULT_PERSISTED_SETTINGS: PersistedSettings = {
   speedUnit: "knots",
   magneticVariationRad: DEFAULT_MAGNETIC_VARIATION_RAD,
   graphicsQuality: "high",
+  graphicsQualityLocked: false,
   audioVolume: DEFAULT_AUDIO_VOLUME,
   weatherPreset: "golden",
 };
@@ -282,16 +285,30 @@ export const DEFAULT_CONTROL_INPUTS: ControlInputs = {
   jibSailAngleRad: 0,
   autoTrim: true,
 };
-export const DEFAULT_LAYER_VISIBILITY: LayerVisibility = {
-  track: true,
-  windVectors: false,
-  hud: true,
-  laylines: false,
-  courseOverlay: true,
-  airflow: true,
-  forceVectors: false,
-  bowArc: true,
+/** Showcase keeps the sea clear; the expert view overlays wind, flow and tactical aids. */
+export const VIEW_MODE_LAYERS: Readonly<Record<ViewMode, LayerVisibility>> = {
+  showcase: {
+    track: true,
+    windVectors: false,
+    hud: true,
+    laylines: false,
+    courseOverlay: true,
+    airflow: false,
+    forceVectors: false,
+    bowArc: false,
+  },
+  pro: {
+    track: true,
+    windVectors: false,
+    hud: true,
+    laylines: false,
+    courseOverlay: true,
+    airflow: true,
+    forceVectors: false,
+    bowArc: true,
+  },
 };
+export const DEFAULT_LAYER_VISIBILITY: LayerVisibility = VIEW_MODE_LAYERS[DEFAULT_VIEW_MODE];
 export const DEFAULT_PLAYBACK_STATE: PlaybackState = {
   timeSec: 0,
   durationSec: 0,

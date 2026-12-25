@@ -12,6 +12,7 @@ import {
   DEFAULT_PERSISTED_SETTINGS,
   DEFAULT_SEA_STATE,
   DEFAULT_VIEW_MODE,
+  VIEW_MODE_LAYERS,
   DEFAULT_WIND_PARAMS,
   DEG_TO_RAD,
   GRAVITY_MPS2,
@@ -71,11 +72,9 @@ describe("sloop geometry and sea state", () => {
     expect(viewModes).toContain(DEFAULT_VIEW_MODE);
     const maneuverKinds: readonly ManeuverAssistKind[] = ["tack", "gybe"];
     expect(maneuverKinds).toHaveLength(2);
-    expect(DEFAULT_LAYER_VISIBILITY).toMatchObject({
-      airflow: true,
-      forceVectors: false,
-      bowArc: true,
-    });
+    expect(DEFAULT_LAYER_VISIBILITY).toBe(VIEW_MODE_LAYERS[DEFAULT_VIEW_MODE]);
+    expect(VIEW_MODE_LAYERS.showcase).toMatchObject({ airflow: false, bowArc: false });
+    expect(VIEW_MODE_LAYERS.pro).toMatchObject({ airflow: true, bowArc: true });
     expect(createEmptyForceBreakdown()).toEqual({
       sailDriveWorld: { x: 0, y: 0, z: 0 },
       sailSideWorld: { x: 0, y: 0, z: 0 },

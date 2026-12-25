@@ -145,7 +145,8 @@ describe("dynamic 4-weather presets & quality profiles", () => {
     expect(low.composerMultisampling).toBe(0);
     expect(med.dpr).toEqual([1, 1.5]);
     expect(med.enableBloom).toBe(true);
-    expect(med.composerMultisampling).toBe(0);
+    // Low has no MSAA, so its composer runs FXAA instead.
+    expect(med.composerMultisampling).toBe(2);
     expect(high.dpr).toEqual([1, 2]);
     expect(high.enableBloom).toBe(true);
     expect(high.composerMultisampling).toBe(4);

@@ -209,6 +209,9 @@ export const enWorkbench = {
     magVarWest: "{{deg}}° W (Magnetic)",
     weather: "Weather & lighting",
     quality: "Graphics quality",
+    qualityAuto: "Auto",
+    qualityHint:
+      "Auto starts at full quality on desktop and eases off only when the device falls behind. Any other choice stays fixed.",
     qualityLow: "Low",
     qualityMedium: "Medium",
     qualityHigh: "High",
