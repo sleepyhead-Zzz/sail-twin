@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SEA_STATE,
   SEA_STATE_PRESETS,
-  createDefaultFieldProvenance,
   type SeaStateParams,
   type TelemetryDataset,
 } from "@/contracts";
 import { createWaveFieldSampler } from "@/domain";
+import { makeTestDataset } from "@/testHelpers/telemetryFixtures";
 import { createOceanGeometry, detailQualityLevel } from "../ocean/OceanSurface";
 import {
   WAVE_COMPONENT_COUNT,
@@ -313,20 +313,15 @@ describe("resolveEffectiveSeaState", () => {
     seaState?: SeaStateParams,
     source: TelemetryDataset["meta"]["source"] = "imported-csv",
   ): TelemetryDataset {
-    return {
-      meta: {
-        id: "ds-1",
-        name: "Test",
-        source,
-        durationSec: 10,
-        frameCount: 0,
-        originGeo: null,
-        ...(seaState ? { seaState } : {}),
-      },
-      fieldProvenance: createDefaultFieldProvenance(),
+    return makeTestDataset({
+      id: "ds-1",
+      name: "Test",
+      source,
+      durationSec: 10,
+      provenance: "derived",
       frames: [],
       ...(seaState ? { seaState } : {}),
-    };
+    });
   }
 
   it("uses the active dataset seaState in replay mode when present", () => {

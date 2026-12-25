@@ -24,7 +24,6 @@ import {
 import {
   DEFAULT_COURSE_SPEC,
   DEFAULT_LIVE_STREAM_STATS,
-  createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type TelemetryDataset,
   type TelemetryStreamPort,
@@ -43,6 +42,7 @@ import {
   telemetryChannel,
   useAppStore,
 } from "@/store";
+import { makeTestDataset, makeTestScorecard } from "@/testHelpers/telemetryFixtures";
 import { HudRoot, launchDemoPack } from "../HudRoot";
 import {
   CourseEditorModal,
@@ -219,26 +219,19 @@ describe("MissionSelectionHallModal, TrainingMissionHud, ScorecardModal, and off
     // Active course is nearshore harbor, while scorecard belongs to open-water-default with no linked dataset.
     useAppStore.getState().setActiveCourse(getCoursePreset("nearshore-harbor"));
 
-    const orphanCard = {
+    const orphanCard = makeTestScorecard({
       id: "sc-orphan-1",
-      missionId: "windward-leeward" as const,
+      missionId: "windward-leeward",
       courseId: "open-water-default",
-      vesselProfileId: "racer-11m" as const,
       completedAtMs: Date.UTC(2026, 6, 1, 12, 0, 0),
-      durationSec: 45,
       distanceM: 0,
-      completionStatus: "incomplete" as const,
-      baseScore: 40,
-      totalPenaltyPoints: 0,
+      completionStatus: "incomplete",
       totalScore: 40,
-      grade: "Incomplete" as const,
+      grade: "Incomplete",
       meanPolarEfficiencyPct: null,
       validPolarRatio: 0,
       maxAbsRollRad: 0,
-      dimensions: [],
-      objectives: [],
-      penalties: [],
-    };
+    });
 
     const zhHtml = buildScorecardHtmlReport(orphanCard, "zh-CN");
     expect(zhHtml).not.toContain("windward-leeward");
@@ -730,21 +723,15 @@ describe("Harbor course lifecycle across modes", () => {
 
 describe("Final adversarial regression suite (#68)", () => {
   it("1a: imported -> startMission -> frame -> switchMode('replay') preserves preferredReplayDatasetId and saves no junk recording", () => {
-    const imported: TelemetryDataset = {
-      meta: {
-        id: "imported-csv-custom-1a",
-        name: "My Imported Voyage",
-        source: "imported-csv",
-        durationSec: 20,
-        frameCount: 2,
-        originGeo: null,
-      },
-      fieldProvenance: createDefaultFieldProvenance("measured"),
+    const imported = makeTestDataset({
+      id: "imported-csv-custom-1a",
+      name: "My Imported Voyage",
+      source: "imported-csv",
       frames: [
         createNeutralTelemetryFrame({ timestampSec: 0, sogMps: 4 }),
         createNeutralTelemetryFrame({ timestampSec: 20, sogMps: 4 }),
       ],
-    };
+    });
 
     useAppStore.getState().setActiveDataset(builtin);
     expect(loadImported(imported)).toBe(true);
@@ -891,36 +878,22 @@ describe("Final adversarial regression suite (#68)", () => {
 
   it("4: VoyageChartsDrawer computes a shared Y-axis scale for primary and comparison SOG series", () => {
     const vessel = getVesselProfile("racer-11m");
-    const slowDs: TelemetryDataset = {
-      meta: {
-        id: "slow-sog",
-        name: "Slow",
-        source: "recorded",
-        durationSec: 10,
-        frameCount: 2,
-        originGeo: null,
-      },
-      fieldProvenance: createDefaultFieldProvenance("measured"),
+    const slowDs = makeTestDataset({
+      id: "slow-sog",
+      name: "Slow",
       frames: [
         createNeutralTelemetryFrame({ timestampSec: 0, sogMps: 2.0 }),
         createNeutralTelemetryFrame({ timestampSec: 10, sogMps: 2.0 }),
       ],
-    };
-    const fastDs: TelemetryDataset = {
-      meta: {
-        id: "fast-sog",
-        name: "Fast",
-        source: "recorded",
-        durationSec: 10,
-        frameCount: 2,
-        originGeo: null,
-      },
-      fieldProvenance: createDefaultFieldProvenance("measured"),
+    });
+    const fastDs = makeTestDataset({
+      id: "fast-sog",
+      name: "Fast",
       frames: [
         createNeutralTelemetryFrame({ timestampSec: 0, sogMps: 6.0 }),
         createNeutralTelemetryFrame({ timestampSec: 10, sogMps: 6.0 }),
       ],
-    };
+    });
 
     const slowPts = computeVoyageAnalytics(slowDs, vessel).points;
     const fastPts = computeVoyageAnalytics(fastDs, vessel).points;

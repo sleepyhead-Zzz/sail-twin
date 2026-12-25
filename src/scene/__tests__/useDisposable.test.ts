@@ -1,31 +1,12 @@
 import { StrictMode, createElement, useEffect } from "react";
-import { act, createRoot, extend } from "@react-three/fiber";
-import { Object3D, type WebGLRenderer } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindWebGLContextHandlers } from "../SceneRoot";
 import { useDisposable } from "../useDisposable";
+import { createHeadlessR3fRoot, flushMicrotasks } from "./helpers/headlessR3f";
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
-
-async function flushMicrotasks(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
-}
-
-async function createHeadlessRoot() {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  extend({ Object3D });
-  const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
-  const root = createRoot(canvas as unknown as HTMLCanvasElement);
-  await root.configure({
-    frameloop: "never",
-    size: { width: 1, height: 1, top: 0, left: 0 },
-    gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
-  });
-  return root;
-}
 
 interface MockGpuResource {
   readonly id: number;
@@ -37,7 +18,7 @@ interface MockGpuResource {
 
 describe("useDisposable under React 19 StrictMode", () => {
   it("keeps the active GPU resource undisposed across StrictMode double-mount and disposes cleanly on true unmount", async () => {
-    const root = await createHeadlessRoot();
+    const headless = await createHeadlessR3fRoot();
     const created: MockGpuResource[] = [];
     let activeResource: MockGpuResource | null = null;
     let effectMounts = 0;
@@ -72,12 +53,10 @@ describe("useDisposable under React 19 StrictMode", () => {
 
     // Establish the StrictMode boundary first, then mount the child so React 19 runs its full
     // StrictEffects double-mount (mount -> cleanup -> remount), matching `<Canvas>` inside `<StrictMode>`.
-    await act(async () => {
-      root.render(createElement(StrictMode, null, null));
-    });
-    await act(async () => {
-      root.render(createElement(StrictMode, null, createElement(Harness, { tag: "initial" })));
-    });
+    await headless.render(createElement(StrictMode, null, null));
+    await headless.render(
+      createElement(StrictMode, null, createElement(Harness, { tag: "initial" })),
+    );
     await flushMicrotasks();
 
     // Prove React 19 StrictMode actually ran its mount -> cleanup -> remount cycle.
@@ -93,9 +72,9 @@ describe("useDisposable under React 19 StrictMode", () => {
 
     // Changing deps replaces the resource once (no double-alloc leak), disposes old, keeps new live.
     const firstActive = activeResource!;
-    await act(async () => {
-      root.render(createElement(StrictMode, null, createElement(Harness, { tag: "updated" })));
-    });
+    await headless.render(
+      createElement(StrictMode, null, createElement(Harness, { tag: "updated" })),
+    );
     await flushMicrotasks();
 
     expect(created).toHaveLength(2);
@@ -108,9 +87,7 @@ describe("useDisposable under React 19 StrictMode", () => {
 
     // True unmount disposes the remaining resource once; every created resource is accounted for.
     const secondActive = activeResource!;
-    await act(async () => {
-      root.unmount();
-    });
+    await headless.unmount();
     await flushMicrotasks();
 
     expect(created).toHaveLength(2);

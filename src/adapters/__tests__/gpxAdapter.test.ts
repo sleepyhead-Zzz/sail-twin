@@ -2,11 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SEA_STATE,
   TELEMETRY_FIELD_KEYS,
-  createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   isFiniteTelemetryFrame,
-  type TelemetryDataset,
 } from "@/contracts";
+import { makeTestDataset } from "@/testHelpers/telemetryFixtures";
 import {
   createBuiltinTrackGenerator,
   createCsvJsonParser,
@@ -151,22 +150,17 @@ describe("GPX & CSV exporters round-trip fidelity", () => {
   });
 
   it("carries sub-millisecond microsecond rounding cleanly to the next millisecond without malformed .0001000Z", () => {
-    const dataset: TelemetryDataset = {
-      meta: {
-        id: "carry-test",
-        name: "Carry Test",
-        source: "recorded",
-        durationSec: 0.0015,
-        frameCount: 3,
-        originGeo: { latDeg: 36.05, lonDeg: 120.4 },
-      },
-      fieldProvenance: createDefaultFieldProvenance("measured"),
+    const dataset = makeTestDataset({
+      id: "carry-test",
+      name: "Carry Test",
+      durationSec: 0.0015,
+      originGeo: { latDeg: 36.05, lonDeg: 120.4 },
       frames: [
         createNeutralTelemetryFrame({ timestampSec: 0 }),
         createNeutralTelemetryFrame({ timestampSec: 0.0009998, x: 1 }),
         createNeutralTelemetryFrame({ timestampSec: 0.0015, x: 2 }),
       ],
-    };
+    });
 
     const xml = exportGpx(dataset, { startEpochMs: Date.UTC(2026, 5, 18, 9, 30, 0) });
     expect(xml).not.toContain(".0001000Z");

@@ -3,14 +3,9 @@ import { Suspense, lazy } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  DEFAULT_PERSISTED_SETTINGS,
-  DEG_TO_RAD,
-  createDefaultFieldProvenance,
-  createNeutralTelemetryFrame,
-  type TelemetryDataset,
-} from "@/contracts";
+import { DEFAULT_PERSISTED_SETTINGS, DEG_TO_RAD, createNeutralTelemetryFrame } from "@/contracts";
 import { collisionChannel, telemetryChannel, useAppStore } from "@/store";
+import { makeTestSailingDataset } from "@/testHelpers/telemetryFixtures";
 import { HudRoot, LazyChunkBoundary, launchDemoPack } from "../HudRoot";
 import { TactileHelmBar } from "../components/TactileHelmBar";
 import { useViewportTier } from "../hooks/useViewportTier";
@@ -25,35 +20,6 @@ import { trainingController } from "../trainingController";
 
 function renderWithI18n(ui: React.ReactElement) {
   return render(<I18nextProvider i18n={i18next}>{ui}</I18nextProvider>);
-}
-
-function makeTestDataset(): TelemetryDataset {
-  const f0 = createNeutralTelemetryFrame({
-    timestampSec: 0,
-    sogMps: 5.0,
-    headingRad: 45 * DEG_TO_RAD,
-    trueWindSpeedMps: 8.0,
-    trueWindDirRad: 90 * DEG_TO_RAD,
-  });
-  const f1 = createNeutralTelemetryFrame({
-    timestampSec: 60,
-    sogMps: 5.5,
-    headingRad: 45 * DEG_TO_RAD,
-    trueWindSpeedMps: 8.0,
-    trueWindDirRad: 90 * DEG_TO_RAD,
-  });
-  return {
-    meta: {
-      id: "responsive-test-track",
-      name: "Responsive Test Track",
-      source: "builtin",
-      durationSec: 60,
-      frameCount: 2,
-      originGeo: null,
-    },
-    fieldProvenance: createDefaultFieldProvenance("measured"),
-    frames: [f0, f1],
-  };
 }
 
 interface MockMatchMediaController {
@@ -141,7 +107,10 @@ function resetState() {
   collisionChannel.reset();
   window.localStorage.clear();
 
-  const ds = makeTestDataset();
+  const ds = makeTestSailingDataset({
+    id: "responsive-test-track",
+    name: "Responsive Test Track",
+  });
   telemetryChannel.publishFrame(ds.frames[0]!);
   useAppStore.setState({
     ...useAppStore.getInitialState(),

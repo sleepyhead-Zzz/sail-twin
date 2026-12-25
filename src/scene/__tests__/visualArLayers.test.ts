@@ -1,6 +1,5 @@
 import { createElement } from "react";
-import { act, createRoot, extend } from "@react-three/fiber";
-import { Group, Mesh, Object3D, Quaternion, Vector3, type WebGLRenderer } from "three";
+import { Group, Mesh, Quaternion, Vector3 } from "three";
 import { BOAT_RIG_DIMENSIONS, DEG_TO_RAD, createNeutralTelemetryFrame } from "@/contracts";
 import { computeOptimalVmgAngles, getVesselProfile, shortestAngleDelta } from "@/domain";
 import { forceChannel, telemetryChannel, useAppStore } from "@/store";
@@ -24,6 +23,7 @@ import {
   createTacticalArcBearings,
 } from "../effects/TacticalBowArc";
 import { SKY_FRAGMENT_GLSL } from "../sky/SkyDome";
+import { mountHeadlessR3f } from "./helpers/headlessR3f";
 
 const initialState = useAppStore.getInitialState();
 
@@ -161,16 +161,6 @@ describe("ForceVectors3D scaling, dead-calm NaN safety & live rendering", () => 
   });
 
   it("renders ForceVectors3D from forceChannel with zero Zustand setState calls in useFrame", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    extend({ Object3D, Group, Mesh });
-    const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
-    const root = createRoot(canvas as unknown as HTMLCanvasElement);
-    await root.configure({
-      frameloop: "never",
-      size: { width: 1, height: 1, top: 0, left: 0 },
-      gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
-    });
-
     useAppStore.getState().setLayers({ forceVectors: true });
     telemetryChannel.publishFrame(
       createNeutralTelemetryFrame({ x: 10, z: -20, headingRad: 0, trueWindSpeedMps: 8 }),
@@ -183,26 +173,26 @@ describe("ForceVectors3D scaling, dead-calm NaN safety & live rendering", () => 
       true,
     );
 
-    const store = await act(async () => root.render(createElement(ForceVectors3D)));
+    const mounted = await mountHeadlessR3f(createElement(ForceVectors3D), { Group, Mesh });
     const setStateSpy = vi.spyOn(useAppStore, "setState");
-    await act(async () => store.getState().advance(0.05));
+    await mounted.advance(0.05);
     expect(setStateSpy).not.toHaveBeenCalled();
 
-    const drive = store.getState().scene.getObjectByName("ForceArrow-SailDrive");
-    const side = store.getState().scene.getObjectByName("ForceArrow-SailSide");
-    const keel = store.getState().scene.getObjectByName("ForceArrow-KeelSide");
+    const drive = mounted.scene.getObjectByName("ForceArrow-SailDrive");
+    const side = mounted.scene.getObjectByName("ForceArrow-SailSide");
+    const keel = mounted.scene.getObjectByName("ForceArrow-KeelSide");
     expect(drive?.visible).toBe(true);
     expect(side?.visible).toBe(true);
     expect(keel?.visible).toBe(true);
 
     // Clearing forceChannel (calm / inactive) hides all three arrows cleanly.
     forceChannel.clear();
-    await act(async () => store.getState().advance(0.1));
+    await mounted.advance(0.1);
     expect(drive?.visible).toBe(false);
     expect(side?.visible).toBe(false);
     expect(keel?.visible).toBe(false);
 
-    await act(async () => root.unmount());
+    await mounted.unmount();
   });
 });
 

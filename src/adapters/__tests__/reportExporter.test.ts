@@ -14,6 +14,7 @@ import {
   getMissionSpec,
   getVesselProfile,
 } from "@/domain";
+import { makeTestScorecard } from "@/testHelpers/telemetryFixtures";
 import {
   createBuiltinTrackGenerator,
   createCoachReferenceTrack,
@@ -112,17 +113,14 @@ function createTestLocalizer(
 }
 
 function makeScorecard(overrides: Partial<MissionScorecard> = {}): MissionScorecard {
-  return {
+  return makeTestScorecard({
     id: "sc-2026-001",
     missionId: "windward-leeward",
-    vesselProfileId: "racer-11m",
     courseId: "course-windward-leeward",
     completedAtMs: Date.UTC(2026, 5, 18, 14, 30, 0),
     durationSec: 60,
     distanceM: 215.4,
-    completionStatus: "completed",
     totalScore: 86.5,
-    grade: "A",
     baseScore: 96.5,
     totalPenaltyPoints: 10,
     meanPolarEfficiencyPct: 91.2,
@@ -178,7 +176,7 @@ function makeScorecard(overrides: Partial<MissionScorecard> = {}): MissionScorec
     ],
     datasetId: "builtin-2026",
     ...overrides,
-  };
+  });
 }
 
 describe("exportScorecardHtml", () => {

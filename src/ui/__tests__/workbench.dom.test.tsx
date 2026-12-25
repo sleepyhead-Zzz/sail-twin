@@ -6,12 +6,12 @@ import { getDefaultVoyageRepository } from "@/adapters";
 import {
   DEFAULT_PERSISTED_SETTINGS,
   DEG_TO_RAD,
-  createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type TelemetryDataset,
 } from "@/contracts";
 import { getCoursePreset } from "@/domain";
 import { collisionChannel, telemetryChannel, useAppStore } from "@/store";
+import { makeTestSailingDataset, makeTestScorecard } from "@/testHelpers/telemetryFixtures";
 import { HudRoot } from "../HudRoot";
 import { GlossaryTerm } from "../components/GlossaryTerm";
 import { ImportModal } from "../components/import/ImportModal";
@@ -42,44 +42,7 @@ function renderWithI18n(ui: React.ReactElement) {
   return render(<I18nextProvider i18n={i18next}>{ui}</I18nextProvider>);
 }
 
-function makeTestDataset(overrides?: {
-  id?: string;
-  derivedSog?: boolean;
-  durationSec?: number;
-}): TelemetryDataset {
-  const durationSec = overrides?.durationSec ?? 60;
-  const prov = createDefaultFieldProvenance("measured");
-  const fieldProvenance = overrides?.derivedSog
-    ? { ...prov, sogMps: "derived" as const, vx: "derived" as const, vz: "derived" as const }
-    : prov;
-
-  const f0 = createNeutralTelemetryFrame();
-  f0.timestampSec = 0;
-  f0.sogMps = 5.0;
-  f0.headingRad = 45 * DEG_TO_RAD;
-  f0.trueWindSpeedMps = 8.0;
-  f0.trueWindDirRad = 90 * DEG_TO_RAD;
-
-  const f1 = createNeutralTelemetryFrame();
-  f1.timestampSec = durationSec;
-  f1.sogMps = 5.5;
-  f1.headingRad = 45 * DEG_TO_RAD;
-  f1.trueWindSpeedMps = 8.0;
-  f1.trueWindDirRad = 90 * DEG_TO_RAD;
-
-  return {
-    meta: {
-      id: overrides?.id ?? "test-track-dom",
-      name: "DOM Test Track",
-      source: "builtin",
-      durationSec,
-      frameCount: 2,
-      originGeo: null,
-    },
-    fieldProvenance,
-    frames: [f0, f1],
-  };
-}
+const makeTestDataset = makeTestSailingDataset;
 
 function resetWorkbenchState() {
   showcaseTourController.stop();
@@ -206,26 +169,21 @@ describe("SettingsModal + localStorage persistence", () => {
       presetId: "custom" as const,
     };
     await repo.saveCourse(customCourse);
-    await repo.saveScorecard({
-      id: "sc-clear-test",
-      missionId: "tack-drill",
-      courseId: customCourse.id,
-      vesselProfileId: "trainer-7m",
-      completedAtMs: 1000,
-      durationSec: 1,
-      distanceM: 0,
-      completionStatus: "incomplete",
-      baseScore: 40,
-      totalPenaltyPoints: 0,
-      totalScore: 40,
-      grade: "Incomplete",
-      meanPolarEfficiencyPct: null,
-      validPolarRatio: 0,
-      maxAbsRollRad: 0,
-      dimensions: [],
-      objectives: [],
-      penalties: [],
-    });
+    await repo.saveScorecard(
+      makeTestScorecard({
+        id: "sc-clear-test",
+        courseId: customCourse.id,
+        vesselProfileId: "trainer-7m",
+        durationSec: 1,
+        distanceM: 0,
+        completionStatus: "incomplete",
+        totalScore: 40,
+        grade: "Incomplete",
+        meanPolarEfficiencyPct: null,
+        validPolarRatio: 0,
+        maxAbsRollRad: 0,
+      }),
+    );
     expect((await repo.listCourses()).length).toBeGreaterThan(0);
     expect((await repo.listScorecards()).length).toBeGreaterThan(0);
 

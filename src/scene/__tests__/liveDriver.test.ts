@@ -1,6 +1,4 @@
 import { createElement } from "react";
-import { act, createRoot, extend } from "@react-three/fiber";
-import { Object3D, type WebGLRenderer } from "three";
 import { createNeutralTelemetryFrame } from "@/contracts";
 import { normalizeAngle2Pi } from "@/domain";
 import {
@@ -17,6 +15,7 @@ import {
   createLiveDriverState,
   stepLiveDriver,
 } from "../drivers/LiveDriver";
+import { mountHeadlessR3f } from "./helpers/headlessR3f";
 
 const initialState = useAppStore.getInitialState();
 
@@ -245,25 +244,8 @@ describe("stepLiveDriver", () => {
 });
 
 describe("LiveDriver component", () => {
-  async function mountLiveDriver() {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    extend({ Object3D });
-    const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
-    const root = createRoot(canvas as unknown as HTMLCanvasElement);
-    await root.configure({
-      frameloop: "never",
-      size: { width: 1, height: 1, top: 0, left: 0 },
-      gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
-    });
-    const store = await act(async () => root.render(createElement(LiveDriver)));
-    return {
-      advance: (timeSec: number) => act(async () => store.getState().advance(timeSec)),
-      unmount: () => act(async () => root.unmount()),
-    };
-  }
-
   it("publishes to telemetryChannel, feeds recordingBuffer, and never calls setState in useFrame", async () => {
-    const mounted = await mountLiveDriver();
+    const mounted = await mountHeadlessR3f(createElement(LiveDriver));
 
     // Outside live mode, liveBuffer packets are ignored.
     useAppStore.getState().setMode("replay");

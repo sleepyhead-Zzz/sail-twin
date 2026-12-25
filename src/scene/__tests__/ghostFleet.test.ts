@@ -1,12 +1,11 @@
 import { createElement } from "react";
-import { act, createRoot, extend } from "@react-three/fiber";
-import { Group, Mesh, Object3D, type WebGLRenderer } from "three";
+import { Group, Mesh } from "three";
 import {
-  createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type ComparisonTrackConfig,
   type TelemetryDataset,
 } from "@/contracts";
+import { makeTestDataset } from "@/testHelpers/telemetryFixtures";
 import {
   MAX_COMPARISON_VESSELS,
   createMultiVesselChannel,
@@ -22,6 +21,7 @@ import {
   createMultiVesselStepperState,
   stepMultiVesselTracks,
 } from "../drivers/multiVesselStepper";
+import { mountHeadlessR3f } from "./helpers/headlessR3f";
 
 const initialState = useAppStore.getInitialState();
 
@@ -53,18 +53,14 @@ function makeTrackDataset(
       rudderAngleRad: 0.08,
     }),
   );
-  return {
-    meta: {
-      id,
-      name: `Track ${id}`,
-      source: "imported-csv",
-      durationSec: 20,
-      frameCount: frames.length,
-      originGeo: { latDeg: 36, lonDeg: 120 },
-    },
+  return makeTestDataset({
+    id,
+    name: `Track ${id}`,
+    source: "imported-csv",
+    originGeo: { latDeg: 36, lonDeg: 120 },
+    provenance: "derived",
     frames,
-    fieldProvenance: createDefaultFieldProvenance(),
-  };
+  });
 }
 
 describe("stepMultiVesselTracks", () => {
@@ -184,16 +180,6 @@ describe("stepMultiVesselTracks", () => {
 
 describe("ReplayDriver + GhostSailboat 3D integration", () => {
   it("animates GhostSailboat slots from multiVesselChannel and clears on mode change with zero setState in useFrame", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    extend({ Object3D, Group, Mesh });
-    const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
-    const root = createRoot(canvas as unknown as HTMLCanvasElement);
-    await root.configure({
-      frameloop: "never",
-      size: { width: 1, height: 1, top: 0, left: 0 },
-      gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
-    });
-
     const primary = makeTrackDataset("primary", 0, 2);
     const rival = makeTrackDataset("rival", 0, 4);
     useAppStore.getState().setActiveDataset(primary);
@@ -209,18 +195,17 @@ describe("ReplayDriver + GhostSailboat 3D integration", () => {
     ]);
     useAppStore.getState().setPlayback({ timeSec: 10, isPlaying: false });
 
-    const store = await act(async () =>
-      root.render(
-        createElement("group", null, createElement(ReplayDriver), createElement(GhostSailboat)),
-      ),
+    const mounted = await mountHeadlessR3f(
+      createElement("group", null, createElement(ReplayDriver), createElement(GhostSailboat)),
+      { Group, Mesh },
     );
 
     const setStateSpy = vi.spyOn(useAppStore, "setState");
-    await act(async () => store.getState().advance(0.05));
+    await mounted.advance(0.05);
     expect(setStateSpy).not.toHaveBeenCalled();
 
-    const slot0Obj = store.getState().scene.getObjectByName("GhostVesselSlot-0");
-    const slot1Obj = store.getState().scene.getObjectByName("GhostVesselSlot-1");
+    const slot0Obj = mounted.scene.getObjectByName("GhostVesselSlot-0");
+    const slot1Obj = mounted.scene.getObjectByName("GhostVesselSlot-1");
     expect(slot0Obj).toBeDefined();
     expect(slot0Obj!.visible).toBe(true);
     expect(slot0Obj!.position.x).toBeCloseTo(40, 4);
@@ -229,10 +214,10 @@ describe("ReplayDriver + GhostSailboat 3D integration", () => {
     // Switching to live mode clears multiVesselChannel and hides all ghost slots.
     setStateSpy.mockRestore();
     useAppStore.getState().setMode("live");
-    await act(async () => store.getState().advance(0.1));
+    await mounted.advance(0.1);
     expect(multiVesselChannel.getActiveCount()).toBe(0);
     expect(slot0Obj!.visible).toBe(false);
 
-    await act(async () => root.unmount());
+    await mounted.unmount();
   });
 });

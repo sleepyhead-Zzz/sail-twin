@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   TELEMETRY_FIELD_KEYS,
-  createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type TelemetryDataset,
 } from "@/contracts";
+import { makeTestDataset } from "@/testHelpers/telemetryFixtures";
 import {
   normalizeAngle2Pi,
   normalizeAnglePi,
@@ -19,18 +19,13 @@ const frames = [0, 1, 5, 7].map((timestampSec, i) => {
   frame.timestampSec = timestampSec;
   return Object.freeze(frame);
 });
-const dataset: TelemetryDataset = {
-  meta: {
-    id: "test",
-    name: "test",
-    source: "builtin",
-    durationSec: 7,
-    frameCount: frames.length,
-    originGeo: null,
-  },
+const dataset = makeTestDataset({
+  id: "test",
+  name: "test",
+  source: "builtin",
+  provenance: "derived",
   frames,
-  fieldProvenance: createDefaultFieldProvenance(),
-};
+});
 
 describe("angle arithmetic", () => {
   it("reduces multiple turns and crosses north in either direction", () => {
@@ -99,18 +94,13 @@ describe("trySampleDatasetAtTime", () => {
   });
 
   it("guards empty datasets cleanly without indexing frames[0] or mutating target", () => {
-    const emptyDataset: TelemetryDataset = {
-      meta: {
-        id: "empty",
-        name: "Empty",
-        source: "imported-csv",
-        durationSec: 0,
-        frameCount: 0,
-        originGeo: null,
-      },
+    const emptyDataset = makeTestDataset({
+      id: "empty",
+      name: "Empty",
+      source: "imported-csv",
+      provenance: "derived",
       frames: [],
-      fieldProvenance: createDefaultFieldProvenance(),
-    };
+    });
     const target = createNeutralTelemetryFrame({ x: 42, sogMps: 3.5 });
     expect(trySampleDatasetAtTime(emptyDataset, 0, target)).toBe(false);
     expect(trySampleDatasetAtTime(emptyDataset, 12, target)).toBe(false);

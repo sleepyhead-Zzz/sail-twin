@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   DEG_TO_RAD,
-  createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type CanonicalTelemetryFrame,
   type TelemetryDataset,
 } from "@/contracts";
+import { makeTestDataset } from "@/testHelpers/telemetryFixtures";
 import {
   POLAR_EFFICIENCY_MAX_PCT,
   computeLaylines,
@@ -19,19 +19,7 @@ import { getVesselProfile, samplePolarSpeedMps } from "../vessels";
 const racer = getVesselProfile("racer-11m");
 
 function makeDataset(frames: readonly CanonicalTelemetryFrame[]): TelemetryDataset {
-  return {
-    meta: {
-      id: "test-voyage",
-      name: "Test Voyage",
-      source: "recorded",
-      durationSec:
-        frames.length >= 2 ? frames[frames.length - 1]!.timestampSec - frames[0]!.timestampSec : 0,
-      frameCount: frames.length,
-      originGeo: null,
-    },
-    fieldProvenance: createDefaultFieldProvenance("measured"),
-    frames,
-  };
+  return makeTestDataset({ id: "test-voyage", name: "Test Voyage", frames });
 }
 
 describe("computePointPolarMetrics", () => {

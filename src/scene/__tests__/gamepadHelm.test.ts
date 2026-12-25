@@ -1,6 +1,4 @@
 import { createElement } from "react";
-import { act, createRoot, extend } from "@react-three/fiber";
-import { Object3D, type WebGLRenderer } from "three";
 import { MAX_RUDDER_RAD, createNeutralTelemetryFrame } from "@/contracts";
 import { telemetryChannel, useAppStore } from "@/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +17,7 @@ import {
   handleHelmKeyDown,
   nextSailOrReefAction,
 } from "../physics/useKeyboardHelm";
+import { mountHeadlessR3f } from "./helpers/headlessR3f";
 
 const initialState = useAppStore.getInitialState();
 
@@ -83,9 +82,6 @@ describe("gamepad deadzone and axis mapping", () => {
   });
 
   it("polls navigator.getGamepads in useFrame with zero Zustand writes and updates status on connect/disconnect", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    extend({ Object3D });
-
     const winTarget = new EventTarget();
     let activePad: GamepadLike | null = null;
     vi.stubGlobal("window", winTarget);
@@ -93,16 +89,8 @@ describe("gamepad deadzone and axis mapping", () => {
       getGamepads: () => (activePad ? [activePad] : []),
     });
 
-    const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
-    const root = createRoot(canvas as unknown as HTMLCanvasElement);
-    await root.configure({
-      frameloop: "never",
-      size: { width: 1, height: 1, top: 0, left: 0 },
-      gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
-    });
-
     useAppStore.getState().setMode("simulation");
-    const store = await act(async () => root.render(createElement(GamepadHelmBridge)));
+    const mounted = await mountHeadlessR3f(createElement(GamepadHelmBridge));
     expect(useAppStore.getState().gamepadConnected).toBe(false);
 
     // Hardware connect event updates store status outside useFrame.
@@ -113,7 +101,7 @@ describe("gamepad deadzone and axis mapping", () => {
 
     // 60fps useFrame polling mutates gamepadHelmInput with ZERO Zustand setState calls.
     const setStateSpy = vi.spyOn(useAppStore, "setState");
-    await act(async () => store.getState().advance(0.05));
+    await mounted.advance(0.05);
     expect(setStateSpy).not.toHaveBeenCalled();
     expect(gamepadHelmInput.connected).toBe(true);
     expect(gamepadHelmInput.hasRudderInput).toBe(true);
@@ -127,7 +115,7 @@ describe("gamepad deadzone and axis mapping", () => {
     expect(useAppStore.getState().gamepadName).toBeNull();
     expect(gamepadHelmInput.connected).toBe(false);
 
-    await act(async () => root.unmount());
+    await mounted.unmount();
   });
 });
 

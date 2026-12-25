@@ -25,6 +25,7 @@ import {
 import { createBuiltinTrackGenerator } from "@/adapters";
 import { deriveSeaStateFromWind, getCoursePreset } from "@/domain";
 import { collisionChannel, recordingBuffer, telemetryChannel, useAppStore } from "@/store";
+import { makeTestDataset } from "@/testHelpers/telemetryFixtures";
 import { HudRoot } from "../HudRoot";
 import { CollisionNotice } from "../components/CollisionNotice";
 import { DatasetSourceBadge } from "../components/ModeSwitchBar";
@@ -461,23 +462,21 @@ describe("ViewportControls and HudRoot header toggles", () => {
 
 describe("TelemetryHud replay seaState, VMG DerivedBadge, and collision indicator", () => {
   function makeDataset(overrides: Partial<TelemetryDataset> = {}): TelemetryDataset {
-    const frame = createNeutralTelemetryFrame({
-      headingRad: 30 * DEG_TO_RAD,
-      trueWindDirRad: 0,
-      vx: 0,
-      vz: -4 * KNOTS_TO_MPS,
-    });
     return {
-      meta: {
+      ...makeTestDataset({
         id: "test-ds",
         name: "Test Track",
         source: "imported-csv",
         durationSec: 10,
-        frameCount: 1,
-        originGeo: null,
-      },
-      fieldProvenance: createDefaultFieldProvenance("measured"),
-      frames: [frame],
+        frames: [
+          createNeutralTelemetryFrame({
+            headingRad: 30 * DEG_TO_RAD,
+            trueWindDirRad: 0,
+            vx: 0,
+            vz: -4 * KNOTS_TO_MPS,
+          }),
+        ],
+      }),
       ...overrides,
     };
   }
@@ -678,18 +677,11 @@ describe("simulation reset on a harbor course", () => {
 
 describe("RecordBar empty recording guard", () => {
   it("disables replay and export buttons when a recorded dataset has zero frames", () => {
-    const emptyRecorded: TelemetryDataset = {
-      meta: {
-        id: "recorded-empty",
-        name: "Empty recording",
-        source: "recorded",
-        durationSec: 0,
-        frameCount: 0,
-        originGeo: null,
-      },
-      fieldProvenance: createDefaultFieldProvenance("measured"),
+    const emptyRecorded = makeTestDataset({
+      id: "recorded-empty",
+      name: "Empty recording",
       frames: [],
-    };
+    });
     useAppStore.getState().setRecordedDataset(emptyRecorded);
     const html = renderHtml(createElement(RecordBar));
     expect(html).toMatch(/data-testid="btn-replay-recorded"[^>]*disabled/);

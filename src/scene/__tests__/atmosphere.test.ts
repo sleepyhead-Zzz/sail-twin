@@ -1,5 +1,5 @@
 import { createElement, useCallback, useLayoutEffect, useState, type ReactNode } from "react";
-import { act, createRoot, extend, useThree } from "@react-three/fiber";
+import { act, useThree } from "@react-three/fiber";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ClampToEdgeWrapping,
@@ -14,7 +14,6 @@ import {
   Vector3,
   Vector4,
   type ShaderMaterial,
-  type WebGLRenderer,
 } from "three";
 import { DEFAULT_COURSE_SPEC, DEG_TO_RAD, RAD_TO_DEG, type WeatherPresetId } from "@/contracts";
 import { COURSE_PRESETS, headingToForwardXZ } from "@/domain";
@@ -44,6 +43,7 @@ import {
   computeCoastRetreat,
   computeDistantBeaconStrength,
 } from "../world/DistantCoastline";
+import { createHeadlessR3fRoot } from "./helpers/headlessR3f";
 
 const allPresets: readonly WeatherPresetId[] = ["midday", "golden", "squall", "dusk"];
 
@@ -269,8 +269,6 @@ describe("photographic cloud panoramas", () => {
   });
 
   it("asks for one re-bake when a panorama arrives late, and none when it is cached", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    extend({ Mesh, SphereGeometry });
     const requests: { readonly texture: Texture; readonly arrive: () => void }[] = [];
     vi.spyOn(TextureLoader.prototype, "load").mockImplementation((_url, onLoad) => {
       const texture = new Texture<HTMLImageElement>();
@@ -302,15 +300,9 @@ describe("photographic cloud panoramas", () => {
       );
     }
 
-    const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
-    const root = createRoot(canvas as unknown as HTMLCanvasElement);
-    await root.configure({
-      frameloop: "never",
-      size: { width: 1, height: 1, top: 0, left: 0 },
-      gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
-    });
+    const headless = await createHeadlessR3fRoot({ Mesh, SphereGeometry });
 
-    await act(async () => root.render(createElement(BakedSky, { weather: "dusk" })));
+    await headless.render(createElement(BakedSky, { weather: "dusk" }));
     expect(baked).toEqual([new Vector4(0, 0, 0, 0)]);
     await act(async () => requests[0]!.arrive());
     expect(baked.slice(1)).toEqual([new Vector4(0, 0, 0, 1)]);
@@ -322,13 +314,13 @@ describe("photographic cloud panoramas", () => {
       flipY: true,
     });
 
-    await act(async () => root.render(createElement(BakedSky, { weather: "midday" })));
+    await headless.render(createElement(BakedSky, { weather: "midday" }));
     await act(async () => requests[1]!.arrive());
     baked.length = 0;
-    await act(async () => root.render(createElement(BakedSky, { weather: "dusk" })));
+    await headless.render(createElement(BakedSky, { weather: "dusk" }));
     expect(baked).toEqual([new Vector4(0, 0, 0, 1)]);
     expect(requests).toHaveLength(2);
-    await act(async () => root.unmount());
+    await headless.unmount();
   });
 });
 

@@ -7,11 +7,11 @@ import {
   DEFAULT_PLAYBACK_STATE,
   DEFAULT_SEA_STATE,
   DEFAULT_WIND_VARIATION,
-  createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type DatasetSourceKind,
   type TelemetryDataset,
 } from "@/contracts";
+import { makeTestDataset, makeTestScorecard } from "@/testHelpers/telemetryFixtures";
 import { forceChannel } from "../forceChannel";
 import { liveBuffer } from "../liveBuffer";
 import { telemetryChannel } from "../telemetryChannel";
@@ -22,22 +22,7 @@ function dataset(
   durationSec: number,
   id: string = source,
 ): TelemetryDataset {
-  const frames = [
-    createNeutralTelemetryFrame(),
-    createNeutralTelemetryFrame({ timestampSec: durationSec }),
-  ];
-  return {
-    meta: {
-      id,
-      name: id,
-      source,
-      durationSec,
-      frameCount: frames.length,
-      originGeo: null,
-    },
-    fieldProvenance: createDefaultFieldProvenance(),
-    frames,
-  };
+  return makeTestDataset({ id, name: id, source, durationSec, provenance: "derived" });
 }
 
 const { getState } = useAppStore;
@@ -418,26 +403,15 @@ describe("useAppStore", () => {
     expect(getState().activeMissionId).toBe("windward-leeward");
     expect(getState().missionStatus).toBe("running");
 
-    const card = {
+    const card = makeTestScorecard({
       id: "card-1",
-      missionId: "windward-leeward" as const,
-      vesselProfileId: "racer-11m" as const,
-      courseId: "windward-leeward",
-      completedAtMs: 1000,
+      missionId: "windward-leeward",
       durationSec: 120,
       distanceM: 500,
-      completionStatus: "completed" as const,
       totalScore: 91.5,
-      grade: "S" as const,
-      baseScore: 91.5,
-      totalPenaltyPoints: 0,
+      grade: "S",
       meanPolarEfficiencyPct: 92,
-      validPolarRatio: 0.95,
-      maxAbsRollRad: 0.35,
-      dimensions: [],
-      penalties: [],
-      objectives: [],
-    };
+    });
     getState().setActiveScorecard(card);
     getState().addScorecardHistory(card);
     expect(getState().activeScorecard).toEqual(card);

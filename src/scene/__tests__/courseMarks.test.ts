@@ -1,14 +1,6 @@
 import { createElement } from "react";
-import { act, createRoot, extend } from "@react-three/fiber";
-import {
-  BoxGeometry,
-  CylinderGeometry,
-  Group,
-  Mesh,
-  PlaneGeometry,
-  PointLight,
-  type WebGLRenderer,
-} from "three";
+import { act } from "@react-three/fiber";
+import { BoxGeometry, CylinderGeometry, Group, Mesh, PlaneGeometry, PointLight } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_COURSE_SPEC,
@@ -30,6 +22,7 @@ import {
   resolveMarkWaveTiltFollow,
 } from "../effects/markAssets";
 import { NearshoreHarbor } from "../world/harbor/NearshoreHarbor";
+import { mountHeadlessR3f } from "./helpers/headlessR3f";
 
 describe("shouldShowVisualCourseMarks", () => {
   it("shows 3D course buoys during Replay debrief of recorded training/sim runs", () => {
@@ -148,15 +141,6 @@ describe("NearshoreHarbor visibility", () => {
   });
 
   it("draws harbor structures only in physics modes and for a replay sailed in the harbor", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    extend({ BoxGeometry, CylinderGeometry, Group, Mesh, PlaneGeometry, PointLight });
-    const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
-    const root = createRoot(canvas as unknown as HTMLCanvasElement);
-    await root.configure({
-      frameloop: "never",
-      size: { width: 1, height: 1, top: 0, left: 0 },
-      gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
-    });
     const harbor = getCoursePreset("nearshore-harbor");
     const openWater: TelemetryDatasetMeta = {
       id: "open-water",
@@ -168,10 +152,17 @@ describe("NearshoreHarbor visibility", () => {
     };
     const inHarbor = { ...openWater, id: "harbor-run", courseId: harbor.id };
     useAppStore.setState({ activeCourse: harbor, mode: "live", activeDatasetMeta: inHarbor });
-    const store = await act(async () => root.render(createElement(NearshoreHarbor)));
+    const mounted = await mountHeadlessR3f(createElement(NearshoreHarbor), {
+      BoxGeometry,
+      CylinderGeometry,
+      Group,
+      Mesh,
+      PlaneGeometry,
+      PointLight,
+    });
     const drawnCount = async (mode: AppMode, activeDatasetMeta: TelemetryDatasetMeta | null) => {
       await act(async () => useAppStore.setState({ mode, activeDatasetMeta }));
-      const group = store.getState().scene.getObjectByName("NearshoreHarborRoot");
+      const group = mounted.scene.getObjectByName("NearshoreHarborRoot");
       return group?.children.length ?? 0;
     };
 
@@ -181,7 +172,7 @@ describe("NearshoreHarbor visibility", () => {
     expect(await drawnCount("replay", inHarbor)).toBe(harbor.obstacles.length);
     expect(await drawnCount("simulation", openWater)).toBe(harbor.obstacles.length);
     expect(await drawnCount("training", null)).toBe(harbor.obstacles.length);
-    await act(async () => root.unmount());
+    await mounted.unmount();
   });
 });
 

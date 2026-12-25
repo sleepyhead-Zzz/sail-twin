@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_SEA_STATE,
   DEG_TO_RAD,
-  createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type TelemetryDataset,
 } from "@/contracts";
@@ -15,6 +14,7 @@ import {
 } from "@/adapters";
 import { deriveSeaStateFromWind } from "@/domain";
 import { RECORDING_MAX_FRAMES, recordingBuffer, telemetryChannel, useAppStore } from "@/store";
+import { makeTestDataset } from "@/testHelpers/telemetryFixtures";
 import { createBootstrappedBuiltinTrack } from "../hooks/useBootstrapBuiltinTrack";
 import {
   attachDatasetSeaState,
@@ -375,18 +375,7 @@ describe("recording auto-stop, empty guard, and dataset switcher", () => {
   });
 
   it("guards empty datasets in replayRecording, loadImported, and selectTrackDataset without crashing", () => {
-    const emptyDataset: TelemetryDataset = {
-      meta: {
-        id: "empty-rec",
-        name: "Empty",
-        source: "recorded",
-        durationSec: 0,
-        frameCount: 0,
-        originGeo: null,
-      },
-      fieldProvenance: createDefaultFieldProvenance("measured"),
-      frames: [],
-    };
+    const emptyDataset = makeTestDataset({ id: "empty-rec", name: "Empty", frames: [] });
     switchMode("simulation");
     expect(() => replayRecording(emptyDataset)).not.toThrow();
     expect(useAppStore.getState().mode).toBe("simulation");

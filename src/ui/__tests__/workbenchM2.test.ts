@@ -27,14 +27,10 @@ import {
   parseNmea,
   suggestFieldMapping,
 } from "@/adapters";
-import {
-  DEG_TO_RAD,
-  createDefaultFieldProvenance,
-  createNeutralTelemetryFrame,
-  type TelemetryDataset,
-} from "@/contracts";
+import { DEG_TO_RAD, createNeutralTelemetryFrame, type TelemetryDataset } from "@/contracts";
 import { computeVoyageAnalytics, getVesselProfile, samplePolarSpeedMps } from "@/domain";
 import { liveBuffer, recordingBuffer, telemetryChannel, useAppStore } from "@/store";
+import { makeTestDataset } from "@/testHelpers/telemetryFixtures";
 import { HudRoot, launchDemoPack } from "../HudRoot";
 import { ImportModal } from "../components/import/ImportModal";
 import { LiveBar } from "../components/LiveBar";
@@ -232,16 +228,10 @@ describe("PolarDiagram, TelemetryHud %Polar null guard, and VoyageChartsDrawer",
 
   it("splits SVG series paths across null polar points and renders VoyageChartsDrawer KPIs", () => {
     const vessel = getVesselProfile("racer-11m");
-    const calmDataset: TelemetryDataset = {
-      meta: {
-        id: "calm-test",
-        name: "Calm drift",
-        source: "imported-csv",
-        durationSec: 4,
-        frameCount: 3,
-        originGeo: null,
-      },
-      fieldProvenance: createDefaultFieldProvenance("measured"),
+    const calmDataset = makeTestDataset({
+      id: "calm-test",
+      name: "Calm drift",
+      source: "imported-csv",
       frames: [
         createNeutralTelemetryFrame({
           timestampSec: 0,
@@ -262,7 +252,7 @@ describe("PolarDiagram, TelemetryHud %Polar null guard, and VoyageChartsDrawer",
           sogMps: 3,
         }),
       ],
-    };
+    });
     const analytics = computeVoyageAnalytics(calmDataset, vessel);
     const series = buildSeriesPaths(analytics.points, (p) => p.polarEfficiencyPct, 0, 4);
     expect(series.pathD).not.toContain("NaN");

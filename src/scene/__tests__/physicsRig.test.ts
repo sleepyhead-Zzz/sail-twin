@@ -1,17 +1,17 @@
 import { createElement } from "react";
-import { act, createRoot, extend } from "@react-three/fiber";
-import { Euler, Group, Mesh, Object3D, Quaternion, Vector3, type WebGLRenderer } from "three";
+import { act } from "@react-three/fiber";
+import { Euler, Group, Mesh, Quaternion, Vector3 } from "three";
 import {
   DEFAULT_COURSE_SPEC,
   DEG_TO_RAD,
   GRAVITY_MPS2,
   MAX_RUDDER_RAD,
-  createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type CollisionEvent,
   type CourseMarkSpec,
   type Vec3,
 } from "@/contracts";
+import { makeTestDataset } from "@/testHelpers/telemetryFixtures";
 import {
   computeOptimalVmgAngles,
   computeTackTargetHeading,
@@ -37,6 +37,7 @@ import {
 } from "../physics/PhysicsRig";
 import { createBuoyController } from "../physics/TetheredBuoyBody";
 import { handleHelmKeyDown, nextRudderAngle } from "../physics/useKeyboardHelm";
+import { flushMicrotasks, mountHeadlessR3f } from "./helpers/headlessR3f";
 
 const initialState = useAppStore.getInitialState();
 
@@ -115,6 +116,52 @@ describe("replay handoff", () => {
 });
 
 describe("simulation start and Rapier 3D world", () => {
+  const MAX_LOAD_ATTEMPTS = 250;
+  const LOAD_POLL_MS = 10;
+
+  // Kept in sync across `vi.resetModules()` so cold-start lazy tests stay order-independent
+  // without breaking module-graph identity between `PhysicsRig`, lazy `PhysicsWorld`, and `@/store`.
+  let sim = {
+    Rig: PhysicsRig,
+    store: useAppStore,
+    telemetry: telemetryChannel,
+    collisions: collisionChannel,
+    forces: forceChannel,
+    fleet: multiVesselChannel,
+    recorder: recordingBuffer,
+    initial: initialState,
+  };
+
+  afterEach(() => {
+    vi.doUnmock("../physics/PhysicsWorld");
+    sim.store.setState(sim.initial, true);
+    sim.telemetry.reset();
+    sim.collisions.reset();
+    sim.forces.clear();
+    sim.fleet.clearAll();
+    sim.recorder.clear();
+  });
+
+  async function resetPhysicsStack(beforeImport?: () => void) {
+    vi.resetModules();
+    vi.doUnmock("../physics/PhysicsWorld");
+    beforeImport?.();
+    const [storeMod, rigMod] = await Promise.all([
+      import("@/store"),
+      import("../physics/PhysicsRig"),
+    ]);
+    sim = {
+      Rig: rigMod.PhysicsRig,
+      store: storeMod.useAppStore,
+      telemetry: storeMod.telemetryChannel,
+      collisions: storeMod.collisionChannel,
+      forces: storeMod.forceChannel,
+      fleet: storeMod.multiVesselChannel,
+      recorder: storeMod.recordingBuffer,
+      initial: storeMod.useAppStore.getInitialState(),
+    };
+  }
+
   const replayFrame = createNeutralTelemetryFrame({
     timestampSec: 42,
     x: 175.5,
@@ -126,70 +173,89 @@ describe("simulation start and Rapier 3D world", () => {
 
   /** Mounts the real lazy PhysicsRig and Rapier on a canvas that never draws. */
   async function mountRig() {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    extend({ Object3D, Group, Mesh });
-    const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
-    const root = createRoot(canvas as unknown as HTMLCanvasElement);
-    await root.configure({
-      frameloop: "never",
-      size: { width: 1, height: 1, top: 0, left: 0 },
-      gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
-    });
-    const store = await act(async () => root.render(createElement(PhysicsRig)));
-    const vesselObject = () => store.getState().scene.getObjectByName("physics-vessel");
-    const buoyObject = (id: string) => store.getState().scene.getObjectByName(`physics-buoy-${id}`);
+    const mounted = await mountHeadlessR3f(createElement(sim.Rig), { Group, Mesh });
+    const vesselObject = () => mounted.scene.getObjectByName("physics-vessel");
+    const buoyObject = (id: string) => mounted.scene.getObjectByName(`physics-buoy-${id}`);
     const isLoaded = () => vesselObject() !== undefined;
     return {
       isLoaded,
-      sceneChildCount: () => store.getState().scene.children.length,
+      sceneChildCount: () => mounted.scene.children.length,
       vesselObject,
       buoyObject,
       hullPosition: () => vesselObject()!.position.toArray(),
       async load() {
-        while (!isLoaded()) await act(() => new Promise<void>((done) => setTimeout(done, 10)));
+        for (let turn = 0; turn < 6 && !isLoaded(); turn++) {
+          await act(async () => flushMicrotasks(2));
+        }
+        for (let attempt = 0; attempt < MAX_LOAD_ATTEMPTS && !isLoaded(); attempt++) {
+          await act(() => new Promise<void>((done) => setTimeout(done, LOAD_POLL_MS)));
+        }
+        if (!isLoaded()) {
+          throw new Error(
+            `PhysicsRig failed to mount "physics-vessel" after ${MAX_LOAD_ATTEMPTS} attempts (${MAX_LOAD_ATTEMPTS * LOAD_POLL_MS}ms)`,
+          );
+        }
       },
-      advance: (timeSec: number) => act(async () => store.getState().advance(timeSec)),
-      unmount: () => act(async () => root.unmount()),
+      advance: mounted.advance,
+      unmount: mounted.unmount,
     };
   }
 
-  // Must stay first: verifies replay/live modes never mount PhysicsWorld or download Rapier.
   it("lazy shell does not mount PhysicsWorld in replay or live mode", async () => {
-    useAppStore.getState().setMode("replay");
+    const physicsWorldImported = vi.fn();
+    await resetPhysicsStack(() => {
+      vi.doMock("../physics/PhysicsWorld", () => {
+        physicsWorldImported();
+        return vi.importActual("../physics/PhysicsWorld");
+      });
+    });
+    sim.store.getState().setMode("replay");
     const rig = await mountRig();
-    await act(() => new Promise<void>((done) => setTimeout(done, 30)));
+    await act(async () => flushMicrotasks(6));
     expect(rig.isLoaded()).toBe(false);
     expect(rig.sceneChildCount()).toBe(0);
-    expect(useAppStore.getState().physicsEngineStatus).toBe("idle");
+    expect(physicsWorldImported).not.toHaveBeenCalled();
+    expect(sim.store.getState().physicsEngineStatus).toBe("idle");
 
     await rig.advance(0.1);
     expect(rig.isLoaded()).toBe(false);
-    expect(telemetryChannel.size).toBe(0);
+    expect(sim.telemetry.size).toBe(0);
 
-    await act(async () => useAppStore.getState().setMode("live"));
-    await act(() => new Promise<void>((done) => setTimeout(done, 20)));
+    await act(async () => sim.store.getState().setMode("live"));
+    await act(async () => flushMicrotasks(6));
     expect(rig.isLoaded()).toBe(false);
-    expect(useAppStore.getState().physicsEngineStatus).toBe("idle");
+    expect(physicsWorldImported).not.toHaveBeenCalled();
+    expect(sim.store.getState().physicsEngineStatus).toBe("idle");
     await rig.unmount();
   });
 
-  // Must stay first simulation test: Rapier is cached once loaded, and later mounts resolve fast.
   it("honors a reset requested before Rapier has loaded and transitions status to ready", async () => {
-    telemetryChannel.publishFrame(replayFrame);
-    useAppStore.getState().setMode("simulation");
+    let releaseWorld!: () => void;
+    const worldGate = new Promise<void>((resolve) => {
+      releaseWorld = resolve;
+    });
+    await resetPhysicsStack(() => {
+      vi.doMock("../physics/PhysicsWorld", async () => {
+        await worldGate;
+        return vi.importActual("../physics/PhysicsWorld");
+      });
+    });
+    sim.telemetry.publishFrame(replayFrame);
+    sim.store.getState().setMode("simulation");
     const rig = await mountRig();
     expect(rig.isLoaded()).toBe(false);
-    expect(useAppStore.getState().physicsEngineStatus).toBe("loading");
-    useAppStore.getState().requestSimReset();
+    expect(sim.store.getState().physicsEngineStatus).toBe("loading");
+    sim.store.getState().requestSimReset();
+    releaseWorld();
     await rig.load();
 
-    expect(useAppStore.getState().physicsEngineStatus).toBe("ready");
+    expect(sim.store.getState().physicsEngineStatus).toBe("ready");
     const { timestampSec, x, y, z, headingRad, pitchRad, rollRad, vx, vy, vz } =
-      telemetryChannel.getLiveFrame();
+      sim.telemetry.getLiveFrame();
     for (const value of [timestampSec, x, y, z, headingRad, pitchRad, rollRad, vx, vy, vz])
       expect(value).toBeCloseTo(0, 10);
     await rig.advance(0.02);
-    const live = telemetryChannel.getLiveFrame();
+    const live = sim.telemetry.getLiveFrame();
     expect(live.timestampSec).toBeCloseTo(1 / 60, 10);
     expect(Math.hypot(live.x, live.y, live.z)).toBeLessThan(0.01);
     expect(Math.hypot(live.vx, live.vy, live.vz)).toBeLessThan(0.5);
@@ -197,9 +263,9 @@ describe("simulation start and Rapier 3D world", () => {
   });
 
   it("continues from the replay pose with smooth rudder and angular velocity handoff", async () => {
-    useAppStore.getState().requestSimReset();
+    sim.store.getState().requestSimReset();
     const dt = 0.05;
-    telemetryChannel.publishFrame(
+    sim.telemetry.publishFrame(
       createNeutralTelemetryFrame({
         timestampSec: 42 - dt,
         x: 175.6,
@@ -210,7 +276,7 @@ describe("simulation start and Rapier 3D world", () => {
         rudderAngleRad: 0.22,
       }),
     );
-    telemetryChannel.publishFrame(
+    sim.telemetry.publishFrame(
       createNeutralTelemetryFrame({
         timestampSec: 42,
         x: 175.5,
@@ -221,36 +287,36 @@ describe("simulation start and Rapier 3D world", () => {
         rudderAngleRad: 0.24,
       }),
     );
-    useAppStore.getState().setMode("simulation");
+    sim.store.getState().setMode("simulation");
     const rig = await mountRig();
     await rig.load();
     await rig.advance(0.02);
 
-    const live = telemetryChannel.getLiveFrame();
+    const live = sim.telemetry.getLiveFrame();
     expect(live.timestampSec).toBeCloseTo(42 + 1 / 60, 10);
     expect(Math.hypot(live.x - replayFrame.x, live.z - replayFrame.z)).toBeLessThan(0.2);
     expect(live.headingRad).toBeCloseTo(replayFrame.headingRad, 1);
     // Rudder preserves the live replay deflection rather than snapping to zero.
     expect(live.rudderAngleRad).toBeCloseTo(0.24, 5);
-    expect(useAppStore.getState().controls.rudderAngleRad).toBeCloseTo(0.24, 5);
+    expect(sim.store.getState().controls.rudderAngleRad).toBeCloseTo(0.24, 5);
     await rig.unmount();
   });
 
   it("resets a body that is already sailing", async () => {
-    telemetryChannel.publishFrame(replayFrame);
-    useAppStore.getState().setMode("simulation");
+    sim.telemetry.publishFrame(replayFrame);
+    sim.store.getState().setMode("simulation");
     const rig = await mountRig();
     await rig.load();
     await rig.advance(0.1);
-    useAppStore.getState().requestSimReset();
-    expect(telemetryChannel.size).toBe(1);
-    expect(telemetryChannel.getLiveFrame()).toMatchObject({ timestampSec: 0, x: 0, z: 0, vx: 0 });
+    sim.store.getState().requestSimReset();
+    expect(sim.telemetry.size).toBe(1);
+    expect(sim.telemetry.getLiveFrame()).toMatchObject({ timestampSec: 0, x: 0, z: 0, vx: 0 });
     await rig.unmount();
   });
 
   it("unmounts PhysicsWorld and neither steps nor publishes when returning to replay mode", async () => {
-    telemetryChannel.publishFrame(replayFrame);
-    useAppStore.getState().setMode("simulation");
+    sim.telemetry.publishFrame(replayFrame);
+    sim.store.getState().setMode("simulation");
     const rig = await mountRig();
     await rig.load();
     const start = rig.hullPosition();
@@ -258,36 +324,36 @@ describe("simulation start and Rapier 3D world", () => {
     const sailed = rig.hullPosition();
     expect(sailed).not.toEqual(start);
 
-    await act(async () => useAppStore.getState().setMode("replay"));
+    await act(async () => sim.store.getState().setMode("replay"));
     expect(rig.isLoaded()).toBe(false);
-    expect(useAppStore.getState().physicsEngineStatus).toBe("idle");
-    telemetryChannel.reset();
-    telemetryChannel.publishFrame(replayFrame);
+    expect(sim.store.getState().physicsEngineStatus).toBe("idle");
+    sim.telemetry.reset();
+    sim.telemetry.publishFrame(replayFrame);
     for (const timeSec of [0.2, 0.3, 0.4]) await rig.advance(timeSec);
-    expect(telemetryChannel.size).toBe(1);
-    expect(telemetryChannel.getLiveFrame()).toEqual(replayFrame);
+    expect(sim.telemetry.size).toBe(1);
+    expect(sim.telemetry.getLiveFrame()).toEqual(replayFrame);
     await rig.unmount();
   });
 
   it("splices no frames after a reset onto the take before it", async () => {
-    telemetryChannel.publishFrame(replayFrame);
-    useAppStore.getState().setMode("simulation");
+    sim.telemetry.publishFrame(replayFrame);
+    sim.store.getState().setMode("simulation");
     const rig = await mountRig();
     await rig.load();
-    recordingBuffer.start();
-    useAppStore.getState().setRecording(true);
+    sim.recorder.start();
+    sim.store.getState().setRecording(true);
     await rig.advance(0.2);
-    const beforeReset = recordingBuffer.getFrames();
+    const beforeReset = sim.recorder.getFrames();
     expect(beforeReset.length).toBeGreaterThan(1);
 
-    useAppStore.getState().requestSimReset();
-    expect(recordingBuffer.isRecording()).toBe(false);
+    sim.store.getState().requestSimReset();
+    expect(sim.recorder.isRecording()).toBe(false);
     // A clock ahead of the take gets past the buffer's own check for increasing timestamps.
-    telemetryChannel.publishFrame({ ...replayFrame, timestampSec: 100 });
-    useAppStore.setState({ handoffPose: replayFrame, simResetVersion: 99 });
+    sim.telemetry.publishFrame({ ...replayFrame, timestampSec: 100 });
+    sim.store.setState({ handoffPose: replayFrame, simResetVersion: 99 });
     await rig.advance(0.4);
-    expect(telemetryChannel.getLiveFrame().timestampSec).toBeGreaterThan(100);
-    expect(recordingBuffer.getFrames()).toEqual(beforeReset);
+    expect(sim.telemetry.getLiveFrame().timestampSec).toBeGreaterThan(100);
+    expect(sim.recorder.getFrames()).toEqual(beforeReset);
     await rig.unmount();
   });
 
@@ -299,39 +365,39 @@ describe("simulation start and Rapier 3D world", () => {
       trueWindSpeedMps: 8,
       trueWindDirRad: Math.PI / 4,
     });
-    telemetryChannel.publishFrame(sailingFrame);
-    useAppStore.getState().setMode("simulation");
-    useAppStore.getState().setControls({ rudderAngleRad: 0 });
-    useAppStore.getState().setAutopilot({ mode: "heading", targetRad: Math.PI / 4 });
+    sim.telemetry.publishFrame(sailingFrame);
+    sim.store.getState().setMode("simulation");
+    sim.store.getState().setControls({ rudderAngleRad: 0 });
+    sim.store.getState().setAutopilot({ mode: "heading", targetRad: Math.PI / 4 });
 
     const rig = await mountRig();
     await rig.load();
 
     // First physics step blends toward starboard target without jumping straight to MAX_RUDDER_RAD.
     await rig.advance(0.02);
-    const afterOneStep = telemetryChannel.getLiveFrame().rudderAngleRad;
+    const afterOneStep = sim.telemetry.getLiveFrame().rudderAngleRad;
     expect(afterOneStep).toBeGreaterThan(0);
     expect(afterOneStep).toBeLessThan(MAX_RUDDER_RAD * 0.5);
-    expect(useAppStore.getState().controls.rudderAngleRad).toBe(0);
+    expect(sim.store.getState().controls.rudderAngleRad).toBe(0);
 
     // Continued stepping smoothly increases servo deflection while keeping Zustand untouched.
     await rig.advance(0.15);
-    const afterServo = telemetryChannel.getLiveFrame().rudderAngleRad;
+    const afterServo = sim.telemetry.getLiveFrame().rudderAngleRad;
     expect(afterServo).toBeGreaterThan(afterOneStep);
     expect(afterServo).toBeLessThanOrEqual(MAX_RUDDER_RAD);
-    expect(useAppStore.getState().controls.rudderAngleRad).toBe(0);
+    expect(sim.store.getState().controls.rudderAngleRad).toBe(0);
 
     // Switching to AWA hold with a wider starboard target steers port (< 0) smoothly.
-    useAppStore.getState().setAutopilot({ mode: "awa", targetRad: Math.PI / 2 });
+    sim.store.getState().setAutopilot({ mode: "awa", targetRad: Math.PI / 2 });
     await rig.advance(0.5);
-    expect(telemetryChannel.getLiveFrame().rudderAngleRad).toBeLessThan(0);
-    expect(useAppStore.getState().controls.rudderAngleRad).toBe(0);
+    expect(sim.telemetry.getLiveFrame().rudderAngleRad).toBeLessThan(0);
+    expect(sim.store.getState().controls.rudderAngleRad).toBe(0);
 
     // Disengaging autopilot immediately yields direct control back to manual controls.
-    useAppStore.getState().setAutopilot({ mode: "off" });
-    useAppStore.getState().setControls({ rudderAngleRad: -0.18 });
+    sim.store.getState().setAutopilot({ mode: "off" });
+    sim.store.getState().setControls({ rudderAngleRad: -0.18 });
     await rig.advance(0.52);
-    expect(telemetryChannel.getLiveFrame().rudderAngleRad).toBeCloseTo(-0.18, 10);
+    expect(sim.telemetry.getLiveFrame().rudderAngleRad).toBeCloseTo(-0.18, 10);
     await rig.unmount();
   });
 
@@ -350,9 +416,9 @@ describe("simulation start and Rapier 3D world", () => {
       trueWindSpeedMps: 6,
       trueWindDirRad: Math.PI / 2,
     });
-    telemetryChannel.publishFrame(collisionStart);
-    useAppStore.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
-    useAppStore.getState().enterSimulation({
+    sim.telemetry.publishFrame(collisionStart);
+    sim.store.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
+    sim.store.getState().enterSimulation({
       mode: "simulation",
       handoffPose: collisionStart,
     });
@@ -379,7 +445,7 @@ describe("simulation start and Rapier 3D world", () => {
     expect(maxTiltMag).toBeGreaterThan(0.05);
 
     const events: CollisionEvent[] = [];
-    collisionChannel.peek((ev) => events.push({ ...ev }));
+    sim.collisions.peek((ev) => events.push({ ...ev }));
     expect(events.length).toBeGreaterThanOrEqual(1);
     expect(events).toContainEqual(
       expect.objectContaining({
@@ -403,8 +469,8 @@ describe("simulation start and Rapier 3D world", () => {
   });
 
   it("updates Rapier rigid-body mass and principal inertia dynamically when VesselProfile changes", async () => {
-    telemetryChannel.publishFrame(replayFrame);
-    useAppStore.getState().enterSimulation({ mode: "training", handoffPose: null });
+    sim.telemetry.publishFrame(replayFrame);
+    sim.store.getState().enterSimulation({ mode: "training", handoffPose: null });
 
     const rig = await mountRig();
     await rig.load();
@@ -425,7 +491,7 @@ describe("simulation start and Rapier 3D world", () => {
     expect(racerProps.inertia.y).toBeCloseTo(racer.inertiaDiagonal.y, 0);
     expect(racerProps.inertia.z).toBeCloseTo(racer.inertiaDiagonal.z, 0);
 
-    await act(async () => useAppStore.getState().setVesselProfileId("trainer-7m"));
+    await act(async () => sim.store.getState().setVesselProfileId("trainer-7m"));
     const trainer = getVesselProfile("trainer-7m");
     const trainerProps = readMassProps();
     expect(trainerProps.mass).toBeCloseTo(trainer.dimensions.displacementKg, 1);
@@ -433,7 +499,7 @@ describe("simulation start and Rapier 3D world", () => {
     expect(trainerProps.inertia.y).toBeCloseTo(trainer.inertiaDiagonal.y, 0);
     expect(trainerProps.inertia.z).toBeCloseTo(trainer.inertiaDiagonal.z, 0);
 
-    await act(async () => useAppStore.getState().setVesselProfileId("cruiser-13m"));
+    await act(async () => sim.store.getState().setVesselProfileId("cruiser-13m"));
     const cruiser = getVesselProfile("cruiser-13m");
     const cruiserProps = readMassProps();
     expect(cruiserProps.mass).toBeCloseTo(cruiser.dimensions.displacementKg, 1);
@@ -448,8 +514,8 @@ describe("simulation start and Rapier 3D world", () => {
 
   it("stops the hull on nearshore breakwater & dock fixed colliders and records breakwater/dock CollisionEvents", async () => {
     const harbor = getCoursePreset("nearshore-harbor");
-    useAppStore.getState().setActiveCourse(harbor);
-    useAppStore.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
+    sim.store.getState().setActiveCourse(harbor);
+    sim.store.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
 
     // 1. Drive straight south into West Breakwater (x=-88, z=0, halfLengthM=6 => north face at z=-6).
     const bwApproach = createNeutralTelemetryFrame({
@@ -464,8 +530,8 @@ describe("simulation start and Rapier 3D world", () => {
       trueWindSpeedMps: 4,
       trueWindDirRad: Math.PI / 2,
     });
-    telemetryChannel.publishFrame(bwApproach);
-    useAppStore.getState().enterSimulation({ mode: "training", handoffPose: bwApproach });
+    sim.telemetry.publishFrame(bwApproach);
+    sim.store.getState().enterSimulation({ mode: "training", handoffPose: bwApproach });
 
     const rig = await mountRig();
     await rig.load();
@@ -475,17 +541,17 @@ describe("simulation start and Rapier 3D world", () => {
     }
 
     // Hull must be blocked on the north side of the breakwater wall (never tunneling past z=0).
-    expect(telemetryChannel.getLiveFrame().z).toBeLessThan(0);
+    expect(sim.telemetry.getLiveFrame().z).toBeLessThan(0);
 
     const bwEvents: CollisionEvent[] = [];
-    collisionChannel.peek((ev) => bwEvents.push({ ...ev }));
+    sim.collisions.peek((ev) => bwEvents.push({ ...ev }));
     expect(bwEvents).toContainEqual(
       expect.objectContaining({ kind: "breakwater", targetId: "bw-west" }),
     );
     expect(bwEvents.find((e) => e.kind === "breakwater")!.impactSpeedMps).toBeGreaterThan(0.5);
 
     // 2. Drive straight south into Main Marina Pier (x=0, z=108, halfLengthM=5.5 => north face at z=102.5).
-    collisionChannel.reset();
+    sim.collisions.reset();
     const dockApproach = createNeutralTelemetryFrame({
       timestampSec: 5,
       x: 0,
@@ -498,8 +564,8 @@ describe("simulation start and Rapier 3D world", () => {
       trueWindSpeedMps: 4,
       trueWindDirRad: Math.PI / 2,
     });
-    telemetryChannel.publishFrame(dockApproach);
-    useAppStore.setState((s) => ({
+    sim.telemetry.publishFrame(dockApproach);
+    sim.store.setState((s) => ({
       handoffPose: dockApproach,
       simResetVersion: s.simResetVersion + 1,
     }));
@@ -508,9 +574,9 @@ describe("simulation start and Rapier 3D world", () => {
       await rig.advance(step / 60);
     }
 
-    expect(telemetryChannel.getLiveFrame().z).toBeLessThan(108);
+    expect(sim.telemetry.getLiveFrame().z).toBeLessThan(108);
     const dockEvents: CollisionEvent[] = [];
-    collisionChannel.peek((ev) => dockEvents.push({ ...ev }));
+    sim.collisions.peek((ev) => dockEvents.push({ ...ev }));
     expect(dockEvents).toContainEqual(
       expect.objectContaining({ kind: "dock", targetId: "dock-main" }),
     );
@@ -538,36 +604,36 @@ describe("simulation start and Rapier 3D world", () => {
         rudderAngleRad: 0.1,
       });
       expect(overlapped(embedded)).toBe("bw-east");
-      telemetryChannel.publishFrame({ ...embedded, timestampSec: 8.95, x: 31.85 });
-      telemetryChannel.publishFrame(embedded);
-      useAppStore.getState().setActiveCourse(harbor);
-      useAppStore.getState().setMode("simulation");
+      sim.telemetry.publishFrame({ ...embedded, timestampSec: 8.95, x: 31.85 });
+      sim.telemetry.publishFrame(embedded);
+      sim.store.getState().setActiveCourse(harbor);
+      sim.store.getState().setMode("simulation");
       const rig = await mountRig();
       await rig.load();
 
       // The old track is dropped so no line is drawn from the wall to the new position.
-      expect(telemetryChannel.size).toBe(1);
-      const live = telemetryChannel.getLiveFrame();
+      expect(sim.telemetry.size).toBe(1);
+      const live = sim.telemetry.getLiveFrame();
       expect(live).toMatchObject({ timestampSec: 9, x: 0, z: -95, vx: 0, vy: 0, vz: 0 });
       expect(live.headingRad).toBeCloseTo(Math.PI, 6);
       expect(live.rudderAngleRad).toBeCloseTo(0.1, 6);
 
       await rig.advance(0.02);
-      expect(telemetryChannel.getLiveFrame().timestampSec).toBeCloseTo(9 + 1 / 60, 10);
-      expect(overlapped(telemetryChannel.getLiveFrame())).toBeNull();
+      expect(sim.telemetry.getLiveFrame().timestampSec).toBeCloseTo(9 + 1 / 60, 10);
+      expect(overlapped(sim.telemetry.getLiveFrame())).toBeNull();
       await rig.unmount();
     });
 
     it("resets to the spawn on a harbor course", async () => {
-      telemetryChannel.publishFrame(replayFrame);
-      useAppStore.getState().setActiveCourse(harbor);
-      useAppStore.getState().setMode("simulation");
+      sim.telemetry.publishFrame(replayFrame);
+      sim.store.getState().setActiveCourse(harbor);
+      sim.store.getState().setMode("simulation");
       const rig = await mountRig();
       await rig.load();
       await rig.advance(0.1);
-      useAppStore.getState().requestSimReset();
-      expect(telemetryChannel.size).toBe(1);
-      const live = telemetryChannel.getLiveFrame();
+      sim.store.getState().requestSimReset();
+      expect(sim.telemetry.size).toBe(1);
+      const live = sim.telemetry.getLiveFrame();
       expect(live).toMatchObject({ timestampSec: 0, x: 0, z: -95, vx: 0, vz: 0 });
       expect(live.headingRad).toBeCloseTo(Math.PI, 6);
       await rig.unmount();
@@ -581,36 +647,36 @@ describe("simulation start and Rapier 3D world", () => {
         headingRad: Math.PI / 2,
         vx: 4,
       });
-      telemetryChannel.publishFrame(sailing);
-      useAppStore.getState().setMode("simulation");
+      sim.telemetry.publishFrame(sailing);
+      sim.store.getState().setMode("simulation");
       const rig = await mountRig();
       await rig.load();
       await rig.advance(0.1);
-      const before = telemetryChannel.getLiveFrame().timestampSec;
-      expect(overlapped(telemetryChannel.getLiveFrame())).toBe("bw-east");
+      const before = sim.telemetry.getLiveFrame().timestampSec;
+      expect(overlapped(sim.telemetry.getLiveFrame())).toBe("bw-east");
 
-      await act(async () => useAppStore.getState().setActiveCourse(harbor));
-      const live = telemetryChannel.getLiveFrame();
+      await act(async () => sim.store.getState().setActiveCourse(harbor));
+      const live = sim.telemetry.getLiveFrame();
       expect(live).toMatchObject({ timestampSec: before, x: 0, z: -95, vx: 0, vy: 0, vz: 0 });
-      expect(telemetryChannel.size).toBe(1);
+      expect(sim.telemetry.size).toBe(1);
 
       for (const timeSec of [0.2, 0.3, 0.4]) await rig.advance(timeSec);
-      expect(overlapped(telemetryChannel.getLiveFrame())).toBeNull();
+      expect(overlapped(sim.telemetry.getLiveFrame())).toBeNull();
       expect(hullXZ(rig).z).toBeLessThan(-90);
       await rig.unmount();
     });
 
     it("leaves a boat in clear water alone when the course changes", async () => {
-      telemetryChannel.publishFrame(createNeutralTelemetryFrame({ x: 0, z: 30, vz: -2 }));
-      useAppStore.getState().setMode("simulation");
+      sim.telemetry.publishFrame(createNeutralTelemetryFrame({ x: 0, z: 30, vz: -2 }));
+      sim.store.getState().setMode("simulation");
       const rig = await mountRig();
       await rig.load();
       await rig.advance(0.1);
-      const { x, z, vz } = telemetryChannel.getLiveFrame();
-      const size = telemetryChannel.size;
-      await act(async () => useAppStore.getState().setActiveCourse(harbor));
-      expect(telemetryChannel.getLiveFrame()).toMatchObject({ x, z, vz });
-      expect(telemetryChannel.size).toBe(size);
+      const { x, z, vz } = sim.telemetry.getLiveFrame();
+      const size = sim.telemetry.size;
+      await act(async () => sim.store.getState().setActiveCourse(harbor));
+      expect(sim.telemetry.getLiveFrame()).toMatchObject({ x, z, vz });
+      expect(sim.telemetry.size).toBe(size);
       await rig.unmount();
     });
 
@@ -618,38 +684,38 @@ describe("simulation start and Rapier 3D world", () => {
       const cruiser = getVesselProfile("cruiser-13m");
       const stopped = createNeutralTelemetryFrame({ x: 24.3, z: 0, headingRad: Math.PI / 2 });
       const overlappedAs = (vessel: typeof cruiser) =>
-        doesHullOverlapAnyObstacle(telemetryChannel.getLiveFrame(), vessel, harbor.obstacles)?.id;
-      useAppStore.getState().setVesselProfileId("trainer-7m");
-      useAppStore.getState().setActiveCourse(harbor);
-      telemetryChannel.publishFrame(stopped);
-      useAppStore.getState().setMode("simulation");
+        doesHullOverlapAnyObstacle(sim.telemetry.getLiveFrame(), vessel, harbor.obstacles)?.id;
+      sim.store.getState().setVesselProfileId("trainer-7m");
+      sim.store.getState().setActiveCourse(harbor);
+      sim.telemetry.publishFrame(stopped);
+      sim.store.getState().setMode("simulation");
       const rig = await mountRig();
       await rig.load();
       await rig.advance(0.02);
-      expect(telemetryChannel.getLiveFrame().x).toBeCloseTo(24.3, 1);
+      expect(sim.telemetry.getLiveFrame().x).toBeCloseTo(24.3, 1);
       expect(overlappedAs(getVesselProfile("trainer-7m"))).toBeUndefined();
       expect(overlappedAs(cruiser)).toBe("bw-east");
 
-      await act(async () => useAppStore.getState().setVesselProfileId("cruiser-13m"));
-      expect(telemetryChannel.getLiveFrame()).toMatchObject({ x: 0, z: -95, vx: 0, vy: 0, vz: 0 });
-      expect(telemetryChannel.size).toBe(1);
+      await act(async () => sim.store.getState().setVesselProfileId("cruiser-13m"));
+      expect(sim.telemetry.getLiveFrame()).toMatchObject({ x: 0, z: -95, vx: 0, vy: 0, vz: 0 });
+      expect(sim.telemetry.size).toBe(1);
 
-      collisionChannel.reset();
+      sim.collisions.reset();
       for (const timeSec of [0.1, 0.2, 0.3]) {
         await rig.advance(timeSec);
         expect(overlappedAs(cruiser)).toBeUndefined();
       }
       expect(hullXZ(rig).z).toBeLessThan(-90);
       const hitIds: string[] = [];
-      collisionChannel.peek((ev) => hitIds.push(ev.targetId));
+      sim.collisions.peek((ev) => hitIds.push(ev.targetId));
       expect(hitIds).toEqual([]);
       await rig.unmount();
     });
 
     /** Drives the hull at a wall in storm conditions and returns its extreme positions. */
     async function ram(start: { x: number; z: number; headingRad: number }, speedMps: number) {
-      useAppStore.getState().setActiveCourse(harbor);
-      useAppStore.getState().setSeaState({
+      sim.store.getState().setActiveCourse(harbor);
+      sim.store.getState().setSeaState({
         waveHeightM: 3,
         wavePeriodSec: 7.6,
         waveDirRad: start.headingRad + Math.PI,
@@ -659,8 +725,8 @@ describe("simulation start and Rapier 3D world", () => {
         vx: Math.sin(start.headingRad) * speedMps,
         vz: -Math.cos(start.headingRad) * speedMps,
       });
-      telemetryChannel.publishFrame(approach);
-      useAppStore.getState().enterSimulation({
+      sim.telemetry.publishFrame(approach);
+      sim.store.getState().enterSimulation({
         mode: "simulation",
         handoffPose: approach,
         wind: { trueWindSpeedMps: 20, trueWindDirRad: start.headingRad + Math.PI / 2 },
@@ -673,7 +739,7 @@ describe("simulation start and Rapier 3D world", () => {
       const breaches: string[] = [];
       for (let step = 1; step <= 600; step++) {
         await rig.advance(step / 60);
-        const live = telemetryChannel.getLiveFrame();
+        const live = sim.telemetry.getLiveFrame();
         maxX = Math.max(maxX, live.x);
         maxZ = Math.max(maxZ, live.z);
         maxY = Math.max(maxY, live.y);
@@ -682,7 +748,7 @@ describe("simulation start and Rapier 3D world", () => {
         if (hit) breaches.push(`${hit.id}@${step}`);
       }
       const hits: CollisionEvent[] = [];
-      collisionChannel.peek((ev) => hits.push({ ...ev }));
+      sim.collisions.peek((ev) => hits.push({ ...ev }));
       await rig.unmount();
       return { maxX, maxZ, maxY, breaches, hits, hitIds: hits.map((ev) => ev.targetId) };
     }
@@ -736,26 +802,22 @@ describe("simulation start and Rapier 3D world", () => {
 
   it("emits deduplicated boundary events outside course bounds and steps coach ghost in training mode", async () => {
     const harbor = getCoursePreset("nearshore-harbor");
-    useAppStore.getState().setActiveCourse(harbor);
-    useAppStore.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
+    sim.store.getState().setActiveCourse(harbor);
+    sim.store.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
 
-    const coachTrack = {
-      meta: {
-        id: "coach-harbor",
-        name: "Coach Reference",
-        source: "recorded" as const,
-        durationSec: 20,
-        frameCount: 2,
-        originGeo: { latDeg: 36, lonDeg: 120 },
-      },
+    const coachTrack = makeTestDataset({
+      id: "coach-harbor",
+      name: "Coach Reference",
+      source: "recorded",
+      originGeo: { latDeg: 36, lonDeg: 120 },
+      provenance: "derived",
       frames: [
         createNeutralTelemetryFrame({ timestampSec: 0, x: 0, z: -90, headingRad: Math.PI }),
         createNeutralTelemetryFrame({ timestampSec: 20, x: 0, z: 10, headingRad: Math.PI }),
       ],
-      fieldProvenance: createDefaultFieldProvenance(),
-    };
-    useAppStore.getState().registerDataset(coachTrack);
-    useAppStore.getState().setGhostDatasetId("coach-harbor");
+    });
+    sim.store.getState().registerDataset(coachTrack);
+    sim.store.getState().setGhostDatasetId("coach-harbor");
 
     // Spawn just outside harbor's 280m boundary radius.
     const outsidePose = createNeutralTelemetryFrame({
@@ -768,8 +830,8 @@ describe("simulation start and Rapier 3D world", () => {
       vy: 0,
       vz: -3,
     });
-    telemetryChannel.publishFrame(outsidePose);
-    useAppStore.getState().enterSimulation({ mode: "training", handoffPose: outsidePose });
+    sim.telemetry.publishFrame(outsidePose);
+    sim.store.getState().enterSimulation({ mode: "training", handoffPose: outsidePose });
 
     const rig = await mountRig();
     await rig.load();
@@ -779,7 +841,7 @@ describe("simulation start and Rapier 3D world", () => {
     }
 
     const boundaryEvents: CollisionEvent[] = [];
-    collisionChannel.peek((ev) => {
+    sim.collisions.peek((ev) => {
       if (ev.kind === "boundary") boundaryEvents.push({ ...ev });
     });
     // Fired once on excursion, then deduplicated across the 1-second window.
@@ -787,15 +849,15 @@ describe("simulation start and Rapier 3D world", () => {
     expect(boundaryEvents[0]!.targetId).toBe(harbor.id);
 
     // Coach ghost advanced ~1s along the 5 m/s reference track from z=-90 toward z=-85.
-    expect(multiVesselChannel.getActiveCount()).toBe(1);
-    const ghostSlot = multiVesselChannel.getSlot(0)!;
+    expect(sim.fleet.getActiveCount()).toBe(1);
+    const ghostSlot = sim.fleet.getSlot(0)!;
     expect(ghostSlot.isGhost).toBe(true);
     expect(ghostSlot.pose.z).toBeGreaterThan(-88);
     expect(ghostSlot.pose.z).toBeLessThan(-82);
 
     // Unmounting PhysicsWorld clears the ghost fleet cleanly.
     await rig.unmount();
-    expect(multiVesselChannel.getActiveCount()).toBe(0);
+    expect(sim.fleet.getActiveCount()).toBe(0);
   });
 
   it("executes 1-click Tack across the wind axis, auto-releases maneuverAssist, and publishes real forces to forceChannel", async () => {
@@ -820,15 +882,15 @@ describe("simulation start and Rapier 3D world", () => {
       trueWindSpeedMps: windSpeedMps,
       trueWindDirRad: windDirRad,
     });
-    telemetryChannel.publishFrame(tackStart);
-    useAppStore.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
-    useAppStore.getState().setLayers({ forceVectors: true });
-    useAppStore.getState().enterSimulation({
+    sim.telemetry.publishFrame(tackStart);
+    sim.store.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
+    sim.store.getState().setLayers({ forceVectors: true });
+    sim.store.getState().enterSimulation({
       mode: "simulation",
       handoffPose: tackStart,
       wind: { trueWindSpeedMps: windSpeedMps, trueWindDirRad: windDirRad },
     });
-    useAppStore.getState().triggerManeuverAssist("tack", targetHeading, 0);
+    sim.store.getState().triggerManeuverAssist("tack", targetHeading, 0);
 
     const rig = await mountRig();
     await rig.load();
@@ -838,14 +900,14 @@ describe("simulation start and Rapier 3D world", () => {
     // Step up to 20s of simulation time (timeout safety is 18s, normal convergence ~6-12s).
     for (let step = 1; step <= 1200; step++) {
       await rig.advance(step / 60);
-      if (forceChannel.live.active) {
+      if (sim.forces.live.active) {
         const driveMag = Math.hypot(
-          forceChannel.live.sailDriveWorld.x,
-          forceChannel.live.sailDriveWorld.z,
+          sim.forces.live.sailDriveWorld.x,
+          sim.forces.live.sailDriveWorld.z,
         );
         if (driveMag > 50) sawActiveForce = true;
       }
-      if (useAppStore.getState().maneuverAssist === null) {
+      if (sim.store.getState().maneuverAssist === null) {
         releasedStep = step;
         break;
       }
@@ -853,9 +915,9 @@ describe("simulation start and Rapier 3D world", () => {
 
     expect(sawActiveForce).toBe(true);
     expect(releasedStep).toBeGreaterThan(0);
-    expect(useAppStore.getState().maneuverAssist).toBeNull();
+    expect(sim.store.getState().maneuverAssist).toBeNull();
     // Boat crossed the wind axis onto the opposite tack (east of North).
-    const finalHeading = telemetryChannel.getLiveFrame().headingRad;
+    const finalHeading = sim.telemetry.getLiveFrame().headingRad;
     expect(shortestAngleDelta(windDirRad, finalHeading)).toBeGreaterThan(15 * DEG_TO_RAD);
     expect(Math.abs(shortestAngleDelta(finalHeading, targetHeading))).toBeLessThan(20 * DEG_TO_RAD);
 
@@ -868,9 +930,9 @@ describe("simulation start and Rapier 3D world", () => {
     const startPin = wl.marks.find((m) => m.id === "wl-start-port")!;
 
     async function sailTestRun(start: { x: number; z: number; vz: number }, steps: number) {
-      collisionChannel.reset();
-      useAppStore.getState().setActiveCourse(wl);
-      useAppStore.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
+      sim.collisions.reset();
+      sim.store.getState().setActiveCourse(wl);
+      sim.store.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
       const pose = createNeutralTelemetryFrame({
         timestampSec: 0,
         x: start.x,
@@ -881,8 +943,8 @@ describe("simulation start and Rapier 3D world", () => {
         vy: 0,
         vz: start.vz,
       });
-      telemetryChannel.publishFrame(pose);
-      useAppStore.getState().enterSimulation({
+      sim.telemetry.publishFrame(pose);
+      sim.store.getState().enterSimulation({
         mode: "simulation",
         handoffPose: pose,
         wind: { trueWindSpeedMps: 0, trueWindDirRad: 0 },
@@ -893,9 +955,9 @@ describe("simulation start and Rapier 3D world", () => {
       for (let step = 1; step <= steps; step++) {
         await rig.advance(step / 60);
         if (!firstHit) {
-          collisionChannel.peek((ev) => {
+          sim.collisions.peek((ev) => {
             if (ev.kind === "buoy" && !firstHit) {
-              firstHit = { targetId: ev.targetId, vesselZ: telemetryChannel.getLiveFrame().z };
+              firstHit = { targetId: ev.targetId, vesselZ: sim.telemetry.getLiveFrame().z };
             }
           });
         }
@@ -947,13 +1009,13 @@ describe("simulation start and Rapier 3D world", () => {
           : mark,
       ),
     };
-    useAppStore.getState().setActiveCourse(angledCourse);
-    useAppStore.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
-    useAppStore.getState().setMode("simulation");
+    sim.store.getState().setActiveCourse(angledCourse);
+    sim.store.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
+    sim.store.getState().setMode("simulation");
 
     const rig = await mountRig();
     await rig.load();
-    useAppStore.getState().requestSimReset();
+    sim.store.getState().requestSimReset();
     for (let step = 1; step <= 30; step++) {
       await rig.advance(step / 60);
     }

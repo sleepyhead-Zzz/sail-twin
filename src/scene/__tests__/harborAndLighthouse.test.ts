@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { useTexture } from "@react-three/drei";
-import { act, createRoot, extend } from "@react-three/fiber";
+import { act } from "@react-three/fiber";
 import {
   Box3,
   BufferGeometry,
@@ -19,7 +19,6 @@ import {
   Vector2,
   Vector3,
   type Object3D,
-  type WebGLRenderer,
 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_COURSE_SPEC, type WeatherPresetId } from "@/contracts";
@@ -39,6 +38,7 @@ import {
   createLighthouseGeometries,
   createPierParts,
 } from "../world/harbor/geometries";
+import { mountHeadlessR3f } from "./helpers/headlessR3f";
 
 const harbor = getCoursePreset("nearshore-harbor");
 const westBreakwater = harbor.obstacles.find(({ id }) => id === "bw-west")!;
@@ -181,8 +181,6 @@ describe("NearshoreHarbor scene", () => {
   });
 
   async function renderHarbor(weatherPreset: WeatherPresetId) {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    extend({ Group, Mesh, PointLight });
     const requests = new Map<string, () => Texture>();
     vi.spyOn(TextureLoader.prototype, "load").mockImplementation((url, onLoad) => {
       const texture = new Texture<HTMLImageElement>();
@@ -192,17 +190,18 @@ describe("NearshoreHarbor scene", () => {
       });
       return texture;
     });
-    const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
-    const root = createRoot(canvas as unknown as HTMLCanvasElement);
-    await root.configure({
-      frameloop: "never",
-      size: { width: 1, height: 1, top: 0, left: 0 },
-      gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
-    });
     useAppStore.setState({ activeCourse: harbor, mode: "simulation", weatherPreset });
-    const store = await act(async () => root.render(createElement(NearshoreHarbor)));
-    const { scene, advance } = store.getState();
-    return { root, scene, advance, requests };
+    const mounted = await mountHeadlessR3f(createElement(NearshoreHarbor), {
+      Group,
+      Mesh,
+      PointLight,
+    });
+    return {
+      mounted,
+      scene: mounted.scene,
+      advance: mounted.store.getState().advance,
+      requests,
+    };
   }
 
   function meshesIn(parent: Object3D): Mesh[] {
@@ -224,7 +223,7 @@ describe("NearshoreHarbor scene", () => {
   }
 
   it("keeps every structure inside the collider that stops the boat", async () => {
-    const { root, scene } = await renderHarbor("golden");
+    const { mounted, scene } = await renderHarbor("golden");
     const drawn = scene.getObjectByName("NearshoreHarborRoot")!.children;
     expect(drawn).toHaveLength(harbor.obstacles.length);
     for (const [i, obstacle] of harbor.obstacles.entries()) {
@@ -251,11 +250,11 @@ describe("NearshoreHarbor scene", () => {
       ),
     );
     expect(inTheWay).toEqual([]);
-    await act(async () => root.unmount());
+    await mounted.unmount();
   });
 
   it("draws with neutral stand-ins at once, then swaps in each photograph without a recompile", async () => {
-    const { root, scene, requests } = await renderHarbor("golden");
+    const { mounted, scene, requests } = await renderHarbor("golden");
     const materials = new Set(
       meshesIn(scene)
         .flatMap(({ material }) => material)
@@ -286,11 +285,11 @@ describe("NearshoreHarbor scene", () => {
     // three.js compiles a slot in or out, so an empty one filled later would stall a frame.
     expect(filledSlots()).toEqual(filledAtFirst);
     expect(versions()).toEqual(versionsAtFirst);
-    await act(async () => root.unmount());
+    await mounted.unmount();
   });
 
   it("turns the lamp and pulses the beacons after dark, and rests by day", async () => {
-    const { root, scene, advance } = await renderHarbor("dusk");
+    const { mounted, scene, advance } = await renderHarbor("dusk");
     const optic = scene.getObjectByName("harbor-lighthouse-optic")!;
     const beam = meshesIn(optic).find(({ material }) => material instanceof ShaderMaterial)!;
     const beaconLight = scene
@@ -317,7 +316,7 @@ describe("NearshoreHarbor scene", () => {
     for (let frame = 1; frame <= 60; frame++) advance(6 + frame / 10);
     expect(beam.visible).toBe(false);
     expect(scene.getObjectByProperty("isPointLight", true)).toBeUndefined();
-    await act(async () => root.unmount());
+    await mounted.unmount();
   });
 
   it("disposes every intermediate and cloned BufferGeometry during harbor & lighthouse construction", () => {
@@ -374,26 +373,22 @@ describe("NearshoreHarbor scene", () => {
       ],
     };
 
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    extend({ Group, Mesh, PointLight });
     vi.spyOn(TextureLoader.prototype, "load").mockImplementation(
       () => new Texture<HTMLImageElement>(),
     );
-    const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
-    const root = createRoot(canvas as unknown as HTMLCanvasElement);
-    await root.configure({
-      frameloop: "never",
-      size: { width: 1, height: 1, top: 0, left: 0 },
-      gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
-    });
     useAppStore.setState({
       activeCourse: twoRedPostsCourse,
       mode: "simulation",
       weatherPreset: "dusk",
     });
 
-    const store = await act(async () => root.render(createElement(NearshoreHarbor)));
-    const { scene, advance } = store.getState();
+    const mounted = await mountHeadlessR3f(createElement(NearshoreHarbor), {
+      Group,
+      Mesh,
+      PointLight,
+    });
+    const { scene } = mounted;
+    const { advance } = mounted.store.getState();
     const postA = scene.getObjectByName("harbor-beacon-post-red-alpha")!;
     const postB = scene.getObjectByName("harbor-beacon-post-red-beta")!;
     const lanternA = postA.getObjectByName("harbor-beacon-lantern") as Mesh;
@@ -412,27 +407,17 @@ describe("NearshoreHarbor scene", () => {
 
     const disposeA = vi.spyOn(matA, "dispose");
     const disposeB = vi.spyOn(matB, "dispose");
-    await act(async () => root.unmount());
+    await mounted.unmount();
     expect(disposeA).toHaveBeenCalledTimes(1);
     expect(disposeB).toHaveBeenCalledTimes(1);
   });
 
   it("allocates zero harbor or navigation-light GPU resources while inactive", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    extend({ Group, Mesh, PointLight });
     const loadSpy = vi
       .spyOn(TextureLoader.prototype, "load")
       .mockImplementation(() => new Texture<HTMLImageElement>());
     const geomDisposeSpy = vi.spyOn(BufferGeometry.prototype, "dispose");
     const matDisposeSpy = vi.spyOn(Material.prototype, "dispose");
-
-    const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
-    const root = createRoot(canvas as unknown as HTMLCanvasElement);
-    await root.configure({
-      frameloop: "never",
-      size: { width: 1, height: 1, top: 0, left: 0 },
-      gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
-    });
 
     // Open-water course & midday weather: neither NearshoreHarbor nor NavigationLights should allocate GPU assets.
     useAppStore.setState({
@@ -440,24 +425,18 @@ describe("NearshoreHarbor scene", () => {
       mode: "simulation",
       weatherPreset: "midday",
     });
-    const store = await act(async () =>
-      root.render(
-        createElement(
-          "group",
-          null,
-          createElement(NearshoreHarbor),
-          createElement(NavigationLights),
-        ),
-      ),
+    const mounted = await mountHeadlessR3f(
+      createElement("group", null, createElement(NearshoreHarbor), createElement(NavigationLights)),
+      { Group, Mesh, PointLight },
     );
-    expect(store.getState().scene.getObjectByName("NearshoreHarborRoot")).toBeUndefined();
-    expect(store.getState().scene.getObjectByName("NavigationLightsRoot")).toBeUndefined();
+    expect(mounted.scene.getObjectByName("NearshoreHarborRoot")).toBeUndefined();
+    expect(mounted.scene.getObjectByName("NavigationLightsRoot")).toBeUndefined();
     expect(loadSpy).not.toHaveBeenCalled();
 
     // Unmounting while inactive should have zero materials/geometries to dispose.
     geomDisposeSpy.mockClear();
     matDisposeSpy.mockClear();
-    await act(async () => root.unmount());
+    await mounted.unmount();
     expect(geomDisposeSpy).not.toHaveBeenCalled();
     expect(matDisposeSpy).not.toHaveBeenCalled();
   });

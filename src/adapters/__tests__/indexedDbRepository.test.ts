@@ -1,36 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_COURSE_SPEC,
-  createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type CourseSpec,
   type DatasetAutoName,
   type MissionScorecard,
   type TelemetryDataset,
 } from "@/contracts";
+import { makeTestDataset, makeTestScorecard } from "@/testHelpers/telemetryFixtures";
 import { createIndexedDbVoyageRepository, createMemoryVoyageRepository } from "../index";
 
 function makeScorecard(id: string, completedAtMs: number, totalScore = 88.5): MissionScorecard {
-  return {
-    id,
-    missionId: "tack-drill",
-    vesselProfileId: "racer-11m",
-    courseId: "windward-leeward",
-    completedAtMs,
-    durationSec: 45,
-    distanceM: 180,
-    completionStatus: "completed",
-    totalScore,
-    grade: "A",
-    baseScore: totalScore,
-    totalPenaltyPoints: 0,
-    meanPolarEfficiencyPct: 90,
-    validPolarRatio: 0.95,
-    maxAbsRollRad: 0.35,
-    dimensions: [],
-    penalties: [],
-    objectives: [],
-  };
+  return makeTestScorecard({ id, completedAtMs, totalScore });
 }
 
 function makeCourse(id: string, name: string): CourseSpec {
@@ -48,22 +29,17 @@ function makeDataset(
   durationSec = 10,
   autoName?: DatasetAutoName,
 ): TelemetryDataset {
-  return {
-    meta: {
-      id,
-      name,
-      source: "recorded",
-      durationSec,
-      frameCount: 2,
-      originGeo: { latDeg: 36.05, lonDeg: 120.4 },
-      ...(autoName !== undefined && { autoName }),
-    },
-    fieldProvenance: createDefaultFieldProvenance("measured"),
+  return makeTestDataset({
+    id,
+    name,
+    durationSec,
+    originGeo: { latDeg: 36.05, lonDeg: 120.4 },
+    ...(autoName !== undefined ? { autoName } : {}),
     frames: [
       createNeutralTelemetryFrame({ timestampSec: 0, x: 0, z: 0 }),
       createNeutralTelemetryFrame({ timestampSec: durationSec, x: 20, z: -15 }),
     ],
-  };
+  });
 }
 
 /** Lightweight in-memory mock implementing the subset of IndexedDB APIs used by our repository. */
@@ -363,18 +339,12 @@ describe("createIndexedDbVoyageRepository", () => {
     const datasetsStore = backing.get("corrupt-db")!.get("datasets")!;
     datasetsStore.set("bad-1", {
       id: "bad-1",
-      dataset: {
-        meta: {
-          id: "bad-1",
-          name: "Broken",
-          source: "recorded",
-          durationSec: 1,
-          frameCount: 1,
-          originGeo: null,
-        },
-        fieldProvenance: createDefaultFieldProvenance("measured"),
+      dataset: makeTestDataset({
+        id: "bad-1",
+        name: "Broken",
+        durationSec: 1,
         frames: [{ ...createNeutralTelemetryFrame(), x: Number.NaN }],
-      },
+      }),
     });
     expect(await repo.get("bad-1")).toBeNull();
     expect((await repo.get("good-1"))?.meta.id).toBe("good-1");

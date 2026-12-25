@@ -1,13 +1,11 @@
 import { createElement } from "react";
-import { act, createRoot, extend } from "@react-three/fiber";
-import { Object3D, type WebGLRenderer } from "three";
 import {
-  createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type PlaybackState,
   type TelemetryDataset,
 } from "@/contracts";
 import { telemetryChannel, useAppStore } from "@/store";
+import { makeTestDataset } from "@/testHelpers/telemetryFixtures";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_STEP_SEC,
@@ -16,6 +14,7 @@ import {
   createReplayClockState,
   stepReplayClock,
 } from "../drivers/ReplayDriver";
+import { mountHeadlessR3f } from "./helpers/headlessR3f";
 
 const DURATION_SEC = 60;
 const initialState = useAppStore.getInitialState();
@@ -34,18 +33,15 @@ function createDataset(id: string, frameCount = 2): TelemetryDataset {
       z: -idx * 20,
     }),
   );
-  return {
-    meta: {
-      id,
-      name: id,
-      source: "builtin",
-      durationSec: DURATION_SEC,
-      frameCount: frames.length,
-      originGeo: { latDeg: 0, lonDeg: 0 },
-    },
+  return makeTestDataset({
+    id,
+    name: id,
+    source: "builtin",
+    durationSec: DURATION_SEC,
+    originGeo: { latDeg: 0, lonDeg: 0 },
+    provenance: "derived",
     frames,
-    fieldProvenance: createDefaultFieldProvenance(),
-  };
+  });
 }
 
 const dataset = createDataset("a");
@@ -268,25 +264,8 @@ describe("stepReplayClock", () => {
 });
 
 describe("ReplayDriver component", () => {
-  async function mountReplayDriver() {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    extend({ Object3D });
-    const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
-    const root = createRoot(canvas as unknown as HTMLCanvasElement);
-    await root.configure({
-      frameloop: "never",
-      size: { width: 1, height: 1, top: 0, left: 0 },
-      gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
-    });
-    const store = await act(async () => root.render(createElement(ReplayDriver)));
-    return {
-      advance: (timeSec: number) => act(async () => store.getState().advance(timeSec)),
-      unmount: () => act(async () => root.unmount()),
-    };
-  }
-
   it("clears telemetryChannel trail on backward seek and safely skips empty datasets", async () => {
-    const mounted = await mountReplayDriver();
+    const mounted = await mountHeadlessR3f(createElement(ReplayDriver));
     useAppStore.getState().setActiveDataset(dataset);
     useAppStore.getState().setPlayback({ isPlaying: true, timeSec: 10 });
 
