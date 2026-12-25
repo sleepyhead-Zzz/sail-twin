@@ -5,7 +5,7 @@ import {
   createNeutralTelemetryFrame,
   type SeaStateParams,
 } from "@/contracts";
-import { resolveAudioStatus } from "../audio/OceanAudio";
+import { isOceanAudioActive, resolveAudioStatus } from "../audio/OceanAudio";
 import {
   computeCollisionThudParams,
   computeOceanAudioMix,
@@ -343,5 +343,46 @@ describe("computeOceanAudioMix", () => {
     expect(resolveAudioStatus(true, true, "suspended", true)).toBe("blocked");
     expect(resolveAudioStatus(true, true, "suspended", false)).toBe("blocked");
     expect(resolveAudioStatus(true, true, "running", false)).toBe("active");
+  });
+
+  it("silences audio at the end of a non-loop replay while keeping looped replay and live/sim active", () => {
+    const dataset = {
+      meta: {
+        id: "ds-1",
+        name: "Test",
+        source: "builtin" as const,
+        durationSec: 60,
+        frameCount: 61,
+        originGeo: null,
+      },
+    };
+    const nonLoopPlaying = { isPlaying: true, loop: false, durationSec: 60 };
+    const loopPlaying = { isPlaying: true, loop: true, durationSec: 60 };
+    const paused = { isPlaying: false, loop: false, durationSec: 60 };
+
+    expect(isOceanAudioActive(false, "simulation", nonLoopPlaying, dataset, 10)).toBe(false);
+    expect(isOceanAudioActive(true, "simulation", paused, dataset, 60)).toBe(true);
+    expect(isOceanAudioActive(true, "training", paused, dataset, 60)).toBe(true);
+    expect(isOceanAudioActive(true, "live", paused, dataset, 60)).toBe(true);
+
+    // Mid-track non-loop replay plays normally, then silences once halted at the end.
+    expect(isOceanAudioActive(true, "replay", nonLoopPlaying, dataset, 30)).toBe(true);
+    expect(isOceanAudioActive(true, "replay", nonLoopPlaying, dataset, 59.9995)).toBe(false);
+    expect(isOceanAudioActive(true, "replay", nonLoopPlaying, dataset, 60)).toBe(false);
+
+    // Looped replay remains active at end boundary; paused replay is always silent.
+    expect(isOceanAudioActive(true, "replay", loopPlaying, dataset, 60)).toBe(true);
+    expect(isOceanAudioActive(true, "replay", paused, dataset, 30)).toBe(false);
+
+    // Zero-duration non-loop dataset silences immediately rather than droning.
+    expect(
+      isOceanAudioActive(
+        true,
+        "replay",
+        { isPlaying: true, loop: false, durationSec: 0 },
+        { meta: { ...dataset.meta, durationSec: 0 } },
+        0,
+      ),
+    ).toBe(false);
   });
 });

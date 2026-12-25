@@ -30,14 +30,20 @@ export interface GpxExportOptions {
 const DEFAULT_GPX_ORIGIN: GeoCoord = { latDeg: 36.05, lonDeg: 120.4 };
 const DEFAULT_GPX_START_EPOCH_MS = Date.UTC(2026, 5, 18, 9, 30, 0);
 
+function decodeNumericEntity(match: string, digits: string, radix: 10 | 16): string {
+  const cp = parseInt(digits, radix);
+  if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff) return match;
+  return String.fromCodePoint(cp);
+}
+
 function unescapeXml(raw: string): string {
   return raw
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")
     .replaceAll("&quot;", '"')
     .replaceAll("&apos;", "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (match, hex: string) => decodeNumericEntity(match, hex, 16))
+    .replace(/&#(\d+);/g, (match, dec: string) => decodeNumericEntity(match, dec, 10))
     .replaceAll("&amp;", "&");
 }
 
@@ -215,13 +221,13 @@ export function createGpxParser(options: GpxParserOptions = {}) {
 // Exporters (GPX 1.1 & RFC 4180 CSV & unified dispatcher)
 
 function formatIsoTimestamp(baseEpochMs: number, offsetSec: number): string {
-  const totalMs = baseEpochMs + offsetSec * 1000;
-  const wholeMs = Math.floor(totalMs);
-  const fracMs = totalMs - wholeMs;
-  const iso = new Date(wholeMs).toISOString();
-  if (Math.abs(fracMs) < 1e-6) return iso;
-  // Preserve sub-millisecond resolution up to microseconds so high-rate round-trips stay exact.
-  const micros = Math.round(fracMs * 1000);
+  const baseWholeMs = Math.floor(baseEpochMs);
+  const baseRemMicros = Math.round((baseEpochMs - baseWholeMs) * 1000);
+  const offsetMicros = Math.round(offsetSec * 1_000_000);
+  const totalRemMicros = baseRemMicros + offsetMicros;
+  const carryMs = Math.floor(totalRemMicros / 1000);
+  const micros = totalRemMicros - carryMs * 1000;
+  const iso = new Date(baseWholeMs + carryMs).toISOString();
   if (micros === 0) return iso;
   return `${iso.slice(0, -1)}${String(micros).padStart(3, "0")}Z`;
 }

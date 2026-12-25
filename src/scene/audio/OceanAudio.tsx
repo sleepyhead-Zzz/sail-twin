@@ -1,6 +1,13 @@
 import { useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
-import type { AudioStatus, CollisionKind, WeatherPresetId } from "@/contracts";
+import type {
+  AppMode,
+  AudioStatus,
+  CollisionKind,
+  PlaybackState,
+  TelemetryDataset,
+  WeatherPresetId,
+} from "@/contracts";
 import { collisionChannel, telemetryChannel, useAppStore } from "@/store";
 import { resolveEffectiveSeaState } from "../ocean/waveUniforms";
 import {
@@ -13,6 +20,7 @@ const NOISE_DURATION_SEC = 4;
 const LOOP_CROSSFADE_SEC = 0.08;
 const RAMP_TIME_SEC = 0.08;
 const SUSPEND_DELAY_MS = 320;
+const REPLAY_END_EPSILON_SEC = 1e-3;
 const LAYER_OFFSETS_SEC = [0, 1.07, 2.19, 3.13, 0.53] as const;
 
 type AudioContextCtor = new () => AudioContext;
@@ -29,6 +37,30 @@ export function resolveAudioStatus(
   if (resumeBlocked) return "blocked";
   if (contextState === "running") return "active";
   return "blocked";
+}
+
+/**
+ * Determines whether the ocean soundscape should actively emit sound.
+ * Silences replay automatically when paused, empty, or halted at the end of a non-loop track.
+ */
+export function isOceanAudioActive(
+  audioEnabled: boolean,
+  mode: AppMode,
+  playback: Pick<PlaybackState, "isPlaying" | "loop" | "durationSec">,
+  activeDataset: Pick<TelemetryDataset, "meta"> | null,
+  liveTimestampSec: number,
+): boolean {
+  if (!audioEnabled) return false;
+  if (mode === "simulation" || mode === "training" || mode === "live") return true;
+  if (!playback.isPlaying) return false;
+  const durationSec = activeDataset?.meta.durationSec ?? playback.durationSec;
+  if (
+    !playback.loop &&
+    (durationSec <= 0 || liveTimestampSec >= durationSec - REPLAY_END_EPSILON_SEC)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 interface OceanAudioGraph {
@@ -411,18 +443,20 @@ export function OceanAudio() {
 
     if (!graph || graph.context.state !== "running") return;
 
-    const active =
-      state.audioEnabled &&
-      (state.mode === "simulation" ||
-        state.mode === "training" ||
-        state.mode === "live" ||
-        state.playback.isPlaying);
+    const live = telemetryChannel.getLiveFrame();
+    const active = isOceanAudioActive(
+      state.audioEnabled,
+      state.mode,
+      state.playback,
+      state.activeDataset,
+      live.timestampSec,
+    );
 
     mixOptsRef.current.volume = state.audioVolume;
     mixOptsRef.current.weatherPreset = state.weatherPreset;
 
     const mix = computeOceanAudioMix(
-      telemetryChannel.getLiveFrame(),
+      live,
       resolveEffectiveSeaState(state.mode, state.seaState, state.activeDataset),
       active,
       mixRef.current,

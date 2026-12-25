@@ -215,6 +215,7 @@ export function TrainingMissionPanel() {
   const penaltyPoints = runtime?.penalties.reduce((sum, p) => sum + p.points, 0) ?? 0;
   const cues = runtime?.coachingCues ?? [];
   const completed = runtime?.completed ?? missionStatus === "completed";
+  const finishDisabled = trainingController.isFinishing() || trainingController.hasFinishedRun();
 
   return (
     <section
@@ -306,8 +307,9 @@ export function TrainingMissionPanel() {
         <button
           type="button"
           data-testid="btn-finish-mission"
+          disabled={finishDisabled}
           onClick={() => void trainingController.finishMission()}
-          className={`h-7 flex-1 cursor-pointer rounded-lg px-2.5 text-xs font-semibold transition-colors ${FOCUS_RING} ${
+          className={`h-7 flex-1 cursor-pointer rounded-lg px-2.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${FOCUS_RING} ${
             completed
               ? "bg-emerald-400 text-slate-950 hover:bg-emerald-300"
               : "bg-cyan-300/20 text-cyan-100 ring-1 ring-cyan-300/40 hover:bg-cyan-300/30"

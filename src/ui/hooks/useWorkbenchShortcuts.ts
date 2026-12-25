@@ -10,6 +10,7 @@ const CAMERA_BY_KEY: Readonly<Record<string, CameraPreset>> = {
 };
 
 const REPLAY_STEP_SEC = 1;
+const REPLAY_END_EPS_SEC = 1e-3;
 
 export function isEditableEventTarget(target: EventTarget | null): boolean {
   if (!target || typeof target !== "object") return false;
@@ -107,14 +108,24 @@ export function handleWorkbenchKeyDown(
     if (usesSpaceTarget(event.target)) return false;
     if (state.playback.durationSec <= 0) return false;
     event.preventDefault();
-    if (state.playback.isPlaying) {
-      state.setPlayback({
-        isPlaying: false,
-        timeSec: telemetryChannel.getLiveFrame().timestampSec,
-      });
-    } else if (state.playback.timeSec >= state.playback.durationSec) {
+    const restart = () => {
+      const firstFrame = state.activeDataset?.frames[0];
+      if (firstFrame) telemetryChannel.publishFrame(firstFrame);
       state.seekPlayback(0);
       state.setPlayback({ isPlaying: true });
+    };
+    if (state.playback.isPlaying) {
+      const liveTimeSec = telemetryChannel.getLiveFrame().timestampSec;
+      if (!state.playback.loop && liveTimeSec >= state.playback.durationSec - REPLAY_END_EPS_SEC) {
+        restart();
+      } else {
+        state.setPlayback({
+          isPlaying: false,
+          timeSec: liveTimeSec,
+        });
+      }
+    } else if (state.playback.timeSec >= state.playback.durationSec - REPLAY_END_EPS_SEC) {
+      restart();
     } else {
       state.setPlayback({ isPlaying: true });
     }

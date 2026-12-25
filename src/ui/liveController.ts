@@ -70,9 +70,14 @@ export function createLiveStreamController(
 
   function connect(patch?: Partial<LiveConnectionConfig>): void {
     const store = useAppStore.getState();
-    const nextConfig: LiveConnectionConfig = { ...store.liveConfig, ...patch };
-    store.setLiveConfig(nextConfig);
-    if (store.mode !== "live") {
+    // Finalize any active live stream recording before switching or reconnecting streams.
+    if (store.mode === "live" && (store.isRecording || recordingBuffer.isRecording())) {
+      void stopLiveRecording();
+    }
+    const current = useAppStore.getState();
+    const nextConfig: LiveConnectionConfig = { ...current.liveConfig, ...patch };
+    current.setLiveConfig(nextConfig);
+    if (current.mode !== "live") {
       switchMode("live");
     }
 

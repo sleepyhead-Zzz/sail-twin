@@ -32,6 +32,7 @@ import {
 } from "@/store";
 import {
   ensureRecordingAutoStopSync,
+  finishRecording,
   registerBeforeLeaveTraining,
   selectTrackDataset,
   switchMode,
@@ -50,6 +51,8 @@ export interface TrainingController {
   restartMission(): MissionRuntimeState | null;
   leaveTraining(): void;
   getRuntime(): MissionRuntimeState | null;
+  isFinishing(): boolean;
+  hasFinishedRun(): boolean;
   getUseCoachGhost(): boolean;
   setUseCoachGhost(enabled: boolean): void;
   inspectScorecardInReplay(scorecard: MissionScorecard, seekTimeSec?: number): boolean;
@@ -72,6 +75,9 @@ export function createTrainingController(
   let useCoachGhost = true;
   let activeCoachGhostId: string | null = null;
   let activeCourseOverride: CourseSpec | undefined;
+  let runToken = 0;
+  let finishing = false;
+  let finishedRunToken = -1;
   const listeners = new Set<() => void>();
 
   function notify(): void {
@@ -87,10 +93,21 @@ export function createTrainingController(
     }
     activeCourseOverride = options.courseOverride;
 
-    // Cleanly disconnect any active Live stream before entering Training physics.
-    if (useAppStore.getState().mode === "live") {
+    const prevState = useAppStore.getState();
+    // Cleanly disconnect any active Live stream, or finalize an active Simulation recording take,
+    // before clearing `recordingBuffer` for the training mission.
+    if (prevState.mode === "live") {
       switchMode("replay");
+    } else if (
+      prevState.mode === "simulation" &&
+      (prevState.isRecording || recordingBuffer.isRecording())
+    ) {
+      finishRecording();
     }
+
+    runToken++;
+    finishing = false;
+    finishedRunToken = -1;
 
     const spec = getMissionSpec(missionId);
     const course =
@@ -194,51 +211,70 @@ export function createTrainingController(
   }
 
   async function finishMission(): Promise<MissionScorecard | null> {
+    if (finishing) return null;
     const state = useAppStore.getState();
     const activeMissionId = runtime?.spec.id ?? state.activeMissionId;
-    if (!activeMissionId) return null;
+    if (!activeMissionId || state.mode !== "training") return null;
+    if (finishedRunToken === runToken) return null;
 
-    const spec = runtime?.spec ?? getMissionSpec(activeMissionId);
-    const course = runtime?.course ?? state.activeCourse;
-    const vessel = getVesselProfile(spec.vesselProfileId);
-
-    // Drain any final unread collisions before scoring.
-    collisionChannel.drain((ev) => {
-      capturedCollisions.push({ ...ev });
-    });
-
-    const frames = recordingBuffer.stop();
-    state.setRecording(false);
-
-    missionRunCounter++;
-    const nowMs = Date.now();
-    let linkedDatasetId: string | undefined;
-    if (frames.length > 0) {
-      const stamp = new Date(nowMs).toISOString().slice(11, 19);
-      const missionDataset = buildRecordedDataset(frames, {
-        id: `mission-${spec.id}-${nowMs}-${missionRunCounter}`,
-        name: `${spec.id} ${stamp}`,
-        originGeo: state.builtinDataset?.meta.originGeo ?? null,
-      });
-      state.upsertPersistedDataset(missionDataset);
-      linkedDatasetId = missionDataset.meta.id;
-      await persistVoyage(missionDataset, repoFactory());
-    }
-
-    const scorecard = evaluateMissionRun(spec, frames, capturedCollisions, runtime, vessel, {
-      id: `scorecard-${spec.id}-${nowMs}-${missionRunCounter}`,
-      completedAtMs: nowMs,
-      course,
-      ...(linkedDatasetId !== undefined ? { datasetId: linkedDatasetId } : {}),
-    });
-
-    state.setActiveScorecard(scorecard);
-    state.addScorecardHistory(scorecard);
-    state.setMissionStatus(scorecard.completionStatus);
-    state.setScorecardModalOpen(true);
-    await persistScorecard(scorecard, repoFactory());
+    const token = runToken;
+    finishing = true;
+    finishedRunToken = token;
     notify();
-    return scorecard;
+
+    try {
+      const spec = runtime?.spec ?? getMissionSpec(activeMissionId);
+      const course = runtime?.course ?? state.activeCourse;
+      const vessel = getVesselProfile(spec.vesselProfileId);
+      const runSnapshot = runtime;
+
+      // Drain any final unread collisions before scoring.
+      collisionChannel.drain((ev) => {
+        capturedCollisions.push({ ...ev });
+      });
+
+      const frames = recordingBuffer.stop();
+      useAppStore.getState().setRecording(false);
+
+      missionRunCounter++;
+      const nowMs = Date.now();
+      let linkedDatasetId: string | undefined;
+      if (frames.length > 0) {
+        const stamp = new Date(nowMs).toISOString().slice(11, 19);
+        const missionDataset = buildRecordedDataset(frames, {
+          id: `mission-${spec.id}-${nowMs}-${missionRunCounter}`,
+          name: `${spec.id} ${stamp}`,
+          originGeo: state.builtinDataset?.meta.originGeo ?? null,
+        });
+        useAppStore.getState().upsertPersistedDataset(missionDataset);
+        linkedDatasetId = missionDataset.meta.id;
+        await persistVoyage(missionDataset, repoFactory());
+      }
+
+      const scorecard = evaluateMissionRun(spec, frames, capturedCollisions, runSnapshot, vessel, {
+        id: `scorecard-${spec.id}-${nowMs}-${missionRunCounter}`,
+        completedAtMs: nowMs,
+        course,
+        ...(linkedDatasetId !== undefined ? { datasetId: linkedDatasetId } : {}),
+      });
+
+      await persistScorecard(scorecard, repoFactory());
+
+      const latest = useAppStore.getState();
+      latest.addScorecardHistory(scorecard);
+      // Only update live Training status or open ScorecardModal if the user is still on this run.
+      if (token === runToken && latest.mode === "training") {
+        latest.setActiveScorecard(scorecard);
+        latest.setMissionStatus(scorecard.completionStatus);
+        latest.setScorecardModalOpen(true);
+      }
+      return scorecard;
+    } finally {
+      if (token === runToken) {
+        finishing = false;
+      }
+      notify();
+    }
   }
 
   function restartMission(): MissionRuntimeState | null {
@@ -266,18 +302,24 @@ export function createTrainingController(
   }
 
   function leaveTraining(): void {
+    runToken++;
+    finishing = false;
+    finishedRunToken = -1;
     runtime = null;
     capturedCollisions = [];
     lastTimestampSec = null;
     activeCourseOverride = undefined;
     const ownedGhostId = activeCoachGhostId;
     activeCoachGhostId = null;
+    recordingBuffer.stop();
+    recordingBuffer.clear();
     multiVesselChannel.clearAll();
     useAppStore.setState((state) => {
       const clearGhost =
         (ownedGhostId !== null && state.ghostDatasetId === ownedGhostId) ||
         Boolean(state.ghostDatasetId?.startsWith("coach-"));
       return {
+        isRecording: false,
         activeMissionId: null,
         missionStatus: "idle",
         ...(clearGhost ? { ghostDatasetId: null } : {}),
@@ -287,6 +329,9 @@ export function createTrainingController(
   }
 
   function reset(): void {
+    runToken++;
+    finishing = false;
+    finishedRunToken = -1;
     runtime = null;
     capturedCollisions = [];
     lastTimestampSec = null;
@@ -302,6 +347,8 @@ export function createTrainingController(
     restartMission,
     leaveTraining,
     getRuntime: () => runtime,
+    isFinishing: () => finishing,
+    hasFinishedRun: () => finishedRunToken === runToken,
     getUseCoachGhost: () => useCoachGhost,
     setUseCoachGhost(enabled: boolean) {
       useCoachGhost = enabled;

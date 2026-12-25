@@ -1,9 +1,11 @@
-import { useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import type { CanonicalTelemetryFrame, PlaybackSpeed } from "@/contracts";
 import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { formatClock } from "../format";
 import { FOCUS_RING, SegmentedControl, ViewportControls } from "./controls";
+
+const REPLAY_END_EPS_SEC = 1e-3;
 
 const SPEEDS: readonly { value: PlaybackSpeed; label: string }[] = [
   { value: 0.5, label: "0.5x" },
@@ -20,6 +22,8 @@ interface Scrub {
 
 export function TimelineBar() {
   const { t } = useTranslation();
+  const mode = useAppStore((state) => state.mode);
+  const activeDataset = useAppStore((state) => state.activeDataset);
   const playback = useAppStore((state) => state.playback);
   const setPlayback = useAppStore((state) => state.setPlayback);
   const seekPlayback = useAppStore((state) => state.seekPlayback);
@@ -27,6 +31,10 @@ export function TimelineBar() {
   const frame = useThrottledTelemetry(telemetryChannel, 12);
   const [dragging, setDragging] = useState(false);
   const [scrub, setScrub] = useState<Scrub | null>(null);
+  const seekSnapshotRef = useRef({
+    seekGeneration: playback.seekGeneration,
+    channelVersion: -1,
+  });
 
   const { durationSec, isPlaying, speed, loop } = playback;
   const scrubTimeSec =
@@ -35,13 +43,52 @@ export function TimelineBar() {
   const timeSec = Math.min(durationSec, Math.max(0, sourceTimeSec));
   const progressPct = durationSec > 0 ? (timeSec / durationSec) * 100 : 0;
 
+  // When non-looping replay reaches the end of the dataset, sync Play/Pause back to paused
+  // strictly outside useFrame so the button reflects reality and one click restarts from 0.
+  useEffect(() => {
+    if (seekSnapshotRef.current.seekGeneration !== playback.seekGeneration) {
+      seekSnapshotRef.current = {
+        seekGeneration: playback.seekGeneration,
+        channelVersion: telemetryChannel.version,
+      };
+    }
+    if (mode !== "replay" || loop || !isPlaying || durationSec <= 0) return;
+    const staleAfterSeek =
+      playback.timeSec < durationSec - REPLAY_END_EPS_SEC &&
+      telemetryChannel.version === seekSnapshotRef.current.channelVersion;
+    if (staleAfterSeek) return;
+    if (frame.timestampSec >= durationSec - REPLAY_END_EPS_SEC) {
+      setPlayback({ isPlaying: false, timeSec: durationSec });
+    }
+  }, [
+    mode,
+    loop,
+    isPlaying,
+    durationSec,
+    playback.seekGeneration,
+    playback.timeSec,
+    frame.timestampSec,
+    setPlayback,
+  ]);
+
+  function restartFromBeginning() {
+    const firstFrame = activeDataset?.frames[0];
+    if (firstFrame) telemetryChannel.publishFrame(firstFrame);
+    seekPlayback(0);
+    setPlayback({ isPlaying: true });
+  }
+
   function togglePlayback() {
     if (isPlaying) {
+      const liveTimeSec = telemetryChannel.getLiveFrame().timestampSec;
+      if (!loop && durationSec > 0 && liveTimeSec >= durationSec - REPLAY_END_EPS_SEC) {
+        restartFromBeginning();
+        return;
+      }
       // The replay driver never writes to the store, so pausing snapshots its clock here.
-      setPlayback({ isPlaying: false, timeSec: telemetryChannel.getLiveFrame().timestampSec });
-    } else if (playback.timeSec >= durationSec && durationSec > 0) {
-      seekPlayback(0);
-      setPlayback({ isPlaying: true });
+      setPlayback({ isPlaying: false, timeSec: liveTimeSec });
+    } else if (durationSec > 0 && playback.timeSec >= durationSec - REPLAY_END_EPS_SEC) {
+      restartFromBeginning();
     } else {
       setPlayback({ isPlaying: true });
     }

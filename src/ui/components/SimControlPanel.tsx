@@ -17,6 +17,7 @@ import { deriveSeaStateFromWind, normalizeAngle2Pi } from "@/domain";
 import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { formatBearingWithRef, formatSidedDeg, formatSpeedWithUnit } from "../format";
 import { resetSimulation } from "../recording";
+import { trainingController } from "../trainingController";
 import { FOCUS_RING, SegmentedControl } from "./controls";
 
 const WEATHER_PRESET_IDS: readonly WeatherPresetId[] = ["midday", "golden", "squall", "dusk"];
@@ -398,6 +399,8 @@ function RudderControl({ autopilotEngaged }: { autopilotEngaged: boolean }) {
 
 export function SimControlPanel() {
   const { t } = useTranslation();
+  const mode = useAppStore((state) => state.mode);
+  const activeMissionId = useAppStore((state) => state.activeMissionId);
   const vesselProfileId = useAppStore((state) => state.vesselProfileId);
   const setVesselProfileId = useAppStore((state) => state.setVesselProfileId);
   const weatherPreset = useAppStore((state) => state.weatherPreset);
@@ -798,16 +801,24 @@ export function SimControlPanel() {
             )}
           </section>
 
-          <div className="border-t border-white/10 px-4 py-3">
-            <button
-              type="button"
-              data-testid="btn-reset-origin"
-              onClick={resetSimulation}
-              className={`h-8 w-full ${SECONDARY_BUTTON}`}
-            >
-              {t("sim.resetOrigin")}
-            </button>
-          </div>
+          {(mode !== "training" || activeMissionId !== null) && (
+            <div className="border-t border-white/10 px-4 py-3">
+              <button
+                type="button"
+                data-testid="btn-reset-origin"
+                onClick={() => {
+                  if (mode === "training" && activeMissionId !== null) {
+                    trainingController.restartMission();
+                  } else {
+                    resetSimulation();
+                  }
+                }}
+                className={`h-8 w-full ${SECONDARY_BUTTON}`}
+              >
+                {mode === "training" ? t("training.restartMission") : t("sim.resetOrigin")}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </aside>

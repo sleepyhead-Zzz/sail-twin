@@ -266,6 +266,30 @@ describe("TimelineBar DOM interactions", () => {
     expect(useAppStore.getState().playback.timeSec).toBeCloseTo(42.5, 5);
     expect(useAppStore.getState().playback.seekGeneration).toBe(genBefore + 1);
   });
+
+  it("5: auto-pauses when non-loop replay reaches durationSec and restarts from 0 in one Play click", async () => {
+    useAppStore.getState().setPlayback({ isPlaying: true, timeSec: 0, loop: false });
+    renderWithI18n(<TimelineBar />);
+
+    const playBtn = screen.getByTestId("btn-play-pause");
+    expect(playBtn.getAttribute("aria-label")).toBe("Pause");
+
+    // Simulate replay driver arriving at end of track (durationSec = 60).
+    const endFrame = createNeutralTelemetryFrame({ timestampSec: 60, sogMps: 5 });
+    telemetryChannel.publishFrame(endFrame);
+
+    await waitFor(() => {
+      expect(useAppStore.getState().playback.isPlaying).toBe(false);
+      expect(playBtn.getAttribute("aria-label")).toBe("Play");
+    });
+
+    // Clicking Play once at end must seek to 0 and start playing cleanly without re-pausing.
+    const genBefore = useAppStore.getState().playback.seekGeneration;
+    fireEvent.click(playBtn);
+    expect(useAppStore.getState().playback.isPlaying).toBe(true);
+    expect(useAppStore.getState().playback.timeSec).toBe(0);
+    expect(useAppStore.getState().playback.seekGeneration).toBe(genBefore + 1);
+  });
 });
 
 describe("ImportModal DOM interactions", () => {
@@ -345,6 +369,30 @@ describe("TrainingMissionPanel + ScorecardModal DOM interactions", () => {
     expect(modalText).toContain("VMG & Pacing");
     expect(modalText).toContain("Safety & Heel Control");
     expect(modalText).toContain("Maneuver Quality");
+
+    // Closing the modal leaves btn-finish-mission disabled for the already-finished run.
+    fireEvent.click(screen.getByTestId("btn-scorecard-close"));
+    expect((screen.getByTestId("btn-finish-mission") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("1b: Training mode does not render btn-record-toggle and SimControlPanel Reset restarts the active mission", async () => {
+    renderWithI18n(<HudRoot />);
+    trainingController.startMission("tack-drill", { useCoachGhost: false });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("training-bottom-bar")).toBeTruthy();
+      expect(screen.getByTestId("sim-control-panel")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("btn-record-toggle")).toBeNull();
+    expect(screen.queryByTestId("record-bar")).toBeNull();
+
+    const restartSpy = vi.spyOn(trainingController, "restartMission");
+    const resetBtn = screen.getByTestId("btn-reset-origin");
+    fireEvent.click(resetBtn);
+    expect(restartSpy).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().mode).toBe("training");
+    expect(useAppStore.getState().activeMissionId).toBe("tack-drill");
+    expect(useAppStore.getState().isRecording).toBe(true);
   });
 });
 

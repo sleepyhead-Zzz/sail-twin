@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SEA_STATE, TELEMETRY_FIELD_KEYS, isFiniteTelemetryFrame } from "@/contracts";
+import {
+  DEFAULT_SEA_STATE,
+  TELEMETRY_FIELD_KEYS,
+  createDefaultFieldProvenance,
+  createNeutralTelemetryFrame,
+  isFiniteTelemetryFrame,
+  type TelemetryDataset,
+} from "@/contracts";
 import {
   createBuiltinTrackGenerator,
   createCsvJsonParser,
@@ -141,5 +148,49 @@ describe("GPX & CSV exporters round-trip fidelity", () => {
     expect(exportDataset(small, "json").startsWith("{")).toBe(true);
     expect(exportDataset(small, "csv")).toContain("timestampSec,x,y,z");
     expect(exportDataset(small, "gpx")).toContain("<gpx ");
+  });
+
+  it("carries sub-millisecond microsecond rounding cleanly to the next millisecond without malformed .0001000Z", () => {
+    const dataset: TelemetryDataset = {
+      meta: {
+        id: "carry-test",
+        name: "Carry Test",
+        source: "recorded",
+        durationSec: 0.0015,
+        frameCount: 3,
+        originGeo: { latDeg: 36.05, lonDeg: 120.4 },
+      },
+      fieldProvenance: createDefaultFieldProvenance("measured"),
+      frames: [
+        createNeutralTelemetryFrame({ timestampSec: 0 }),
+        createNeutralTelemetryFrame({ timestampSec: 0.0009998, x: 1 }),
+        createNeutralTelemetryFrame({ timestampSec: 0.0015, x: 2 }),
+      ],
+    };
+
+    const xml = exportGpx(dataset, { startEpochMs: Date.UTC(2026, 5, 18, 9, 30, 0) });
+    expect(xml).not.toContain(".0001000Z");
+    expect(xml).toContain("<time>2026-06-18T09:30:00.001Z</time>");
+    expect(xml).toContain("<time>2026-06-18T09:30:00.001500Z</time>");
+
+    const parsed = parseGpx(xml, { seaState: FLAT_SEA });
+    expect(parsed.issues).toEqual([]);
+    expect(parsed.dataset?.frames[1]?.timestampSec).toBeCloseTo(0.001, 9);
+  });
+
+  it("preserves out-of-range numeric XML entities without throwing RangeError in parseGpx", () => {
+    const gpx = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="test">
+  <metadata><name>OutOfRange &#9999999; &#x999999; &#65; &#x42;</name></metadata>
+  <trk><trkseg>
+    <trkpt lat="36.050000" lon="120.400000"><time>2026-06-18T09:00:00Z</time></trkpt>
+    <trkpt lat="36.050010" lon="120.400010"><time>2026-06-18T09:00:01Z</time></trkpt>
+  </trkseg></trk>
+</gpx>`;
+
+    const report = parseGpx(gpx, { seaState: FLAT_SEA });
+    expect(report.issues).toEqual([]);
+    expect(report.dataset).not.toBeNull();
+    expect(report.dataset?.meta.name).toBe("OutOfRange &#9999999; &#x999999; A B");
   });
 });

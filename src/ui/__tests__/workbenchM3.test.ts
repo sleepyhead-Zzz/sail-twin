@@ -19,9 +19,16 @@ import {
   createCoachReferenceTrack,
   createDemoComparisonTrack,
   createMemoryVoyageRepository,
+  type ResilientVoyageRepository,
 } from "@/adapters";
-import { createNeutralTelemetryFrame } from "@/contracts";
-import { getCoursePreset, getVesselProfile } from "@/domain";
+import {
+  DEFAULT_LIVE_STREAM_STATS,
+  createDefaultFieldProvenance,
+  createNeutralTelemetryFrame,
+  type TelemetryDataset,
+  type TelemetryStreamPort,
+} from "@/contracts";
+import { computeVoyageAnalytics, getCoursePreset, getVesselProfile } from "@/domain";
 import {
   collisionChannel,
   multiVesselChannel,
@@ -46,12 +53,22 @@ import {
 } from "../components/TacticalChart2D";
 import { DatasetSourceBadge } from "../components/ModeSwitchBar";
 import { TrainingMissionPanel } from "../components/TrainingMissionPanel";
-import { VoyageChartsDrawer } from "../components/VoyageChartsDrawer";
+import {
+  VoyageChartsDrawer,
+  buildSeriesPaths,
+  computeSeriesBounds,
+} from "../components/VoyageChartsDrawer";
 import { VoyageLibraryDrawer } from "../components/VoyageLibraryDrawer";
 import { ViewportControls } from "../components/controls";
 import { i18next } from "../i18n";
-import { liveController } from "../liveController";
-import { replayRecording, selectTrackDataset, switchMode } from "../recording";
+import { createLiveStreamController, liveController } from "../liveController";
+import {
+  loadImported,
+  replayRecording,
+  selectTrackDataset,
+  startRecording,
+  switchMode,
+} from "../recording";
 import { createTrainingController, trainingController } from "../trainingController";
 import { hydrateVoyageLibrary, persistCustomCourse, removeCustomCourse } from "../voyageLibrary";
 
@@ -413,5 +430,216 @@ describe("Ghost Boat, Multi-Vessel Comparison UI, Viewport layers, and M3 Demo P
       builtin.meta.id,
     );
     expect(replayOverlays.map((o) => o.id)).toEqual([rival.meta.id]);
+  });
+});
+
+describe("Final adversarial regression suite (#68)", () => {
+  it("1a: imported -> startMission -> frame -> switchMode('replay') preserves preferredReplayDatasetId and saves no junk recording", () => {
+    const imported: TelemetryDataset = {
+      meta: {
+        id: "imported-csv-custom-1a",
+        name: "My Imported Voyage",
+        source: "imported-csv",
+        durationSec: 20,
+        frameCount: 2,
+        originGeo: null,
+      },
+      fieldProvenance: createDefaultFieldProvenance("measured"),
+      frames: [
+        createNeutralTelemetryFrame({ timestampSec: 0, sogMps: 4 }),
+        createNeutralTelemetryFrame({ timestampSec: 20, sogMps: 4 }),
+      ],
+    };
+
+    useAppStore.getState().setActiveDataset(builtin);
+    expect(loadImported(imported)).toBe(true);
+    expect(useAppStore.getState().preferredReplayDatasetId).toBe(imported.meta.id);
+
+    trainingController.startMission("tack-drill", { useCoachGhost: false });
+    expect(useAppStore.getState().isRecording).toBe(true);
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 1, sogMps: 3 }));
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 2, sogMps: 3.5 }));
+
+    const beforeIds = new Set(useAppStore.getState().datasetRegistry.map((d) => d.meta.id));
+    switchMode("replay");
+
+    const after = useAppStore.getState();
+    expect(after.mode).toBe("replay");
+    expect(after.isRecording).toBe(false);
+    expect(recordingBuffer.isRecording()).toBe(false);
+    expect(recordingBuffer.getCount()).toBe(0);
+    expect(after.preferredReplayDatasetId).toBe(imported.meta.id);
+    expect(after.activeDatasetId).toBe(imported.meta.id);
+    expect(after.recordedDataset).toBeNull();
+    // No junk "Recorded simulation" voyage added to registry.
+    const added = after.datasetRegistry.filter((d) => !beforeIds.has(d.meta.id));
+    expect(added).toEqual([]);
+  });
+
+  it("1c: sim isRecording -> startMission preserves the active simulation take before starting mission", () => {
+    useAppStore.getState().setActiveDataset(builtin);
+    switchMode("simulation");
+    startRecording();
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 0, sogMps: 5 }));
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 1, sogMps: 5.5 }));
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 2, sogMps: 6 }));
+
+    trainingController.startMission("tack-drill", { useCoachGhost: false });
+
+    const state = useAppStore.getState();
+    expect(state.mode).toBe("training");
+    expect(state.isRecording).toBe(true);
+    expect(state.recordedDataset).not.toBeNull();
+    expect(state.recordedDataset!.meta.source).toBe("recorded");
+    expect(state.recordedDataset!.frames).toHaveLength(3);
+    expect(state.datasetRegistry.some((d) => d.meta.id === state.recordedDataset!.meta.id)).toBe(
+      true,
+    );
+  });
+
+  it("2a: double finishMission() (concurrent and sequential) creates only 1 voyage and 1 scorecard", async () => {
+    const repo = createMemoryVoyageRepository();
+    const ctrl = createTrainingController(() => repo);
+
+    ctrl.startMission("tack-drill", { useCoachGhost: false });
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 0, sogMps: 4 }));
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 1, sogMps: 4.5 }));
+
+    const [first, second] = await Promise.all([ctrl.finishMission(), ctrl.finishMission()]);
+    expect(first).not.toBeNull();
+    expect(second).toBeNull();
+
+    // Closing the modal and clicking finish a third time on the same run must also be ignored.
+    useAppStore.getState().setScorecardModalOpen(false);
+    const third = await ctrl.finishMission();
+    expect(third).toBeNull();
+
+    expect((await repo.list()).length).toBe(1);
+    expect((await repo.listScorecards()).length).toBe(1);
+    expect(useAppStore.getState().scorecardHistory).toHaveLength(1);
+  });
+
+  it("2b: leaving Training during a pending persistVoyage does not pop ScorecardModal or corrupt missionStatus", async () => {
+    const baseRepo = createMemoryVoyageRepository();
+    let releaseSave!: () => void;
+    const saveStarted = new Promise<void>((resolve) => {
+      const originalSave = baseRepo.save.bind(baseRepo);
+      vi.spyOn(baseRepo, "save").mockImplementation(async (dataset) => {
+        resolve();
+        await new Promise<void>((done) => {
+          releaseSave = done;
+        });
+        return originalSave(dataset);
+      });
+    });
+
+    const ctrl = createTrainingController(() => baseRepo as ResilientVoyageRepository);
+    ctrl.startMission("tack-drill", { useCoachGhost: false });
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 0, sogMps: 4 }));
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 1, sogMps: 4.5 }));
+
+    const finishPromise = ctrl.finishMission();
+    await saveStarted;
+
+    // User switches out of Training to Replay while persistVoyage is still pending.
+    ctrl.leaveTraining();
+    useAppStore.getState().setMode("replay");
+    expect(useAppStore.getState().mode).toBe("replay");
+    expect(useAppStore.getState().missionStatus).toBe("idle");
+
+    releaseSave();
+    await finishPromise;
+
+    const after = useAppStore.getState();
+    expect(after.mode).toBe("replay");
+    expect(after.missionStatus).toBe("idle");
+    expect(after.scorecardModalOpen).toBe(false);
+  });
+
+  it("3: liveController.connect() while recording finalizes the prior live take before switching streams", async () => {
+    const repo = createMemoryVoyageRepository();
+    const fakePort: TelemetryStreamPort = {
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      onFrame: vi.fn(() => () => undefined),
+      onStatus: vi.fn(() => () => undefined),
+      getStatus: () => "connected",
+      getStats: () => DEFAULT_LIVE_STREAM_STATS,
+    };
+    const ctrl = createLiveStreamController(
+      () => fakePort,
+      () => repo,
+    );
+
+    ctrl.connect({ protocol: "simulated", simulatedHz: 5 });
+    ctrl.startLiveRecording();
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 10, x: 1, sogMps: 3 }));
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 11, x: 2, sogMps: 4 }));
+    expect(useAppStore.getState().isRecording).toBe(true);
+
+    // Reconnecting / switching streams while recording must finalize the prior live take first.
+    ctrl.connect({ protocol: "signalk", url: "ws://localhost:3000/signalk/v1/stream" });
+
+    expect(useAppStore.getState().isRecording).toBe(false);
+    expect(recordingBuffer.isRecording()).toBe(false);
+    const saved = useAppStore.getState().recordedDataset;
+    expect(saved).not.toBeNull();
+    expect(saved!.frames).toHaveLength(2);
+    expect(saved!.frames[0]!.x).toBe(1);
+    expect(saved!.frames[1]!.x).toBe(2);
+
+    // Allow microtask persistVoyage to complete and verify it landed in repository.
+    await vi.waitFor(async () => {
+      expect((await repo.list()).length).toBe(1);
+    });
+  });
+
+  it("4: VoyageChartsDrawer computes a shared Y-axis scale for primary and comparison SOG series", () => {
+    const vessel = getVesselProfile("racer-11m");
+    const slowDs: TelemetryDataset = {
+      meta: {
+        id: "slow-sog",
+        name: "Slow",
+        source: "recorded",
+        durationSec: 10,
+        frameCount: 2,
+        originGeo: null,
+      },
+      fieldProvenance: createDefaultFieldProvenance("measured"),
+      frames: [
+        createNeutralTelemetryFrame({ timestampSec: 0, sogMps: 2.0 }),
+        createNeutralTelemetryFrame({ timestampSec: 10, sogMps: 2.0 }),
+      ],
+    };
+    const fastDs: TelemetryDataset = {
+      meta: {
+        id: "fast-sog",
+        name: "Fast",
+        source: "recorded",
+        durationSec: 10,
+        frameCount: 2,
+        originGeo: null,
+      },
+      fieldProvenance: createDefaultFieldProvenance("measured"),
+      frames: [
+        createNeutralTelemetryFrame({ timestampSec: 0, sogMps: 6.0 }),
+        createNeutralTelemetryFrame({ timestampSec: 10, sogMps: 6.0 }),
+      ],
+    };
+
+    const slowPts = computeVoyageAnalytics(slowDs, vessel).points;
+    const fastPts = computeVoyageAnalytics(fastDs, vessel).points;
+    const extractSog = (pt: { readonly sogMps: number }) => pt.sogMps;
+
+    const shared = computeSeriesBounds([slowPts, fastPts], extractSog, 0, 10);
+    expect(shared.hasValues).toBe(true);
+    expect(shared.minVal).toBeCloseTo(2.0, 5);
+    expect(shared.maxVal).toBeCloseTo(6.0, 5);
+
+    const slowPath = buildSeriesPaths(slowPts, extractSog, 0, 10, shared);
+    const fastPath = buildSeriesPaths(fastPts, extractSog, 0, 10, shared);
+    // In SVG coordinates, larger Y is lower on screen: slow boat (2 m/s) MUST plot below fast boat (6 m/s).
+    const parseFirstY = (d: string) => Number(d.split(" ")[1]);
+    expect(parseFirstY(slowPath.pathD)).toBeGreaterThan(parseFirstY(fastPath.pathD));
   });
 });

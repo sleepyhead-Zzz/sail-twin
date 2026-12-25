@@ -96,12 +96,49 @@ const PAD_X = 6;
 const PAD_Y = 5;
 const MAX_POLY_POINTS = 180;
 
+export interface SeriesBounds {
+  readonly minVal: number;
+  readonly maxVal: number;
+  readonly hasValues: boolean;
+}
+
+/** Computes a shared [minVal, maxVal] across one or more analytics series in [startSec, endSec]. */
+export function computeSeriesBounds(
+  seriesList: readonly (readonly VoyageAnalyticsPoint[])[],
+  extract: (pt: VoyageAnalyticsPoint) => number | null,
+  startSec: number,
+  endSec: number,
+): SeriesBounds {
+  let minVal = Infinity;
+  let maxVal = -Infinity;
+  for (const points of seriesList) {
+    for (let i = 0; i < points.length; i++) {
+      const pt = points[i]!;
+      if (pt.timestampSec < startSec || pt.timestampSec > endSec) continue;
+      const v = extract(pt);
+      if (v !== null && Number.isFinite(v)) {
+        if (v < minVal) minVal = v;
+        if (v > maxVal) maxVal = v;
+      }
+    }
+  }
+  if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
+    return { minVal: 0, maxVal: 1, hasValues: false };
+  }
+  if (Math.abs(maxVal - minVal) < 0.5) {
+    minVal -= 0.5;
+    maxVal += 0.5;
+  }
+  return { minVal, maxVal, hasValues: true };
+}
+
 /** Computes polyline SVG path segments (splitting cleanly on null values such as dead-calm %Polar). */
 export function buildSeriesPaths(
   points: readonly VoyageAnalyticsPoint[],
   extract: (pt: VoyageAnalyticsPoint) => number | null,
   startSec: number,
   endSec: number,
+  boundsOverride?: SeriesBounds,
 ): {
   readonly pathD: string;
   readonly minVal: number;
@@ -123,12 +160,17 @@ export function buildSeriesPaths(
     }
   }
 
-  if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
-    return { pathD: "", minVal: 0, maxVal: 1 };
-  }
-  if (Math.abs(maxVal - minVal) < 0.5) {
-    minVal -= 0.5;
-    maxVal += 0.5;
+  if (boundsOverride?.hasValues) {
+    minVal = boundsOverride.minVal;
+    maxVal = boundsOverride.maxVal;
+  } else {
+    if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
+      return { pathD: "", minVal: 0, maxVal: 1 };
+    }
+    if (Math.abs(maxVal - minVal) < 0.5) {
+      minVal -= 0.5;
+      maxVal += 0.5;
+    }
   }
 
   const stride = Math.max(1, Math.ceil(inWindow.length / MAX_POLY_POINTS));
@@ -493,11 +535,21 @@ export function VoyageChartsDrawer() {
                 <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
                   {visibleChannels.map((ch) => {
                     const extract = (pt: VoyageAnalyticsPoint) => ch.extract(pt, speedUnit);
+                    const sharedSogBounds =
+                      ch.id === "sog" && primaryComparison
+                        ? computeSeriesBounds(
+                            [analytics.points, primaryComparison.analytics.points],
+                            extract,
+                            windowStartSec,
+                            windowEndSec,
+                          )
+                        : undefined;
                     const { pathD, minVal, maxVal } = buildSeriesPaths(
                       analytics.points,
                       extract,
                       windowStartSec,
                       windowEndSec,
+                      sharedSogBounds,
                     );
                     const comparisonPathD =
                       ch.id === "sog" && primaryComparison
@@ -506,6 +558,7 @@ export function VoyageChartsDrawer() {
                             extract,
                             windowStartSec,
                             windowEndSec,
+                            sharedSogBounds,
                           ).pathD
                         : "";
                     const inspected = hoverPoint ?? findPointAtTime(analytics.points, anchorSec);

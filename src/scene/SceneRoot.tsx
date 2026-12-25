@@ -4,7 +4,7 @@ import { Canvas, useThree } from "@react-three/fiber";
 import { Bloom, EffectComposer, ToneMapping } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
 import { useTranslation } from "react-i18next";
-import { ACESFilmicToneMapping, NoToneMapping } from "three";
+import { NoToneMapping } from "three";
 import type { GraphicsQuality } from "@/contracts";
 import { useAppStore } from "@/store";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -31,18 +31,18 @@ import { NearshoreHarbor } from "./world/NearshoreHarbor";
 
 export interface GraphicsQualityProfile {
   readonly dpr: number | [number, number];
-  readonly enablePostProcessing: boolean;
+  readonly enableBloom: boolean;
   readonly composerMultisampling: number;
 }
 
 export function getGraphicsQualityProfile(quality: GraphicsQuality): GraphicsQualityProfile {
   switch (quality) {
     case "low":
-      return { dpr: 1, enablePostProcessing: false, composerMultisampling: 0 };
+      return { dpr: 1, enableBloom: false, composerMultisampling: 0 };
     case "medium":
-      return { dpr: [1, 1.5], enablePostProcessing: true, composerMultisampling: 0 };
+      return { dpr: [1, 1.5], enableBloom: true, composerMultisampling: 0 };
     case "high":
-      return { dpr: [1, 2], enablePostProcessing: true, composerMultisampling: 4 };
+      return { dpr: [1, 2], enableBloom: true, composerMultisampling: 4 };
   }
 }
 
@@ -79,19 +79,6 @@ function WebGLContextMonitor({
     () => bindWebGLContextHandlers(gl.domElement, onContextLost, onContextRestored),
     [gl, onContextLost, onContextRestored],
   );
-  return null;
-}
-
-/** Switches renderer tone mapping directly when Low quality bypasses EffectComposer. */
-function QualityToneMappingSync({
-  enablePostProcessing,
-}: {
-  readonly enablePostProcessing: boolean;
-}) {
-  const get = useThree((state) => state.get);
-  useEffect(() => {
-    get().gl.toneMapping = enablePostProcessing ? NoToneMapping : ACESFilmicToneMapping;
-  }, [get, enablePostProcessing]);
   return null;
 }
 
@@ -208,7 +195,6 @@ export function SceneRoot() {
             onContextLost={handleContextLost}
             onContextRestored={handleContextRestored}
           />
-          <QualityToneMappingSync enablePostProcessing={qualityProfile.enablePostProcessing} />
           <WeatherEnvironmentLights />
           <SunLight />
           <SkyDome />
@@ -231,15 +217,22 @@ export function SceneRoot() {
           <BoatCameraRig />
           <OceanAudio />
 
-          {/* High/Medium keep the scene in linear HDR and tone-map once after bloom; Low uses direct ACES. */}
-          {qualityProfile.enablePostProcessing && (
-            <EffectComposer multisampling={qualityProfile.composerMultisampling}>
+          {/* All tiers keep linear HDR shaders and apply ACES Filmic once; Low drops Bloom & MSAA. */}
+          {qualityProfile.enableBloom ? (
+            <EffectComposer
+              key={`bloom-${qualityProfile.composerMultisampling}`}
+              multisampling={qualityProfile.composerMultisampling}
+            >
               <Bloom
                 mipmapBlur
                 luminanceThreshold={1.15}
                 luminanceSmoothing={0.25}
                 intensity={0.32}
               />
+              <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+            </EffectComposer>
+          ) : (
+            <EffectComposer key="tonemap-only" multisampling={0}>
               <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
             </EffectComposer>
           )}

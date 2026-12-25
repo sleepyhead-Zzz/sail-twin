@@ -20,7 +20,7 @@ import { TimelineBar } from "./components/TimelineBar";
 import { TrainingMissionPanel } from "./components/TrainingMissionPanel";
 import { VoyageChartsDrawer } from "./components/VoyageChartsDrawer";
 import { VoyageLibraryDrawer } from "./components/VoyageLibraryDrawer";
-import { FOCUS_RING } from "./components/controls";
+import { FOCUS_RING, ViewportControls } from "./components/controls";
 import { formatBearingWithRef, formatSpeedWithUnit } from "./format";
 import { useBootstrapBuiltinTrack } from "./hooks/useBootstrapBuiltinTrack";
 import { useVoyageLibrary } from "./hooks/useVoyageLibrary";
@@ -370,6 +370,36 @@ function PresentationOverlay() {
   );
 }
 
+/** Bottom bar for Training mode: viewport controls & mission status without RecordBar stop/start. */
+function TrainingBottomBar() {
+  const { t } = useTranslation();
+  const activeMissionId = useAppStore((state) => state.activeMissionId);
+  const isRecording = useAppStore((state) => state.isRecording);
+  return (
+    <div
+      role="region"
+      aria-label={t("training.hallTitle")}
+      data-testid="training-bottom-bar"
+      className="pointer-events-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-white/10 bg-slate-950/72 px-4 py-2.5 text-slate-100 shadow-2xl backdrop-blur-md"
+    >
+      <div className="flex min-w-0 items-center gap-2 text-xs text-slate-300">
+        {activeMissionId !== null && (
+          <span
+            aria-hidden="true"
+            className={`size-2 shrink-0 rounded-full ${isRecording ? "bg-cyan-300" : "bg-emerald-400"}`}
+          />
+        )}
+        <span className="truncate font-medium text-slate-200">
+          {activeMissionId !== null
+            ? t(`training.mission.${activeMissionId}`)
+            : t("training.previewBanner")}
+        </span>
+      </div>
+      <ViewportControls />
+    </div>
+  );
+}
+
 /** Drives the pure training mission state machine at 12Hz even while in Presentation Mode. */
 function useTrainingMissionTicker(): void {
   const mode = useAppStore((state) => state.mode);
@@ -581,7 +611,9 @@ export function HudRoot() {
         <VoyageChartsDrawer />
         {mode === "live" ? (
           <LiveBar onConfigure={() => setLiveModalOpen(true)} />
-        ) : simulating ? (
+        ) : mode === "training" ? (
+          <TrainingBottomBar />
+        ) : mode === "simulation" ? (
           <RecordBar />
         ) : (
           <TimelineBar />

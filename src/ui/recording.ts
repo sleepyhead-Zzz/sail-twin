@@ -178,10 +178,12 @@ export function switchMode(mode: AppMode): void {
     // Disconnect live stream first so active live takes finalize via `stopLiveRecording()`.
     beforeLeaveLiveHandler?.();
   }
-  if (useAppStore.getState().isRecording) finishRecording();
   if (state.mode === "training") {
+    // Discard unfinished mission buffer before the simulation fallback so leaving Training
+    // never saves a junk "Recorded simulation" voyage or clobbers preferredReplayDatasetId.
     beforeLeaveTrainingHandler?.();
   }
+  if (useAppStore.getState().isRecording) finishRecording();
   if (mode === "simulation" || mode === "training") {
     enterSimulationWithCoupledSeaState(mode);
     return;
@@ -217,10 +219,10 @@ export function selectTrackDataset(id: string): boolean {
   if (state.mode === "live") {
     beforeLeaveLiveHandler?.();
   }
-  if (useAppStore.getState().isRecording) finishRecording();
   if (state.mode === "training") {
     beforeLeaveTrainingHandler?.();
   }
+  if (useAppStore.getState().isRecording) finishRecording();
   if (useAppStore.getState().mode !== "replay") {
     useAppStore.getState().setMode("replay");
   }

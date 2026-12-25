@@ -100,16 +100,19 @@ describe("dynamic 4-weather presets & quality profiles", () => {
     }
   });
 
-  it("scales graphics quality tiers monotonically across DPR, shadows, post-processing, and rain", () => {
+  it("scales graphics quality tiers monotonically across DPR, shadows, bloom/MSAA, and rain", () => {
     const low = getGraphicsQualityProfile("low");
     const med = getGraphicsQualityProfile("medium");
     const high = getGraphicsQualityProfile("high");
 
     expect(low.dpr).toBe(1);
-    expect(low.enablePostProcessing).toBe(false);
-    expect(med.enablePostProcessing).toBe(true);
+    expect(low.enableBloom).toBe(false);
+    expect(low.composerMultisampling).toBe(0);
+    expect(med.dpr).toEqual([1, 1.5]);
+    expect(med.enableBloom).toBe(true);
     expect(med.composerMultisampling).toBe(0);
-    expect(high.enablePostProcessing).toBe(true);
+    expect(high.dpr).toEqual([1, 2]);
+    expect(high.enableBloom).toBe(true);
     expect(high.composerMultisampling).toBe(4);
 
     expect(shadowMapSizeForQuality("low")).toBe(512);
