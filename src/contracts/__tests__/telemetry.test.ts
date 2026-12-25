@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   BOAT_NODE_NAMES,
   BOAT_RIG_DIMENSIONS,
+  CAMERA_PRESETS,
   DEFAULT_AUTOPILOT_STATE,
   DEFAULT_COURSE_SPEC,
   DEFAULT_CURRENT_PARAMS,
+  DEFAULT_LAYER_VISIBILITY,
   DEFAULT_SEA_STATE,
+  DEFAULT_VIEW_MODE,
   DEFAULT_WIND_PARAMS,
   DEFAULT_WIND_VARIATION,
   DEG_TO_RAD,
@@ -22,6 +25,7 @@ import {
   copyVesselPoseSnapshot,
   createDefaultFieldProvenance,
   createEmptyCollisionEvent,
+  createEmptyForceBreakdown,
   createNeutralTelemetryFrame,
   createNeutralVesselPoseSnapshot,
   getDatasetSeaState,
@@ -29,11 +33,13 @@ import {
   type AppMode,
   type CameraPreset,
   type GraphicsQuality,
+  type ManeuverAssistKind,
   type PhysicsEngineStatus,
   type ReefLevel,
   type SeaStatePresetId,
   type TelemetryDataset,
   type VesselProfileId,
+  type ViewMode,
   type WeatherPresetId,
 } from "../index";
 
@@ -49,8 +55,24 @@ describe("sloop geometry and sea state", () => {
       trueWindDirRad: Math.PI / 4,
     });
     expect(DEFAULT_AUTOPILOT_STATE).toEqual({ mode: "off", targetRad: 0 });
-    const presets: readonly CameraPreset[] = ["chase", "stern", "cockpit", "overview"];
-    expect(presets).toHaveLength(4);
+    const presets: readonly CameraPreset[] = ["chase", "stern", "cockpit", "overview", "cinematic"];
+    expect(CAMERA_PRESETS).toEqual(presets);
+    const viewModes: readonly ViewMode[] = ["showcase", "pro"];
+    expect(viewModes).toContain(DEFAULT_VIEW_MODE);
+    const maneuverKinds: readonly ManeuverAssistKind[] = ["tack", "gybe"];
+    expect(maneuverKinds).toHaveLength(2);
+    expect(DEFAULT_LAYER_VISIBILITY).toMatchObject({
+      airflow: true,
+      forceVectors: false,
+      bowArc: true,
+    });
+    expect(createEmptyForceBreakdown()).toEqual({
+      sailDriveWorld: { x: 0, y: 0, z: 0 },
+      sailSideWorld: { x: 0, y: 0, z: 0 },
+      keelSideWorld: { x: 0, y: 0, z: 0 },
+      apparentWindWorld: { x: 0, y: 0, z: 0 },
+      active: false,
+    });
     const presetIds: readonly SeaStatePresetId[] = ["calm", "moderate", "fresh", "storm"];
     expect(Object.keys(SEA_STATE_PRESETS)).toEqual(presetIds);
     expect(SEA_STATE_PRESETS).toEqual({

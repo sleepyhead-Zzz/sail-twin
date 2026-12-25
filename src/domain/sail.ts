@@ -142,11 +142,11 @@ function applySailSheet(
   // the chord. Extra circulation lift builds only with wind ahead of it.
   const lift = load * filled * (1.05 + 1.25 * Math.max(0, along)) * sinA * cosA;
   const drag = load * (0.045 + filled * 1.05 * sinA * sinA);
-  loads.addHorizontal(
-    lift * across - drag * along,
-    -lift * along - drag * across,
-    loads.setArm(0, ceHeight, z),
-  );
+  const forward = lift * across - drag * along;
+  const side = -lift * along - drag * across;
+  loads.sailForwardN += forward;
+  loads.sailSideN += side;
+  loads.addHorizontal(forward, side, loads.setArm(0, ceHeight, z));
 }
 
 export function addSails(

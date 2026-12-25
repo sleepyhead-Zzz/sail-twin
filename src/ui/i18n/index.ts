@@ -24,12 +24,11 @@ function readSavedLocale(): string | null {
   }
 }
 
-/** The saved choice, else the browser's language; English where there is no browser. */
+/** The saved choice if explicitly stored; otherwise Simplified Chinese by default. */
 export function resolveInitialLocale(): AppLocale {
-  if (typeof window === "undefined") return "en";
   const saved = readSavedLocale();
   if (saved === "zh-CN" || saved === "en") return saved;
-  return window.navigator.language.toLowerCase().startsWith("zh") ? "zh-CN" : "en";
+  return "zh-CN";
 }
 
 export function setAppLocale(locale: AppLocale): void {

@@ -3,6 +3,8 @@ import {
   type ControlInputs,
   type CurrentParams,
   type ForceTorqueResult,
+  type MutableForceBreakdownSnapshot,
+  type MutableVec3,
   type ReefLevel,
   type SailboatPoseSnapshot,
   type SeaStateParams,
@@ -18,7 +20,7 @@ import { addKeelResistance } from "./keel";
 import { addRudder } from "./rudder";
 import { addSails, type MutableSailAerodynamicState } from "./sail";
 import { VESSEL_PROFILES } from "./vessels";
-import type { MutableVec3, WaveFieldSampler } from "./waves";
+import type { WaveFieldSampler } from "./waves";
 import type { MutableApparentWindResult, MutableSailTrimResult } from "./wind";
 
 export interface HullState extends SailboatPoseSnapshot {
@@ -105,6 +107,9 @@ export class HullLoads {
   sinH = 0;
   cosH = 1;
   submersionRatio = 0;
+  sailForwardN = 0;
+  sailSideN = 0;
+  keelLateralN = 0;
   readonly starboard: MutableVec3 = { x: 1, y: 0, z: 0 };
   readonly up: MutableVec3 = { x: 0, y: 1, z: 0 };
   readonly stern: MutableVec3 = { x: 0, y: 0, z: 1 };
@@ -151,6 +156,9 @@ export class HullLoads {
     this.state = state;
     this.vessel = vessel;
     this.submersionRatio = 0;
+    this.sailForwardN = 0;
+    this.sailSideN = 0;
+    this.keelLateralN = 0;
 
     // Bound transient inputs before the quadratic and cubic drag laws.
     this.velocity.x = Math.max(-60, Math.min(60, state.vx));
@@ -295,4 +303,111 @@ export function createSailboatPhysicsModel(): SailboatPhysicsModel {
       };
     },
   };
+}
+
+const breakdownLoads = new HullLoads();
+const MIN_ACTIVE_FORCE_N = 1;
+const MIN_ACTIVE_AWS_MPS = 0.05;
+
+function clampScalar(value: number, limit: number): number {
+  const clamped = Math.max(-limit, Math.min(limit, value));
+  return clamped === 0 ? 0 : clamped;
+}
+
+function zeroBreakdownTarget(target: MutableForceBreakdownSnapshot): void {
+  target.sailDriveWorld.x = 0;
+  target.sailDriveWorld.y = 0;
+  target.sailDriveWorld.z = 0;
+  target.sailSideWorld.x = 0;
+  target.sailSideWorld.y = 0;
+  target.sailSideWorld.z = 0;
+  target.keelSideWorld.x = 0;
+  target.keelSideWorld.y = 0;
+  target.keelSideWorld.z = 0;
+  target.apparentWindWorld.x = 0;
+  target.apparentWindWorld.y = 0;
+  target.apparentWindWorld.z = 0;
+  target.active = false;
+}
+
+/**
+ * Zero-allocation world-space force breakdown using the exact same sail, keel, buoyancy, and wind
+ * math as the rigid-body solver. Writes safe zero vectors and `active = false` when calm or airborne.
+ */
+export function computeForceBreakdownInto(
+  target: MutableForceBreakdownSnapshot,
+  hull: HullState,
+  windField: WindParams | WindFieldParams,
+  seaState: SeaStateParams,
+  sheets: ControlInputs,
+  waves: WaveFieldSampler,
+  options?: HydrodynamicsOptions,
+): void {
+  const vessel = options?.vessel ?? DEFAULT_VESSEL;
+  const reefLevel = options?.reefLevel ?? 0;
+  breakdownLoads.reset(hull, vessel, options?.current);
+
+  const resolvedWind = evaluateWindAt(
+    windField,
+    hull.timestampSec,
+    hull.x,
+    hull.z,
+    breakdownLoads.windSampleScratch,
+  );
+  addBuoyancy(breakdownLoads, seaState, waves);
+
+  if (breakdownLoads.submersionRatio <= 0) {
+    zeroBreakdownTarget(target);
+    return;
+  }
+
+  addKeelResistance(breakdownLoads);
+  addSails(breakdownLoads, resolvedWind, sheets, reefLevel);
+
+  const massScale = Math.max(
+    1,
+    vessel.dimensions.displacementKg / BOAT_RIG_DIMENSIONS.displacementKg,
+  );
+  const forceLimit = BASE_FORCE_LIMIT_N * massScale;
+  const sailDriveN = clampScalar(breakdownLoads.sailForwardN, forceLimit);
+  const sailSideN = clampScalar(breakdownLoads.sailSideN, forceLimit);
+  const keelSideN = clampScalar(breakdownLoads.keelLateralN, forceLimit);
+
+  // World airflow velocity vector relative to the moving hull: v_wind_flow - v_hull.
+  const awFlowX =
+    -resolvedWind.trueWindSpeedMps * Math.sin(resolvedWind.trueWindDirRad) -
+    breakdownLoads.velocity.x;
+  const awFlowZ =
+    resolvedWind.trueWindSpeedMps * Math.cos(resolvedWind.trueWindDirRad) -
+    breakdownLoads.velocity.z;
+  const awsMps = Math.hypot(awFlowX, awFlowZ);
+
+  const hasSignal =
+    awsMps >= MIN_ACTIVE_AWS_MPS ||
+    Math.abs(sailDriveN) >= MIN_ACTIVE_FORCE_N ||
+    Math.abs(sailSideN) >= MIN_ACTIVE_FORCE_N ||
+    Math.abs(keelSideN) >= MIN_ACTIVE_FORCE_N;
+
+  if (!hasSignal) {
+    zeroBreakdownTarget(target);
+    return;
+  }
+
+  const { sinH, cosH } = breakdownLoads;
+  target.sailDriveWorld.x = clampScalar(sailDriveN * sinH, forceLimit);
+  target.sailDriveWorld.y = 0;
+  target.sailDriveWorld.z = clampScalar(-sailDriveN * cosH, forceLimit);
+
+  target.sailSideWorld.x = clampScalar(sailSideN * cosH, forceLimit);
+  target.sailSideWorld.y = 0;
+  target.sailSideWorld.z = clampScalar(sailSideN * sinH, forceLimit);
+
+  target.keelSideWorld.x = clampScalar(keelSideN * cosH, forceLimit);
+  target.keelSideWorld.y = 0;
+  target.keelSideWorld.z = clampScalar(keelSideN * sinH, forceLimit);
+
+  target.apparentWindWorld.x = awFlowX === 0 ? 0 : awFlowX;
+  target.apparentWindWorld.y = 0;
+  target.apparentWindWorld.z = awFlowZ === 0 ? 0 : awFlowZ;
+  target.active = true;
 }

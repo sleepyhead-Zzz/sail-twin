@@ -1,12 +1,14 @@
 import { useEffect } from "react";
 import type { CameraPreset } from "@/contracts";
 import { telemetryChannel, useAppStore } from "@/store";
+import { showcaseTourController } from "../showcaseTour";
 
 const CAMERA_BY_KEY: Readonly<Record<string, CameraPreset>> = {
   "1": "chase",
   "2": "stern",
   "3": "cockpit",
   "4": "overview",
+  "5": "cinematic",
 };
 
 const REPLAY_STEP_SEC = 1;
@@ -78,6 +80,10 @@ export function handleWorkbenchKeyDown(
   const state = useAppStore.getState();
 
   if (event.key === "Escape") {
+    if (state.showcaseTourActive || showcaseTourController.getSnapshot().active) {
+      showcaseTourController.stop();
+      return true;
+    }
     if (state.shortcutHelpOpen) {
       state.setShortcutHelpOpen(false);
       return true;

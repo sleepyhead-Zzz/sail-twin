@@ -1,11 +1,13 @@
-import { GRAVITY_MPS2, type SeaStateParams, type Vec3, type WindParams } from "@/contracts";
+import {
+  GRAVITY_MPS2,
+  type MutableVec3,
+  type SeaStateParams,
+  type Vec3,
+  type WindParams,
+} from "@/contracts";
 import { normalizeAngle2Pi, normalizeAnglePi } from "./coordinates";
 
-export interface MutableVec3 {
-  x: number;
-  y: number;
-  z: number;
-}
+export type { MutableVec3 };
 
 export interface WaveSample {
   readonly elevationM: number;

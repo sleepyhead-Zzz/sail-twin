@@ -19,6 +19,45 @@ interface PresetView {
   readonly offset: Vector3;
 }
 
+export interface CinematicShot extends PresetView {
+  readonly id: "bow-quarter" | "stern-chase" | "drone-overview" | "cockpit-trim";
+  /** Gentle broadcast orbit sweep rate in rad/s during the shot. */
+  readonly driftRateRadPerSec: number;
+}
+
+export const CINEMATIC_SHOT_DURATION_SEC = 9;
+
+export const CINEMATIC_SHOTS: readonly CinematicShot[] = [
+  // 1. Low water-skimming bow quarter: dramatic America's Cup hero angle looking aft across bow & sails.
+  {
+    id: "bow-quarter",
+    focus: new Vector3(0, 4.4, -0.5),
+    offset: new Vector3(12.5, 2.2, -16.5),
+    driftRateRadPerSec: 0.035,
+  },
+  // 2. Quartering stern chase: sleek trailing broadcast angle highlighting wake, trim & heel.
+  {
+    id: "stern-chase",
+    focus: new Vector3(0, 4.0, -1.0),
+    offset: new Vector3(-11.5, 3.6, 18.5),
+    driftRateRadPerSec: -0.028,
+  },
+  // 3. High drone panoramic overview: sweeping tactical view of ocean, bow arc & track.
+  {
+    id: "drone-overview",
+    focus: new Vector3(0, 2.0, 0),
+    offset: new Vector3(24, 28, 30),
+    driftRateRadPerSec: 0.04,
+  },
+  // 4. Intimate starboard cockpit trim: close-in detail of mainsail, jib & helm.
+  {
+    id: "cockpit-trim",
+    focus: new Vector3(0, 3.4, 1.0),
+    offset: new Vector3(6.8, 2.3, 7.6),
+    driftRateRadPerSec: -0.022,
+  },
+];
+
 const PRESET_VIEWS: Readonly<Record<CameraPreset, PresetView>> = {
   // High and far enough back to keep the wind arrows above the masthead in view.
   chase: { focus: new Vector3(0, 6.6, 0), offset: new Vector3(14, 4.4, 27.5) },
@@ -26,7 +65,51 @@ const PRESET_VIEWS: Readonly<Record<CameraPreset, PresetView>> = {
   // Starboard cockpit helm: eye at (0.55, 1.95, 4.15) sighting forward toward (0, 1.8, -8).
   cockpit: { focus: new Vector3(0.42, 1.91, 1.25), offset: new Vector3(0.13, 0.04, 2.9) },
   overview: { focus: new Vector3(0, 2, 0), offset: new Vector3(26, 36, 38) },
+  cinematic: CINEMATIC_SHOTS[0]!,
 };
+
+export interface CinematicDirectorState {
+  shotIndex: number;
+  shotElapsedSec: number;
+  userYielded: boolean;
+}
+
+export function createCinematicDirectorState(): CinematicDirectorState {
+  return {
+    shotIndex: 0,
+    shotElapsedSec: 0,
+    userYielded: false,
+  };
+}
+
+export function resetCinematicDirector(state: CinematicDirectorState): void {
+  state.shotIndex = 0;
+  state.shotElapsedSec = 0;
+  state.userYielded = false;
+}
+
+/** Immediately yields cinematic auto-director control on any user orbit drag/wheel. */
+export function yieldCinematicDirector(state: CinematicDirectorState): void {
+  state.userYielded = true;
+}
+
+/**
+ * Advances the cinematic auto-director clock in-place (zero allocations).
+ * Returns true when transitioning to the next curated broadcast angle.
+ */
+export function stepCinematicDirector(state: CinematicDirectorState, deltaSec: number): boolean {
+  if (state.userYielded) return false;
+  const dt = Number.isFinite(deltaSec) && deltaSec > 0 ? Math.min(deltaSec, 0.25) : 0;
+  if (dt === 0) return false;
+  state.shotElapsedSec += dt;
+  if (state.shotElapsedSec >= CINEMATIC_SHOT_DURATION_SEC) {
+    const steps = Math.floor(state.shotElapsedSec / CINEMATIC_SHOT_DURATION_SEC);
+    state.shotElapsedSec -= steps * CINEMATIC_SHOT_DURATION_SEC;
+    state.shotIndex = (state.shotIndex + steps) % CINEMATIC_SHOTS.length;
+    return true;
+  }
+  return false;
+}
 
 const UP = new Vector3(0, 1, 0);
 const SEEK_JUMP_M = 20;
@@ -40,6 +123,7 @@ const COCKPIT_TRACK_RATE = 14;
 const COCKPIT_HEAVE_RATE = 10;
 const COCKPIT_HEADING_RATE = 8;
 const PRESET_RATE = 3.2;
+const CINEMATIC_TRANSITION_RATE = 1.45;
 const ROLL_RATE = 6;
 
 export const CAMERA_WAVE_CLEARANCE_M = 0.65;
@@ -67,6 +151,7 @@ function createRigState() {
   return {
     preset: null as CameraPreset | null,
     transitioning: false,
+    cinematic: createCinematicDirectorState(),
     boat: new Vector3(),
     focus: new Vector3(),
     yaw: 0,
@@ -94,9 +179,26 @@ export function BoatCameraRig() {
     const { timestampSec, x, y, z, headingRad, rollRad } = telemetryChannel.getLiveFrame();
     const { cameraPreset, mode, seaState, activeDataset } = useAppStore.getState();
     const effectiveSeaState = resolveEffectiveSeaState(mode, seaState, activeDataset);
-    const view = PRESET_VIEWS[cameraPreset];
     const isCockpit = cameraPreset === "cockpit";
-    const { boat, focus, offset, scratch, viewDir, current, goal, waves, waveTarget } = rig;
+    const isCinematic = cameraPreset === "cinematic";
+    const { boat, focus, offset, scratch, viewDir, current, goal, waves, waveTarget, cinematic } =
+      rig;
+
+    if (rig.preset !== cameraPreset) {
+      if (isCinematic) {
+        resetCinematicDirector(cinematic);
+      }
+      if (rig.preset !== null) {
+        rig.transitioning = true;
+      }
+    }
+
+    if (isCinematic && stepCinematicDirector(cinematic, delta)) {
+      rig.transitioning = true;
+    }
+
+    const activeCinematicShot = CINEMATIC_SHOTS[cinematic.shotIndex]!;
+    const view: PresetView = isCinematic ? activeCinematicShot : PRESET_VIEWS[cameraPreset];
 
     if (rig.preset === null) {
       boat.set(x, isCockpit ? y : 0, z);
@@ -114,7 +216,6 @@ export function BoatCameraRig() {
         current.phi = MathUtils.clamp(current.phi, MIN_POLAR_ANGLE, MAX_POLAR_ANGLE);
         offset.setFromSpherical(current);
       }
-      if (cameraPreset !== rig.preset) rig.transitioning = true;
     }
     rig.preset = cameraPreset;
 
@@ -131,11 +232,19 @@ export function BoatCameraRig() {
     rig.yaw = normalizeAnglePi(rig.yaw + yawStep);
     offset.applyAxisAngle(UP, yawStep);
 
-    const blend = 1 - Math.exp(-PRESET_RATE * delta);
-    focus.lerp(view.focus, blend);
-    if (rig.transitioning) {
+    const activeRate = isCinematic ? CINEMATIC_TRANSITION_RATE : PRESET_RATE;
+    const blend = 1 - Math.exp(-activeRate * delta);
+
+    if (!isCinematic || !cinematic.userYielded) {
+      focus.lerp(view.focus, blend);
+    }
+
+    if (rig.transitioning && (!isCinematic || !cinematic.userYielded)) {
       // Spherical blending swings around the rig instead of cutting through it.
-      goal.setFromVector3(scratch.copy(view.offset).applyAxisAngle(UP, rig.yaw));
+      const driftAngle = isCinematic
+        ? activeCinematicShot.driftRateRadPerSec * cinematic.shotElapsedSec
+        : 0;
+      goal.setFromVector3(scratch.copy(view.offset).applyAxisAngle(UP, rig.yaw + driftAngle));
       current.setFromVector3(offset);
       const turn = shortestAngleDelta(current.theta, goal.theta);
       rig.transitioning =
@@ -145,6 +254,10 @@ export function BoatCameraRig() {
       current.phi += (goal.phi - current.phi) * blend;
       current.theta += turn * blend;
       offset.setFromSpherical(current);
+    } else if (isCinematic && !cinematic.userYielded) {
+      // Subtle slow helicopter drift while holding a cinematic shot until user takes orbit control.
+      const dt = Number.isFinite(delta) && delta > 0 ? Math.min(delta, 0.25) : 0;
+      offset.applyAxisAngle(UP, activeCinematicShot.driftRateRadPerSec * dt);
     }
 
     controls.target.copy(focus).applyAxisAngle(UP, rig.yaw).add(boat);
@@ -191,6 +304,7 @@ export function BoatCameraRig() {
       maxPolarAngle={MAX_POLAR_ANGLE}
       onStart={() => {
         rigRef.current.transitioning = false;
+        yieldCinematicDirector(rigRef.current.cinematic);
       }}
     />
   );

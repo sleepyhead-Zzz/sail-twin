@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   DEFAULT_SEA_STATE,
   RAD_TO_DEG,
+  TELEMETRY_FIELD_KEYS,
   getDatasetSeaState,
   type AppMode,
   type CanonicalTelemetryFrame,
@@ -31,6 +32,7 @@ import {
   speedUnitLabel,
 } from "../format";
 import { DerivedBadge } from "./DerivedBadge";
+import { GlossaryTerm } from "./GlossaryTerm";
 import { Sparklines } from "./Sparklines";
 import { FOCUS_RING } from "./controls";
 
@@ -146,6 +148,11 @@ function formatSignedMeters(meters: number): string {
   return `${meters < 0 ? MINUS : "+"}${magnitude}`;
 }
 
+function hasAnyDerivedField(mode: AppMode, dataset: TelemetryDataset | null): boolean {
+  if (mode !== "replay" || dataset === null) return false;
+  return TELEMETRY_FIELD_KEYS.some((key) => dataset.fieldProvenance[key] === "derived");
+}
+
 const COMPASS_TICKS = Array.from({ length: 36 }, (_, i) => i * 10);
 const CARDINALS = [
   { label: "N", deg: 0 },
@@ -174,16 +181,22 @@ function Unit({ children }: { children: ReactNode }) {
 function CompassRose({
   frame,
   waveDirRad,
+  compact = false,
 }: {
   frame: CanonicalTelemetryFrame;
   waveDirRad: number;
+  compact?: boolean;
 }) {
   const headingDeg = frame.headingRad * RAD_TO_DEG;
   const trueWindDeg = frame.trueWindDirRad * RAD_TO_DEG - headingDeg;
   const apparentWindDeg = frame.apparentWindAngleRad * RAD_TO_DEG;
   const waveDeg = waveDirRad * RAD_TO_DEG - headingDeg;
   return (
-    <svg viewBox="-50 -50 100 100" className="size-28 shrink-0" aria-hidden="true">
+    <svg
+      viewBox="-50 -50 100 100"
+      className={compact ? "size-20 shrink-0" : "size-28 shrink-0"}
+      aria-hidden="true"
+    >
       <circle r="47" className="fill-slate-900/60 stroke-white/15" strokeWidth="1" />
       <g transform={`rotate(${-headingDeg})`}>
         {COMPASS_TICKS.map((deg) => (
@@ -235,14 +248,18 @@ function CompassRose({
 }
 
 /** Seen from astern: the needle is the mast, leaning right when heeled to starboard. */
-function Clinometer({ rollRad }: { rollRad: number }) {
+function Clinometer({ rollRad, compact = false }: { rollRad: number; compact?: boolean }) {
   const needleDeg = Math.max(-HEEL_LIMIT_DEG, Math.min(HEEL_LIMIT_DEG, rollRad * RAD_TO_DEG));
   return (
-    <svg viewBox="-40 -50 80 54" className="h-16 w-24 shrink-0" aria-hidden="true">
+    <svg
+      viewBox="-40 -50 80 54"
+      className={compact ? "h-11 w-16 shrink-0" : "h-16 w-24 shrink-0"}
+      aria-hidden="true"
+    >
       <path
         d="M-32.53 -32.53 A46 46 0 0 1 32.53 -32.53"
         className="fill-none stroke-white/20"
-        strokeWidth="1"
+        strokeWidth="1.2"
       />
       {HEEL_TICKS.map((deg) => (
         <line
@@ -255,7 +272,7 @@ function Clinometer({ rollRad }: { rollRad: number }) {
         />
       ))}
       <g transform={`rotate(${needleDeg})`}>
-        <line y2="-37" className="stroke-emerald-300" strokeWidth="2" strokeLinecap="round" />
+        <line y2="-37" className="stroke-emerald-300" strokeWidth="2.2" strokeLinecap="round" />
         <path d="M-11 -3 H11 C9 2 5 3.5 0 3.5 C-5 3.5 -9 2 -11 -3 Z" className="fill-emerald-300" />
       </g>
     </svg>
@@ -274,7 +291,7 @@ function SidedAngle({ rad, fractionDigits }: { rad: number; fractionDigits?: num
 }
 
 /** A small field name with its provenance beside it. */
-function FieldLabel({ label, field }: { label: string; field: TelemetryFieldKey }) {
+function FieldLabel({ label, field }: { label: ReactNode; field: TelemetryFieldKey }) {
   return (
     <dt className="flex items-baseline gap-1.5 text-xs text-slate-300">
       {label}
@@ -405,6 +422,7 @@ function CollisionNotice({
 export function TelemetryHud() {
   const { t } = useTranslation();
   const visible = useAppStore((state) => state.layers.hud);
+  const viewMode = useAppStore((state) => state.viewMode);
   const mode = useAppStore((state) => state.mode);
   const activeDataset = useAppStore((state) => state.activeDataset);
   const simSeaState = useAppStore((state) => state.seaState);
@@ -419,6 +437,8 @@ export function TelemetryHud() {
   const vmg = formatVmgInUnit(frame, speedUnit);
   const unitLabel = speedUnitLabel(speedUnit);
   const polar = computePointPolarMetrics(frame, getVesselProfile(vesselProfileId));
+  const polarPctClamped =
+    polar.polarEfficiencyPct === null ? 0 : Math.max(0, Math.min(115, polar.polarEfficiencyPct));
   const polarToneClass =
     polar.polarEfficiencyPct === null
       ? "text-slate-400"
@@ -427,13 +447,175 @@ export function TelemetryHud() {
         : polar.polarEfficiencyPct >= 75
           ? "text-cyan-300"
           : "text-amber-300";
+  const polarBarClass =
+    polar.polarEfficiencyPct === null
+      ? "bg-slate-600"
+      : polar.polarEfficiencyPct >= 95
+        ? "bg-gradient-to-r from-cyan-400 to-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.55)]"
+        : polar.polarEfficiencyPct >= 75
+          ? "bg-gradient-to-r from-sky-400 to-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.45)]"
+          : "bg-gradient-to-r from-amber-500 to-amber-300";
 
+  const showShowcaseDerivedBadge = hasAnyDerivedField(mode, activeDataset);
+
+  // Showcase (Broadcast) Tier: sleek compact SailGP 4-KPI card with zero `derived` spam.
+  if (viewMode === "showcase") {
+    return (
+      <aside
+        data-testid="hud-panel"
+        data-view-mode="showcase"
+        aria-label={t("hud.title")}
+        inert={!visible}
+        className={`glass-surface-1 animate-panel-in pointer-events-auto max-h-full w-64 overflow-y-auto rounded-2xl text-slate-100 transition-[opacity,translate,visibility] duration-200 ease-out motion-reduce:transition-none ${
+          visible ? "" : "invisible -translate-x-3 opacity-0"
+        }`}
+      >
+        <header className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-semibold tracking-wide text-slate-200">
+              {t("hud.title")}
+            </span>
+            {showShowcaseDerivedBadge && (
+              <span
+                data-testid="hud-derived-summary"
+                title={t("hud.derivedSummaryHint")}
+                className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[9px] font-medium text-slate-300"
+              >
+                {t("hud.derivedSummary")}
+              </span>
+            )}
+          </div>
+          <span
+            data-testid="hud-time"
+            className="font-mono text-[11px] tabular-nums text-slate-400"
+          >
+            {formatClock(frame.timestampSec)}
+          </span>
+        </header>
+
+        {showCollision && (
+          <div className="pt-2">
+            <CollisionNotice snapshot={collision} onDismiss={dismiss} />
+          </div>
+        )}
+
+        {/* 1. Hero Speed + Heading + Compact Compass Rose */}
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+          <div className="min-w-0 space-y-1.5">
+            <div data-testid="hud-speed">
+              <div className="text-[11px] text-slate-400">
+                <GlossaryTerm term="sog">{t("hud.speed")}</GlossaryTerm>
+              </div>
+              <div className="font-mono text-3xl leading-tight font-semibold tabular-nums text-white">
+                {formatSpeed(frame.sogMps, speedUnit)}
+                <Unit>{unitLabel}</Unit>
+              </div>
+            </div>
+            <div data-testid="hud-heading" className="flex items-baseline gap-1.5 text-xs">
+              <span className="text-slate-400">{t("hud.heading")}</span>
+              <span className="font-mono font-medium tabular-nums text-slate-100">
+                {formatBearingWithRef(frame.headingRad, magneticVariationDeg)}
+              </span>
+            </div>
+          </div>
+          <CompassRose frame={frame} waveDirRad={seaState.waveDirRad} compact />
+        </div>
+
+        {/* 2. Wind Speed & Direction */}
+        <div data-testid="hud-wind" className="border-t border-white/10 px-3.5 py-2 text-xs">
+          <div className="mb-1 text-[11px] text-slate-400">
+            <GlossaryTerm term="wind">{t("hud.windShort")}</GlossaryTerm>
+          </div>
+          <div className="grid grid-cols-2 gap-2 font-mono tabular-nums">
+            <div className="rounded-lg bg-white/[0.04] px-2 py-1">
+              <div className="flex items-center gap-1 font-sans text-[10px] text-amber-300/90">
+                <span className="size-1.5 rounded-full bg-amber-400" />
+                {t("hud.trueWind")}
+              </div>
+              <div className="text-sm font-medium text-slate-100">
+                {formatSpeed(frame.trueWindSpeedMps, speedUnit)}
+                <span className="ml-0.5 text-[10px] text-slate-400">{unitLabel}</span>
+              </div>
+              <div className="text-[10px] text-slate-400">
+                {formatBearingWithRef(frame.trueWindDirRad, magneticVariationDeg)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-white/[0.04] px-2 py-1">
+              <div className="flex items-center gap-1 font-sans text-[10px] text-sky-300/90">
+                <span className="size-1.5 rounded-full bg-sky-400" />
+                {t("hud.apparentWind")}
+              </div>
+              <div className="text-sm font-medium text-slate-100">
+                {formatSpeed(frame.apparentWindSpeedMps, speedUnit)}
+                <span className="ml-0.5 text-[10px] text-slate-400">{unitLabel}</span>
+              </div>
+              <div className="text-[10px] text-slate-400">
+                <SidedAngle rad={frame.apparentWindAngleRad} fractionDigits={0} />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 3. Heel Angle with Compact Clinometer Arc */}
+        <div
+          data-testid="hud-roll"
+          className="flex items-center justify-between border-t border-white/10 px-3.5 py-2"
+        >
+          <div>
+            <div className="text-[11px] text-slate-400">
+              <GlossaryTerm term="heel">{t("hud.heel")}</GlossaryTerm>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <span className="font-mono text-xl font-medium tabular-nums text-slate-50">
+                {heel.magnitude}°
+              </span>
+              <span className="font-mono text-[11px] text-slate-400">{t(`side.${heel.side}`)}</span>
+            </div>
+          </div>
+          <Clinometer rollRad={frame.rollRad} compact />
+        </div>
+
+        {/* 4. Polar Efficiency Glowing Progress Bar */}
+        <div data-testid="hud-polar" className="border-t border-white/10 px-3.5 py-2.5">
+          <div className="flex items-baseline justify-between gap-2">
+            <GlossaryTerm term="polar" className="text-[11px] text-slate-400">
+              {t("hud.polarEff")}
+            </GlossaryTerm>
+            <span
+              data-testid="hud-polar-value"
+              className={`font-mono text-sm font-semibold tabular-nums ${polarToneClass}`}
+            >
+              {polar.polarEfficiencyPct === null
+                ? t("hud.polarNa")
+                : formatPolarEfficiency(polar.polarEfficiencyPct)}
+            </span>
+          </div>
+          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${polarBarClass}`}
+              style={{ width: `${Math.min(100, polarPctClamped)}%` }}
+            />
+          </div>
+          {polar.targetSpeedMps >= 0.25 && (
+            <div className="mt-1 flex justify-end font-mono text-[10px] tabular-nums text-slate-400">
+              {t("hud.polarTarget", {
+                speed: formatSpeedWithUnit(polar.targetSpeedMps, speedUnit),
+              })}
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
+  // Pro Workbench Tier: full 20-field telemetry stack with per-field DerivedBadge formulas + Sparklines.
   return (
     <aside
       data-testid="hud-panel"
+      data-view-mode="pro"
       aria-label={t("hud.title")}
       inert={!visible}
-      className={`pointer-events-auto max-h-full w-72 overflow-y-auto rounded-xl border border-white/10 bg-slate-950/72 text-slate-100 shadow-2xl backdrop-blur-md transition-[opacity,translate,visibility] duration-200 ease-out motion-reduce:transition-none ${
+      className={`glass-surface-2 animate-panel-in pointer-events-auto max-h-full w-72 overflow-y-auto rounded-xl text-slate-100 transition-[opacity,translate,visibility] duration-200 ease-out motion-reduce:transition-none ${
         visible ? "" : "invisible -translate-x-3 opacity-0"
       }`}
     >
@@ -450,7 +632,10 @@ export function TelemetryHud() {
         <div className="flex items-center justify-between">
           <dl className="space-y-2">
             <div data-testid="hud-speed">
-              <FieldLabel label={t("hud.speed")} field="sogMps" />
+              <FieldLabel
+                label={<GlossaryTerm term="sog">{t("hud.speed")}</GlossaryTerm>}
+                field="sogMps"
+              />
               <dd className="font-mono text-3xl leading-tight font-medium tabular-nums">
                 {formatSpeed(frame.sogMps, speedUnit)}
                 <Unit>{unitLabel}</Unit>
@@ -473,7 +658,7 @@ export function TelemetryHud() {
         <dl className="mt-2 border-t border-white/5 pt-1.5">
           <div data-testid="hud-vmg" className="flex items-baseline justify-between">
             <dt className="flex items-baseline gap-1.5 text-xs text-slate-300">
-              {t("hud.vmg")}
+              <GlossaryTerm term="vmg">{t("hud.vmg")}</GlossaryTerm>
               <DerivedBadge
                 id="vmg"
                 fields={VMG_SOURCE_FIELDS}
@@ -496,7 +681,10 @@ export function TelemetryHud() {
             </dd>
           </div>
           <div data-testid="hud-polar" className="mt-1 flex items-baseline justify-between">
-            <dt className="text-xs text-slate-300">{t("hud.polarEff")}</dt>
+            <dt className="flex items-baseline gap-1 text-xs text-slate-300">
+              <GlossaryTerm term="polar">{t("hud.polarEff")}</GlossaryTerm>
+              <span className="font-mono text-[10px] text-slate-500">{t("hud.polarSubtitle")}</span>
+            </dt>
             <dd className="flex items-baseline gap-1.5 font-mono text-sm leading-tight font-medium tabular-nums">
               {polar.targetSpeedMps >= 0.25 && (
                 <span className="text-[10px] font-normal text-slate-400">
@@ -519,7 +707,10 @@ export function TelemetryHud() {
         <div className="flex items-center justify-between">
           <dl className="flex gap-5">
             <div data-testid="hud-roll">
-              <FieldLabel label={t("hud.heel")} field="rollRad" />
+              <FieldLabel
+                label={<GlossaryTerm term="heel">{t("hud.heel")}</GlossaryTerm>}
+                field="rollRad"
+              />
               <dd className="font-mono text-xl leading-tight">{heel.magnitude}°</dd>
               <dd className="font-mono text-xs text-slate-400">{t(`side.${heel.side}`)}</dd>
             </div>

@@ -6,6 +6,7 @@ import {
   DEG_TO_RAD,
   GRAVITY_MPS2,
   MAX_RUDDER_RAD,
+  createEmptyForceBreakdown,
   type CurrentParams,
   type ReefLevel,
   type Vec3,
@@ -14,6 +15,7 @@ import {
 import {
   BOAT_INERTIA_DIAGONAL,
   VESSEL_PROFILE_IDS,
+  computeForceBreakdownInto,
   createMutableForceTorqueResult,
   createSailboatPhysicsModel,
   createWaveFieldSampler,
@@ -673,5 +675,105 @@ describe("world-frame sailboat loads", () => {
     expect(target.torqueWorld).toStrictEqual(snapshot.torqueWorld);
     expect(target.submersionRatio).toBe(snapshot.submersionRatio);
     expect(target.sailState).toStrictEqual(snapshot.sailState);
+  });
+
+  it("computes real zero-alloc world-space force breakdown matching sail/keel/wind physics", () => {
+    const inPlaceSampler = createWaveFieldSampler();
+    const sampleSpy = vi.spyOn(inPlaceSampler, "sample");
+    const breakdown = createEmptyForceBreakdown();
+    const driveRef = breakdown.sailDriveWorld;
+    const sideRef = breakdown.sailSideWorld;
+    const keelRef = breakdown.keelSideWorld;
+    const windRef = breakdown.apparentWindWorld;
+
+    // Heading 30 deg clockwise from North, wind from East (90 deg -> starboard reach), slight leeway to port.
+    const headingRad = Math.PI / 6;
+    const sinH = Math.sin(headingRad);
+    const cosH = Math.cos(headingRad);
+    const forwardSpeed = 3.5;
+    const portLeeway = -0.35; // slipping to port
+    const hull: HullState = {
+      ...rest,
+      headingRad,
+      vx: forwardSpeed * sinH + portLeeway * cosH,
+      vz: -forwardSpeed * cosH + portLeeway * sinH,
+      rollRad: -0.22,
+    };
+    const wind = { trueWindSpeedMps: 9, trueWindDirRad: Math.PI / 2 };
+    const calmSea = { waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 };
+
+    computeForceBreakdownInto(breakdown, hull, wind, calmSea, controls, inPlaceSampler);
+
+    expect(sampleSpy).not.toHaveBeenCalled();
+    expect(breakdown.sailDriveWorld).toBe(driveRef);
+    expect(breakdown.sailSideWorld).toBe(sideRef);
+    expect(breakdown.keelSideWorld).toBe(keelRef);
+    expect(breakdown.apparentWindWorld).toBe(windRef);
+    expect(breakdown.active).toBe(true);
+
+    // Sail drive points forward along heading; sail side is strictly orthogonal and pushes leeward (port).
+    const driveAlongHeading = breakdown.sailDriveWorld.x * sinH - breakdown.sailDriveWorld.z * cosH;
+    const driveDotSide =
+      breakdown.sailDriveWorld.x * breakdown.sailSideWorld.x +
+      breakdown.sailDriveWorld.z * breakdown.sailSideWorld.z;
+    expect(driveAlongHeading).toBeGreaterThan(500);
+    expect(Math.abs(driveDotSide)).toBeLessThan(1e-6);
+
+    // Keel lateral force resists port leeway, opposing sail side force.
+    const keelDotSailSide =
+      breakdown.keelSideWorld.x * breakdown.sailSideWorld.x +
+      breakdown.keelSideWorld.z * breakdown.sailSideWorld.z;
+    expect(keelDotSailSide).toBeLessThan(0);
+
+    // Apparent wind vector equals v_wind_flow - v_hull in world coordinates.
+    expect(breakdown.apparentWindWorld.x).toBeCloseTo(-9 - hull.vx, 6);
+    expect(breakdown.apparentWindWorld.z).toBeCloseTo(0 - hull.vz, 6);
+
+    // Total horizontal sail force equals full solver horizontal force when keel/rudder velocity is zero.
+    const stationaryHull: HullState = { ...rest, headingRad };
+    const model = createSailboatPhysicsModel();
+    const flatCalmWaves = {
+      sample: () => ({
+        elevationM: 0,
+        slopeX: 0,
+        slopeZ: 0,
+        normal: { x: 0, y: 1, z: 0 },
+        orbitalVelocity: { x: 0, y: 0, z: 0 },
+        crestFactor: 0,
+      }),
+    };
+    const full = model.computeForces(stationaryHull, wind, calmSea, controls, flatCalmWaves);
+    computeForceBreakdownInto(breakdown, stationaryHull, wind, calmSea, controls, flatCalmWaves);
+    expect(breakdown.sailDriveWorld.x + breakdown.sailSideWorld.x).toBeCloseTo(
+      full.forceWorld.x,
+      4,
+    );
+    expect(breakdown.sailDriveWorld.z + breakdown.sailSideWorld.z).toBeCloseTo(
+      full.forceWorld.z,
+      4,
+    );
+
+    // Calm wind + stationary hull -> safe zero vectors & active === false.
+    computeForceBreakdownInto(
+      breakdown,
+      rest,
+      { trueWindSpeedMps: 0, trueWindDirRad: 0 },
+      calmSea,
+      controls,
+      flatCalmWaves,
+    );
+    expect(breakdown.active).toBe(false);
+    expect(breakdown.sailDriveWorld).toEqual({ x: 0, y: 0, z: 0 });
+    expect(breakdown.sailSideWorld).toEqual({ x: 0, y: 0, z: 0 });
+    expect(breakdown.keelSideWorld).toEqual({ x: 0, y: 0, z: 0 });
+    expect(breakdown.apparentWindWorld).toEqual({ x: 0, y: 0, z: 0 });
+
+    // Airborne hull -> safe zero vectors & active === false.
+    computeForceBreakdownInto(breakdown, { ...hull, y: 6 }, wind, calmSea, controls, flatCalmWaves);
+    expect(breakdown.active).toBe(false);
+    expect(breakdown.sailDriveWorld).toEqual({ x: 0, y: 0, z: 0 });
+    expect(breakdown.sailSideWorld).toEqual({ x: 0, y: 0, z: 0 });
+    expect(breakdown.keelSideWorld).toEqual({ x: 0, y: 0, z: 0 });
+    expect(breakdown.apparentWindWorld).toEqual({ x: 0, y: 0, z: 0 });
   });
 });

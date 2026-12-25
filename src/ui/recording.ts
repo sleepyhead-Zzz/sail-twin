@@ -184,6 +184,9 @@ export function switchMode(mode: AppMode): void {
     beforeLeaveTrainingHandler?.();
   }
   if (useAppStore.getState().isRecording) finishRecording();
+  if (mode !== "replay" && useAppStore.getState().analyticsDrawerOpen) {
+    useAppStore.getState().setAnalyticsDrawerOpen(false);
+  }
   if (mode === "simulation" || mode === "training") {
     enterSimulationWithCoupledSeaState(mode);
     return;

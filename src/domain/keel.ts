@@ -33,6 +33,7 @@ export function addKeelResistance(loads: HullLoads): void {
   const lateral =
     -side * (6500 + 3700 * speed + 11_000 * Math.abs(side)) * vessel.keelAuthorityScale * sub;
   const keelArmY = -0.4047619 * vessel.dimensions.draftM;
+  loads.keelLateralN += lateral;
   loads.addHorizontal(drag, lateral, loads.setArm(0, keelArmY, 0));
 
   const dampScale = vessel.angularDampingScale * sub;

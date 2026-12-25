@@ -403,17 +403,21 @@ describe("Live controller, LiveBar, LiveConnectModal, ImportModal, and Workbench
     expect(importHtml).toContain('data-testid="btn-load-sample-nmea"');
     expect(importHtml).toContain('data-testid="btn-load-sample-gpx"');
 
-    // 4-mode HudRoot & Demo Packs.
+    // 4-mode HudRoot & 6-zone header (Showcase CTA + Demo Packs + View Toggle + Context Pills + More menu).
     useAppStore.getState().setActiveDataset(builtin);
     const hudHtml = renderHtml(createElement(HudRoot));
+    expect(hudHtml).toContain('data-testid="workbench-header"');
     expect(hudHtml).toContain('data-testid="btn-mode-replay"');
     expect(hudHtml).toContain('data-testid="btn-mode-simulation"');
     expect(hudHtml).toContain('data-testid="btn-mode-training"');
     expect(hudHtml).toContain('data-testid="btn-mode-live"');
+    expect(hudHtml).toContain('data-testid="btn-showcase-tour"');
     expect(hudHtml).toContain('data-testid="btn-demo-packs"');
+    expect(hudHtml).toContain('data-testid="btn-view-showcase"');
+    expect(hudHtml).toContain('data-testid="btn-view-pro"');
     expect(hudHtml).toContain('data-testid="btn-toggle-voyages"');
     expect(hudHtml).toContain('data-testid="btn-toggle-analytics"');
-    expect(hudHtml).toContain('data-testid="btn-toggle-chart"');
+    expect(hudHtml).toContain('data-testid="btn-header-more"');
 
     // Training mode renders the mission selection hall when no mission is active yet.
     useAppStore.getState().enterSimulation({ mode: "training" });

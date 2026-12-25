@@ -149,35 +149,49 @@ describe("resolveInitialLocale", () => {
     ["zh-CN", "zh-CN"],
     ["zh", "zh-CN"],
     ["ZH-tw", "zh-CN"],
-    ["en-US", "en"],
-    ["fr", "en"],
-  ])("follows a browser set to %s", (language, locale) => {
-    stubBrowser(language);
-    expect(resolveInitialLocale()).toBe(locale);
-  });
+    ["en-US", "zh-CN"],
+    ["fr", "zh-CN"],
+  ])(
+    "defaults to Simplified Chinese for browser %s when no explicit choice is saved",
+    (language, locale) => {
+      stubBrowser(language);
+      expect(resolveInitialLocale()).toBe(locale);
+    },
+  );
 
-  it("puts the saved choice before the browser's language", () => {
+  it("respects the saved choice when explicitly stored", () => {
     stubBrowser("en-US", "zh-CN");
     expect(resolveInitialLocale()).toBe("zh-CN");
     stubBrowser("zh-CN", "en");
     expect(resolveInitialLocale()).toBe("en");
   });
 
-  it("ignores a saved value that is not a supported locale", () => {
-    stubBrowser("zh-CN", "de");
+  it("ignores a saved value that is not a supported locale and falls back to zh-CN", () => {
+    stubBrowser("en-US", "de");
     expect(resolveInitialLocale()).toBe("zh-CN");
   });
 
-  it("is English without a browser", () => {
+  it("defaults to zh-CN without a browser", () => {
     vi.stubGlobal("window", undefined);
-    expect(resolveInitialLocale()).toBe("en");
+    expect(resolveInitialLocale()).toBe("zh-CN");
   });
 
-  it.each(blockedStorage)("follows the browser's language when storage %s", (_, storage) => {
+  it.each(blockedStorage)("defaults to zh-CN when storage %s", (_, storage) => {
     stubBlockedBrowser("zh-CN", storage);
     expect(resolveInitialLocale()).toBe("zh-CN");
     stubBlockedBrowser("en-US", storage);
-    expect(resolveInitialLocale()).toBe("en");
+    expect(resolveInitialLocale()).toBe("zh-CN");
+  });
+
+  it("uses polished natural Chinese maritime copy and distinguishes 3D vs 2D laylines", () => {
+    expect(zhCN.weather.golden).toBe("落日金光");
+    expect(zhCN.hud.polarEff).toBe("极速效能");
+    expect(zhCN.header.presentationShort).toBe("展演");
+    expect(zhCN.controls.laylines).toBe("3D 切风线");
+    expect(zhCN.chart.laylines).toBe("2D 切风线");
+    expect(zhCN.vessel["trainer-7m"]).toBe("7m 龙骨训练艇");
+    expect(zhCN.vessel["racer-11m"]).toBe("11m 龙骨赛船");
+    expect(zhCN.vessel["cruiser-13m"]).toBe("13m 远航巡航艇");
   });
 });
 

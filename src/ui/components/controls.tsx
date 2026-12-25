@@ -5,7 +5,7 @@ import { useAppStore } from "@/store";
 export const FOCUS_RING =
   "outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 focus-visible:ring-offset-0";
 
-const CAMERAS: readonly CameraPreset[] = ["chase", "stern", "cockpit", "overview"];
+const CAMERAS: readonly CameraPreset[] = ["chase", "stern", "cockpit", "overview", "cinematic"];
 
 export function SegmentedControl<T extends string | number>({
   label,
@@ -14,6 +14,7 @@ export function SegmentedControl<T extends string | number>({
   value,
   onChange,
   fullWidth = false,
+  compact = false,
 }: {
   label: string;
   testIdPrefix: string;
@@ -21,6 +22,7 @@ export function SegmentedControl<T extends string | number>({
   value: T;
   onChange: (value: T) => void;
   fullWidth?: boolean;
+  compact?: boolean;
 }) {
   return (
     <div
@@ -35,9 +37,9 @@ export function SegmentedControl<T extends string | number>({
           data-testid={`${testIdPrefix}-${option.value}`}
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
-          className={`h-7 cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors ${FOCUS_RING} ${
-            fullWidth ? "flex-1" : ""
-          } ${
+          className={`cursor-pointer rounded-md font-medium whitespace-nowrap transition-colors ${FOCUS_RING} ${
+            compact ? "h-6 px-2 text-[11px]" : "h-7 px-2.5 text-xs"
+          } ${fullWidth ? "flex-1" : ""} ${
             option.value === value
               ? "bg-white/15 text-slate-50"
               : "text-slate-400 hover:text-slate-100"
@@ -67,12 +69,12 @@ function LayerToggle({
       data-testid={testId}
       aria-pressed={pressed}
       onClick={onToggle}
-      className={`flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-xs font-medium transition-colors hover:bg-white/5 ${FOCUS_RING} ${
+      className={`flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium whitespace-nowrap transition-colors hover:bg-white/5 ${FOCUS_RING} ${
         pressed ? "text-slate-50" : "text-slate-400"
       }`}
     >
       <span
-        className={`size-2 rounded-full border ${
+        className={`size-1.5 rounded-full border ${
           pressed ? "border-cyan-300 bg-cyan-300" : "border-slate-500"
         }`}
       />
@@ -81,7 +83,7 @@ function LayerToggle({
   );
 }
 
-/** Camera presets and layer toggles, shared by the bottom bars of both modes. */
+/** Camera presets (including Cinematic) and compact 3D AR layer toggles. */
 export function ViewportControls() {
   const { t } = useTranslation();
   const cameraPreset = useAppStore((state) => state.cameraPreset);
@@ -97,19 +99,32 @@ export function ViewportControls() {
         options={CAMERAS.map((value) => ({ value, label: t(`controls.${value}`) }))}
         value={cameraPreset}
         onChange={setCameraPreset}
+        compact
       />
-      <div role="group" aria-label={t("controls.layers")} className="flex gap-1">
+      <div role="group" aria-label={t("controls.layers")} className="flex flex-wrap gap-0.5">
+        <LayerToggle
+          label={t("controls.airflow")}
+          testId="btn-toggle-airflow"
+          pressed={layers.airflow}
+          onToggle={() => setLayers({ airflow: !layers.airflow })}
+        />
+        <LayerToggle
+          label={t("controls.forceVectors")}
+          testId="btn-toggle-force-vectors"
+          pressed={layers.forceVectors}
+          onToggle={() => setLayers({ forceVectors: !layers.forceVectors })}
+        />
+        <LayerToggle
+          label={t("controls.bowArc")}
+          testId="btn-toggle-bow-arc"
+          pressed={layers.bowArc}
+          onToggle={() => setLayers({ bowArc: !layers.bowArc })}
+        />
         <LayerToggle
           label={t("controls.track")}
           testId="btn-toggle-track"
           pressed={layers.track}
           onToggle={() => setLayers({ track: !layers.track })}
-        />
-        <LayerToggle
-          label={t("controls.wind")}
-          testId="btn-toggle-wind"
-          pressed={layers.windVectors}
-          onToggle={() => setLayers({ windVectors: !layers.windVectors })}
         />
         <LayerToggle
           label={t("controls.laylines")}
@@ -122,12 +137,6 @@ export function ViewportControls() {
           testId="btn-toggle-course"
           pressed={layers.courseOverlay}
           onToggle={() => setLayers({ courseOverlay: !layers.courseOverlay })}
-        />
-        <LayerToggle
-          label={t("controls.hud")}
-          testId="btn-toggle-hud"
-          pressed={layers.hud}
-          onToggle={() => setLayers({ hud: !layers.hud })}
         />
       </div>
     </>

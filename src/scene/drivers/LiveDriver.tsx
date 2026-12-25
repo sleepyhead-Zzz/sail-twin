@@ -1,14 +1,26 @@
 import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
+  DEFAULT_CONTROL_INPUTS,
   copyTelemetryFrame,
+  createEmptyForceBreakdown,
   createNeutralTelemetryFrame,
+  type CurrentParams,
   type MutableTelemetryFrame,
+  type ReefLevel,
+  type VesselProfile,
 } from "@/contracts";
-import { normalizeAngle2Pi, shortestAngleDelta } from "@/domain";
+import {
+  computeForceBreakdownInto,
+  createWaveFieldSampler,
+  getVesselProfile,
+  normalizeAngle2Pi,
+  shortestAngleDelta,
+} from "@/domain";
 import {
   DEFAULT_MAX_EXTRAPOLATION_SEC,
   createLiveBufferPair,
+  forceChannel,
   liveBuffer,
   recordingBuffer,
   telemetryChannel,
@@ -321,23 +333,75 @@ export function stepLiveDriver(
 export function LiveDriver() {
   const scratchFrameRef = useRef(createNeutralTelemetryFrame());
   const driverRef = useRef(createLiveDriverState());
+  const forceScratchRef = useRef({
+    waves: createWaveFieldSampler(),
+    breakdown: createEmptyForceBreakdown(),
+    hull: Object.assign(createNeutralTelemetryFrame(), {
+      angularVelocityWorld: { x: 0, y: 0, z: 0 },
+    }),
+    wind: { trueWindSpeedMps: 0, trueWindDirRad: 0 },
+    sheets: { ...DEFAULT_CONTROL_INPUTS, autoTrim: false },
+    hydroOptions: {
+      vessel: getVesselProfile("racer-11m") as VesselProfile,
+      current: { speedMps: 0, setDirRad: 0 } as CurrentParams,
+      reefLevel: 0 as ReefLevel,
+    },
+    wasEnabled: false,
+  });
 
   useFrame((_, delta) => {
     const driver = driverRef.current;
-    const { mode, isRecording } = useAppStore.getState();
+    const forceScratch = forceScratchRef.current;
+    const { mode, isRecording, layers, seaState, vesselProfileId, current, reefLevel } =
+      useAppStore.getState();
     if (mode !== "live") {
       if (driver.initialized) resetLiveDriverState(driver);
+      if (forceScratch.wasEnabled) {
+        forceScratch.wasEnabled = false;
+        forceChannel.clear();
+      }
       return;
     }
 
     const frame = scratchFrameRef.current;
-    if (!stepLiveDriver(driver, liveBuffer, delta, frame)) return;
-    if (driver.shouldResetTrail) telemetryChannel.reset();
-    if (!driver.shouldPublish) return;
+    const stepped = stepLiveDriver(driver, liveBuffer, delta, frame);
+    if (stepped) {
+      if (driver.shouldResetTrail) telemetryChannel.reset();
+      if (driver.shouldPublish) {
+        telemetryChannel.publishFrame(frame);
+        if (isRecording && recordingBuffer.isRecording()) {
+          recordingBuffer.recordFrame(frame);
+        }
+      }
+    }
 
-    telemetryChannel.publishFrame(frame);
-    if (isRecording && recordingBuffer.isRecording()) {
-      recordingBuffer.recordFrame(frame);
+    if (layers.forceVectors) {
+      if ((stepped && driver.shouldPublish) || !forceScratch.wasEnabled) {
+        const live = telemetryChannel.getLiveFrame();
+        copyTelemetryFrame(forceScratch.hull, live);
+        forceScratch.wind.trueWindSpeedMps = live.trueWindSpeedMps;
+        forceScratch.wind.trueWindDirRad = live.trueWindDirRad;
+        forceScratch.sheets.mainSailAngleRad = live.mainSailAngleRad;
+        forceScratch.sheets.jibSailAngleRad = live.jibSailAngleRad;
+        forceScratch.sheets.rudderAngleRad = live.rudderAngleRad;
+        forceScratch.hydroOptions.vessel = getVesselProfile(vesselProfileId);
+        forceScratch.hydroOptions.current = current;
+        forceScratch.hydroOptions.reefLevel = reefLevel;
+        computeForceBreakdownInto(
+          forceScratch.breakdown,
+          forceScratch.hull,
+          forceScratch.wind,
+          seaState,
+          forceScratch.sheets,
+          forceScratch.waves,
+          forceScratch.hydroOptions,
+        );
+        forceChannel.publishSnapshot(forceScratch.breakdown);
+        forceScratch.wasEnabled = true;
+      }
+    } else if (forceScratch.wasEnabled) {
+      forceScratch.wasEnabled = false;
+      forceChannel.clear();
     }
   }, DRIVER_PRIORITY);
 

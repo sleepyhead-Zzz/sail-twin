@@ -10,7 +10,6 @@ import {
   type SeaStateParams,
   type SeaStatePresetId,
   type VesselProfileId,
-  type WeatherPresetId,
   type WindParams,
 } from "@/contracts";
 import { deriveSeaStateFromWind, normalizeAngle2Pi } from "@/domain";
@@ -18,9 +17,8 @@ import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { formatBearingWithRef, formatSidedDeg, formatSpeedWithUnit } from "../format";
 import { resetSimulation } from "../recording";
 import { trainingController } from "../trainingController";
+import { GlossaryTerm } from "./GlossaryTerm";
 import { FOCUS_RING, SegmentedControl } from "./controls";
-
-const WEATHER_PRESET_IDS: readonly WeatherPresetId[] = ["midday", "golden", "squall", "dusk"];
 
 const MAX_RUDDER_DEG = 35;
 const MAX_MAIN_DEG = 80;
@@ -397,14 +395,18 @@ function RudderControl({ autopilotEngaged }: { autopilotEngaged: boolean }) {
   );
 }
 
-export function SimControlPanel() {
+export function SimControlPanel({
+  expanded: controlledExpanded,
+  onExpandedChange,
+}: {
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+} = {}) {
   const { t } = useTranslation();
   const mode = useAppStore((state) => state.mode);
   const activeMissionId = useAppStore((state) => state.activeMissionId);
   const vesselProfileId = useAppStore((state) => state.vesselProfileId);
   const setVesselProfileId = useAppStore((state) => state.setVesselProfileId);
-  const weatherPreset = useAppStore((state) => state.weatherPreset);
-  const setWeatherPreset = useAppStore((state) => state.setWeatherPreset);
   const speedUnit = useAppStore((state) => state.speedUnit);
   const magVarDeg = useAppStore((state) => state.magneticVariationDeg);
   const wind = useAppStore((state) => state.wind);
@@ -420,7 +422,12 @@ export function SimControlPanel() {
   const reefLevel = useAppStore((state) => state.reefLevel);
   const setReefLevel = useAppStore((state) => state.setReefLevel);
   const autopilot = useAppStore((state) => state.autopilot);
-  const [expanded, setExpanded] = useState(true);
+  const [internalExpanded, setInternalExpanded] = useState(true);
+  const expanded = controlledExpanded ?? internalExpanded;
+  const setExpanded = (next: boolean) => {
+    setInternalExpanded(next);
+    onExpandedChange?.(next);
+  };
 
   const activePreset = findActiveSeaPreset(wind, seaState);
   const windVariationActive =
@@ -444,7 +451,7 @@ export function SimControlPanel() {
     <aside
       data-testid="sim-control-panel"
       aria-label={t("sim.title")}
-      className="pointer-events-auto flex max-h-full w-72 flex-col rounded-xl border border-white/10 bg-slate-950/72 text-slate-100 shadow-2xl backdrop-blur-md"
+      className="glass-surface-2 pointer-events-auto flex max-h-full w-72 flex-col rounded-xl text-slate-100"
     >
       <button
         type="button"
@@ -498,30 +505,6 @@ export function SimControlPanel() {
                         {lengthLabel}
                       </span>
                       <span className="text-[10px] leading-tight opacity-85">{t(labelKey)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <div>
-              <div className="mb-1.5 text-xs text-slate-300">{t("weather.label")}</div>
-              <div role="group" aria-label={t("weather.label")} className="grid grid-cols-4 gap-1">
-                {WEATHER_PRESET_IDS.map((id) => {
-                  const active = weatherPreset === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      data-testid={`btn-sim-weather-${id}`}
-                      aria-pressed={active}
-                      onClick={() => setWeatherPreset(id)}
-                      className={`h-7 cursor-pointer rounded-lg px-1 text-[11px] font-medium transition-colors ${FOCUS_RING} ${
-                        active
-                          ? "bg-cyan-300/20 text-cyan-100 ring-1 ring-cyan-300/40 ring-inset"
-                          : "bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"
-                      }`}
-                    >
-                      {t(`weather.${id}`)}
                     </button>
                   );
                 })}
@@ -719,7 +702,11 @@ export function SimControlPanel() {
           <section className="space-y-2 border-t border-white/10 px-4 py-3">
             <div className="space-y-1.5">
               <div className="flex items-baseline justify-between">
-                <span className="text-xs text-slate-300">{t("sim.autopilot")}</span>
+                <span className="text-xs text-slate-300">
+                  <GlossaryTerm term="autopilot" align="right">
+                    {t("sim.autopilot")}
+                  </GlossaryTerm>
+                </span>
                 {autopilot.mode !== "off" && (
                   <AutopilotTargetReadout autopilot={autopilot} magVarDeg={magVarDeg} />
                 )}
@@ -761,7 +748,11 @@ export function SimControlPanel() {
 
           <section className="space-y-2 border-t border-white/10 px-4 py-3">
             <div className="space-y-1.5">
-              <span className="block text-xs text-slate-300">{t("sim.reefing")}</span>
+              <span className="block text-xs text-slate-300">
+                <GlossaryTerm term="reef" align="right">
+                  {t("sim.reefing")}
+                </GlossaryTerm>
+              </span>
               <SegmentedControl
                 label={t("sim.reefing")}
                 testIdPrefix="btn-reef"

@@ -300,7 +300,8 @@ describe("TelemetryHud VMG, wave marker and sea-state readout", () => {
     });
   });
 
-  it("renders CompassRose wave chevron, VMG arrow and wave/sea row", () => {
+  it("renders CompassRose wave chevron, VMG arrow and wave/sea row in Pro view", () => {
+    useAppStore.getState().setViewMode("pro");
     useAppStore.getState().setSeaState({
       waveHeightM: 2.3,
       wavePeriodSec: 6.8,
@@ -344,13 +345,17 @@ describe("TelemetryHud VMG, wave marker and sea-state readout", () => {
 });
 
 describe("ViewportControls and HudRoot header toggles", () => {
-  it("exposes cockpit camera preset button in ViewportControls", () => {
+  it("exposes cockpit and cinematic camera presets plus 3D AR layer toggles in ViewportControls", () => {
     useAppStore.getState().setCameraPreset("cockpit");
     const html = renderHtml(createElement(ViewportControls));
     expect(html).toContain('data-testid="btn-cam-chase"');
     expect(html).toContain('data-testid="btn-cam-stern"');
     expect(html).toContain('data-testid="btn-cam-cockpit"');
     expect(html).toContain('data-testid="btn-cam-overview"');
+    expect(html).toContain('data-testid="btn-cam-cinematic"');
+    expect(html).toContain('data-testid="btn-toggle-airflow"');
+    expect(html).toContain('data-testid="btn-toggle-force-vectors"');
+    expect(html).toContain('data-testid="btn-toggle-bow-arc"');
     expect(html).toMatch(/data-testid="btn-cam-cockpit"[^>]*aria-pressed="true"/);
   });
 
@@ -368,7 +373,7 @@ describe("ViewportControls and HudRoot header toggles", () => {
 
     await i18next.changeLanguage("zh-CN");
     const zhHtml = renderHtml(createElement(HudRoot));
-    expect(zhHtml).toContain('aria-label="静音海洋音效"');
+    expect(zhHtml).toContain('aria-label="静音海风浪声"');
   });
 
   it("renders non-blocking physics loading and error pills in simulation mode", async () => {
@@ -452,6 +457,7 @@ describe("TelemetryHud replay seaState, VMG DerivedBadge, and collision indicato
   }
 
   it("displays active dataset DatasetSeaState in replay mode instead of sim store seaState", () => {
+    useAppStore.getState().setViewMode("pro");
     useAppStore.getState().setSeaState({
       waveHeightM: 3.3,
       wavePeriodSec: 7.6,
@@ -492,6 +498,7 @@ describe("TelemetryHud replay seaState, VMG DerivedBadge, and collision indicato
   });
 
   it("uses default sea state for builtin replay track even when sim seaState was changed to storm", () => {
+    useAppStore.getState().setViewMode("pro");
     const builtin = createBuiltinTrackGenerator().generate();
     useAppStore.getState().setActiveDataset(builtin);
     useAppStore.getState().setSeaState({
@@ -508,7 +515,7 @@ describe("TelemetryHud replay seaState, VMG DerivedBadge, and collision indicato
     expect(html).not.toContain("3.30");
   });
 
-  it("renders DerivedBadge on VMG whenever any of vx, vz, or trueWindDirRad is derived in replay", () => {
+  it("renders DerivedBadge on VMG in Pro view and suppresses per-field derived spam in Showcase view", () => {
     const allMeasured = makeDataset({
       fieldProvenance: {
         ...createDefaultFieldProvenance("measured"),
@@ -516,6 +523,15 @@ describe("TelemetryHud replay seaState, VMG DerivedBadge, and collision indicato
       },
     });
     useAppStore.getState().setActiveDataset(allMeasured);
+
+    // Showcase (default) shows at most 1 compact summary badge and zero per-field derived badges.
+    const showcaseHtml = renderHtml(createElement(TelemetryHud));
+    expect(showcaseHtml).toContain('data-view-mode="showcase"');
+    expect(showcaseHtml).toContain('data-testid="hud-derived-summary"');
+    expect(showcaseHtml).not.toContain('data-testid="badge-derived-');
+
+    // Pro view reveals per-field VMG derived badge whenever vx, vz, or trueWindDirRad is derived.
+    useAppStore.getState().setViewMode("pro");
     expect(renderHtml(createElement(TelemetryHud))).not.toContain(
       'data-testid="badge-derived-vmg"',
     );

@@ -3,15 +3,23 @@ import { act, createRoot, extend } from "@react-three/fiber";
 import { Euler, Group, Mesh, Object3D, type WebGLRenderer } from "three";
 import {
   DEFAULT_COURSE_SPEC,
+  DEG_TO_RAD,
   MAX_RUDDER_RAD,
   createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type CollisionEvent,
   type Vec3,
 } from "@/contracts";
-import { getCoursePreset, getVesselProfile } from "@/domain";
+import {
+  computeOptimalVmgAngles,
+  computeTackTargetHeading,
+  getCoursePreset,
+  getVesselProfile,
+  shortestAngleDelta,
+} from "@/domain";
 import {
   collisionChannel,
+  forceChannel,
   multiVesselChannel,
   recordingBuffer,
   telemetryChannel,
@@ -33,6 +41,7 @@ afterEach(() => {
   useAppStore.setState(initialState, true);
   telemetryChannel.reset();
   collisionChannel.reset();
+  forceChannel.clear();
   multiVesselChannel.clearAll();
   recordingBuffer.clear();
 });
@@ -568,6 +577,70 @@ describe("simulation start and Rapier 3D world", () => {
     await rig.unmount();
     expect(multiVesselChannel.getActiveCount()).toBe(0);
   });
+
+  it("executes 1-click Tack across the wind axis, auto-releases maneuverAssist, and publishes real forces to forceChannel", async () => {
+    const vessel = getVesselProfile("racer-11m");
+    const windDirRad = 0; // Wind blowing from due North
+    const windSpeedMps = 8;
+    const optimal = computeOptimalVmgAngles(vessel, windSpeedMps);
+    const startHeading = 315 * DEG_TO_RAD; // Close-hauled on starboard tack (wind 45° to starboard)
+    const targetHeading = computeTackTargetHeading(startHeading, windDirRad, optimal.upwindTwaRad);
+    // Target must lie on the opposite (port) tack (> 0° east of wind).
+    expect(shortestAngleDelta(windDirRad, targetHeading)).toBeGreaterThan(25 * DEG_TO_RAD);
+
+    const tackStart = createNeutralTelemetryFrame({
+      timestampSec: 0,
+      x: 0,
+      y: 0,
+      z: 0,
+      headingRad: startHeading,
+      vx: Math.sin(startHeading) * 4.5,
+      vy: 0,
+      vz: -Math.cos(startHeading) * 4.5,
+      trueWindSpeedMps: windSpeedMps,
+      trueWindDirRad: windDirRad,
+    });
+    telemetryChannel.publishFrame(tackStart);
+    useAppStore.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
+    useAppStore.getState().setLayers({ forceVectors: true });
+    useAppStore.getState().enterSimulation({
+      mode: "simulation",
+      handoffPose: tackStart,
+      wind: { trueWindSpeedMps: windSpeedMps, trueWindDirRad: windDirRad },
+    });
+    useAppStore.getState().triggerManeuverAssist("tack", targetHeading, 0);
+
+    const rig = await mountRig();
+    await rig.load();
+
+    let sawActiveForce = false;
+    let releasedStep = -1;
+    // Step up to 20s of simulation time (timeout safety is 18s, normal convergence ~6-12s).
+    for (let step = 1; step <= 1200; step++) {
+      await rig.advance(step / 60);
+      if (forceChannel.live.active) {
+        const driveMag = Math.hypot(
+          forceChannel.live.sailDriveWorld.x,
+          forceChannel.live.sailDriveWorld.z,
+        );
+        if (driveMag > 50) sawActiveForce = true;
+      }
+      if (useAppStore.getState().maneuverAssist === null) {
+        releasedStep = step;
+        break;
+      }
+    }
+
+    expect(sawActiveForce).toBe(true);
+    expect(releasedStep).toBeGreaterThan(0);
+    expect(useAppStore.getState().maneuverAssist).toBeNull();
+    // Boat crossed the wind axis onto the opposite tack (east of North).
+    const finalHeading = telemetryChannel.getLiveFrame().headingRad;
+    expect(shortestAngleDelta(windDirRad, finalHeading)).toBeGreaterThan(15 * DEG_TO_RAD);
+    expect(Math.abs(shortestAngleDelta(finalHeading, targetHeading))).toBeLessThan(20 * DEG_TO_RAD);
+
+    await rig.unmount();
+  });
 });
 
 describe("keyboard helm", () => {
@@ -698,6 +771,17 @@ describe("keyboard helm", () => {
       const button = new FakeElement("BUTTON");
       expect(press(" ", {}, button).preventDefault).not.toHaveBeenCalled();
       expect(useAppStore.getState().autopilot.mode).toBe("heading");
+    });
+
+    it("immediately clears active maneuverAssist when the user sends a manual helm key", () => {
+      useAppStore.getState().triggerManeuverAssist("tack", Math.PI / 4, 0);
+      telemetryChannel.publishFrame(createNeutralTelemetryFrame({ rudderAngleRad: 0.2 }));
+      expect(useAppStore.getState().maneuverAssist).not.toBeNull();
+
+      const res = press("a");
+      expect(res.preventDefault).toHaveBeenCalledOnce();
+      expect(useAppStore.getState().maneuverAssist).toBeNull();
+      expect(res.rudderAngleRad).toBeCloseTo(0.2 - Math.PI / 72, 10);
     });
   });
 });

@@ -1,26 +1,29 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createDemoComparisonTrack } from "@/adapters";
-import type { WeatherPresetId } from "@/contracts";
+import type { ViewMode, WeatherPresetId } from "@/contracts";
 import { computePointPolarMetrics, getVesselProfile } from "@/domain";
 import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { CourseEditorModal } from "./components/CourseEditorModal";
 import { ImportModal } from "./components/ImportModal";
 import { LiveBar } from "./components/LiveBar";
 import { LiveConnectModal, liveStatusDotClass } from "./components/LiveConnectModal";
+import { LiveStoryBanner } from "./components/LiveStoryBanner";
 import { DatasetSourceBadge, ModeSwitchBar } from "./components/ModeSwitchBar";
 import { RecordBar } from "./components/RecordBar";
 import { ScorecardModal } from "./components/ScorecardModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { ShortcutHelpModal } from "./components/ShortcutHelpModal";
+import { ShowcaseTourOverlay } from "./components/ShowcaseTourOverlay";
 import { SimControlPanel } from "./components/SimControlPanel";
 import { TacticalChart2D } from "./components/TacticalChart2D";
+import { TactileHelmBar } from "./components/TactileHelmBar";
 import { TelemetryHud, formatPolarEfficiency } from "./components/TelemetryHud";
 import { TimelineBar } from "./components/TimelineBar";
 import { TrainingMissionPanel } from "./components/TrainingMissionPanel";
 import { VoyageChartsDrawer } from "./components/VoyageChartsDrawer";
 import { VoyageLibraryDrawer } from "./components/VoyageLibraryDrawer";
-import { FOCUS_RING, ViewportControls } from "./components/controls";
+import { FOCUS_RING, SegmentedControl, ViewportControls } from "./components/controls";
 import { formatBearingWithRef, formatSpeedWithUnit } from "./format";
 import { useBootstrapBuiltinTrack } from "./hooks/useBootstrapBuiltinTrack";
 import { useVoyageLibrary } from "./hooks/useVoyageLibrary";
@@ -33,13 +36,15 @@ import {
   savePersistedSettings,
   snapshotStoreSettings,
 } from "./settingsPersistence";
+import { showcaseTourController } from "./showcaseTour";
 import { trainingController } from "./trainingController";
 
-const HEADER_BUTTON_BASE = `pointer-events-auto h-7 cursor-pointer rounded-lg border bg-slate-950/72 text-xs font-medium whitespace-nowrap backdrop-blur-md transition-colors hover:text-white ${FOCUS_RING}`;
-const HEADER_BUTTON = `${HEADER_BUTTON_BASE} border-white/10 px-2.5 text-slate-200`;
-const HEADER_BUTTON_ACTIVE = `${HEADER_BUTTON_BASE} border-cyan-300/40 bg-cyan-400/15 px-2.5 text-cyan-100`;
+const HEADER_BUTTON_BASE = `pointer-events-auto h-7 shrink-0 cursor-pointer rounded-lg border bg-white/[0.04] text-xs font-medium whitespace-nowrap transition-colors hover:text-white ${FOCUS_RING}`;
+const HEADER_BUTTON = `${HEADER_BUTTON_BASE} border-white/10 px-2.5 text-slate-200 hover:bg-white/10`;
+const HEADER_BUTTON_ACTIVE = `${HEADER_BUTTON_BASE} border-cyan-300/45 bg-cyan-400/18 px-2.5 text-cyan-100`;
 
 const WEATHER_PRESETS: readonly WeatherPresetId[] = ["midday", "golden", "squall", "dusk"];
+const VIEW_MODES: readonly ViewMode[] = ["showcase", "pro"];
 
 export type DemoPackId = "regatta" | "live" | "simulation";
 
@@ -114,9 +119,23 @@ export function launchDemoPack(pack: DemoPackId): void {
   trainingController.startMission("windward-leeward", { useCoachGhost: true });
 }
 
-function DemoPacksMenu() {
+/** Zone 3: Prominent Cyan-Gold 30s Auto Showcase CTA + attached Demo Packs chevron dropdown. */
+function ShowcaseAndDemoMenu() {
   const { t } = useTranslation();
+  const tourActive = useAppStore((state) => state.showcaseTourActive);
   const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
 
   const items: readonly {
     readonly id: DemoPackId;
@@ -129,22 +148,59 @@ function DemoPacksMenu() {
   ];
 
   return (
-    <div className="pointer-events-auto relative">
+    <div ref={menuRef} className="pointer-events-auto relative flex shrink-0 items-center">
+      <button
+        type="button"
+        data-testid="btn-showcase-tour"
+        aria-pressed={tourActive}
+        onClick={() => {
+          setOpen(false);
+          if (tourActive) showcaseTourController.stop();
+          else showcaseTourController.start();
+        }}
+        className={`flex h-7 cursor-pointer items-center gap-1.5 rounded-l-lg border border-r-0 px-2.5 text-xs font-semibold whitespace-nowrap transition-all ${FOCUS_RING} ${
+          tourActive
+            ? "border-amber-300/70 bg-gradient-to-r from-cyan-400/35 to-amber-400/35 text-amber-100 shadow-[0_0_16px_rgba(34,211,238,0.35)]"
+            : "border-cyan-300/45 bg-gradient-to-r from-cyan-400/20 via-sky-400/18 to-amber-400/22 text-cyan-50 hover:border-amber-300/60 hover:from-cyan-400/30 hover:to-amber-400/30"
+        }`}
+      >
+        <svg viewBox="0 0 16 16" className="size-3.5 shrink-0 fill-amber-300" aria-hidden="true">
+          <path d="M8 1.2 9.6 5.6 14 7.2 9.6 8.8 8 13.2 6.4 8.8 2 7.2 6.4 5.6Z" />
+          <circle cx="12.8" cy="3.2" r="1.1" />
+        </svg>
+        <span>{t("header.showcaseTour")}</span>
+      </button>
+
       <button
         type="button"
         data-testid="btn-demo-packs"
+        aria-label={t("header.demoPacksMenu")}
         aria-expanded={open}
+        title={t("header.demoPacksMenu")}
         onClick={() => setOpen((v) => !v)}
-        className={open ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+        className={`grid h-7 w-6 cursor-pointer place-items-center rounded-r-lg border border-cyan-300/45 bg-amber-400/15 text-amber-200 transition-colors hover:bg-amber-400/25 hover:text-white ${FOCUS_RING}`}
       >
-        {t("header.demoPacks")}
+        <svg
+          viewBox="0 0 16 16"
+          className={`size-3 fill-none stroke-current transition-transform ${open ? "rotate-180" : ""}`}
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M4.5 6.5 8 10l3.5-3.5" />
+        </svg>
       </button>
+
       {open && (
         <div
           role="menu"
           data-testid="demo-packs-menu"
-          className="absolute top-9 left-0 z-30 w-72 rounded-xl border border-white/10 bg-slate-950/92 p-1.5 shadow-2xl backdrop-blur-xl"
+          className="glass-surface-3 animate-panel-in absolute top-9 left-0 z-40 w-72 rounded-xl p-1.5"
         >
+          <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wide text-slate-400">
+            {t("header.demoPacksMenu")}
+          </div>
           {items.map(({ id, titleKey, descKey }) => (
             <button
               key={id}
@@ -152,6 +208,7 @@ function DemoPacksMenu() {
               role="menuitem"
               data-testid={`btn-demo-${id}`}
               onClick={() => {
+                showcaseTourController.stop();
                 launchDemoPack(id);
                 setOpen(false);
               }}
@@ -167,24 +224,77 @@ function DemoPacksMenu() {
   );
 }
 
+function WeatherGlyph({ preset }: { preset: WeatherPresetId }) {
+  if (preset === "dusk") {
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        className="size-3.5 shrink-0 fill-current text-indigo-300"
+        aria-hidden="true"
+      >
+        <path d="M11.6 10.6A5.2 5.2 0 0 1 5.4 4.4a5.3 5.3 0 1 0 6.2 6.2Z" />
+      </svg>
+    );
+  }
+  if (preset === "squall") {
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        className="size-3.5 shrink-0 fill-none stroke-sky-300"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        aria-hidden="true"
+      >
+        <path d="M4 10h8a2.5 2.5 0 0 0 .3-5 3.6 3.6 0 0 0-7-.6A2.3 2.3 0 0 0 4 10Z" />
+        <path d="M6 12.2 5.2 14M9.5 12.2 8.7 14" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className={`size-3.5 shrink-0 fill-none stroke-current ${preset === "golden" ? "text-amber-300" : "text-sky-200"}`}
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <circle cx="8" cy="8" r="3" />
+      <path d="M8 2v1.4M8 12.6V14M2 8h1.4M12.6 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1" />
+    </svg>
+  );
+}
+
 function WeatherQuickSelect() {
   const { t } = useTranslation();
   const weatherPreset = useAppStore((state) => state.weatherPreset);
   const setWeatherPreset = useAppStore((state) => state.setWeatherPreset);
   return (
-    <select
-      data-testid="header-weather-select"
-      aria-label={t("header.weather")}
-      value={weatherPreset}
-      onChange={(event) => setWeatherPreset(event.currentTarget.value as WeatherPresetId)}
-      className={`${HEADER_BUTTON} cursor-pointer px-2`}
-    >
-      {WEATHER_PRESETS.map((id) => (
-        <option key={id} value={id} className="bg-slate-900 text-slate-100">
-          {t(`weather.${id}`)}
-        </option>
-      ))}
-    </select>
+    <div className="pointer-events-auto relative inline-flex h-7 shrink-0 items-center rounded-lg border border-white/10 bg-white/[0.04] pl-2 transition-colors hover:border-white/20">
+      <WeatherGlyph preset={weatherPreset} />
+      <select
+        data-testid="header-weather-select"
+        aria-label={t("header.weather")}
+        value={weatherPreset}
+        onChange={(event) => setWeatherPreset(event.currentTarget.value as WeatherPresetId)}
+        className={`h-full cursor-pointer appearance-none rounded-lg bg-transparent pr-5 pl-1.5 text-xs font-medium text-slate-200 ${FOCUS_RING}`}
+      >
+        {WEATHER_PRESETS.map((id) => (
+          <option key={id} value={id} className="bg-slate-900 text-slate-100">
+            {t(`weather.${id}`)}
+          </option>
+        ))}
+      </select>
+      <svg
+        viewBox="0 0 16 16"
+        className="pointer-events-none absolute right-1.5 size-3 fill-none stroke-slate-400"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M4.5 6.5 8 10l3.5-3.5" />
+      </svg>
+    </div>
   );
 }
 
@@ -193,6 +303,7 @@ function AudioToggle() {
   const audioEnabled = useAppStore((state) => state.audioEnabled);
   const audioStatus = useAppStore((state) => state.audioStatus);
   const setAudioEnabled = useAppStore((state) => state.setAudioEnabled);
+  const dismissAudioPrompt = useAppStore((state) => state.dismissAudioPrompt);
   const blocked = audioStatus === "blocked";
   const unsupported = audioStatus === "unsupported";
   const label = blocked
@@ -208,13 +319,16 @@ function AudioToggle() {
       aria-pressed={audioEnabled && !blocked && !unsupported}
       aria-label={label}
       title={label}
-      onClick={() => setAudioEnabled(!audioEnabled)}
+      onClick={() => {
+        setAudioEnabled(!audioEnabled);
+        dismissAudioPrompt();
+      }}
       className={`${HEADER_BUTTON_BASE} relative inline-flex items-center justify-center px-2 ${
         blocked || unsupported
           ? "border-amber-400/50 text-amber-200"
           : audioEnabled
-            ? "border-cyan-300/40 text-cyan-200"
-            : "border-white/10 text-slate-400"
+            ? "border-cyan-300/45 bg-cyan-400/15 text-cyan-200"
+            : "border-white/10 text-slate-400 hover:bg-white/10"
       }`}
     >
       <svg
@@ -248,20 +362,221 @@ function AudioToggle() {
   );
 }
 
-function LocaleToggle() {
+function MoreMenu({ onOpenImport }: { onOpenImport: () => void }) {
   const { t, i18n } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const tacticalChartOpen = useAppStore((state) => state.tacticalChartOpen);
+  const setTacticalChartOpen = useAppStore((state) => state.setTacticalChartOpen);
+  const setPresentationMode = useAppStore((state) => state.setPresentationMode);
+  const shortcutHelpOpen = useAppStore((state) => state.shortcutHelpOpen);
+  const setShortcutHelpOpen = useAppStore((state) => state.setShortcutHelpOpen);
+  const settingsModalOpen = useAppStore((state) => state.settingsModalOpen);
+  const setSettingsModalOpen = useAppStore((state) => state.setSettingsModalOpen);
+  const mode = useAppStore((state) => state.mode);
   const chinese = i18n.language === "zh-CN";
-  const inkOf = (active: boolean) => (active ? "text-slate-50" : "text-slate-400");
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
+
+  const itemClass = `flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white ${FOCUS_RING}`;
+
   return (
-    <button
-      type="button"
-      data-testid="btn-toggle-locale"
-      aria-label={t("header.switchLanguage")}
-      onClick={() => setAppLocale(chinese ? "en" : "zh-CN")}
-      className={HEADER_BUTTON}
+    <div ref={menuRef} className="pointer-events-auto relative shrink-0">
+      <button
+        type="button"
+        data-testid="btn-header-more"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={`${open ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON} inline-flex items-center gap-1`}
+      >
+        <span>{t("header.more")}</span>
+        <svg
+          viewBox="0 0 16 16"
+          className={`size-3 fill-none stroke-current transition-transform ${open ? "rotate-180" : ""}`}
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M4.5 6.5 8 10l3.5-3.5" />
+        </svg>
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          data-testid="header-more-menu"
+          className="glass-surface-3 animate-panel-in absolute top-9 right-0 z-40 w-56 space-y-0.5 rounded-xl p-1.5"
+        >
+          {mode === "replay" && (
+            <div className="mb-1 border-b border-white/10 pb-1.5">
+              <DatasetSourceBadge />
+            </div>
+          )}
+
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="btn-open-import"
+            onClick={() => {
+              onOpenImport();
+              setOpen(false);
+            }}
+            className={itemClass}
+          >
+            <span>{t("header.import")}</span>
+            <span className="font-mono text-[10px] text-slate-400">CSV / GPX</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="btn-toggle-chart"
+            aria-pressed={tacticalChartOpen}
+            onClick={() => {
+              setTacticalChartOpen(!tacticalChartOpen);
+              setOpen(false);
+            }}
+            className={itemClass}
+          >
+            <span>{t("header.chart")}</span>
+            <span
+              className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                tacticalChartOpen ? "bg-cyan-400/20 text-cyan-200" : "bg-white/5 text-slate-400"
+              }`}
+            >
+              T
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="btn-toggle-presentation"
+            onClick={() => {
+              setPresentationMode(true);
+              setOpen(false);
+            }}
+            className={itemClass}
+          >
+            <span>{t("header.presentation")}</span>
+            <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+              {t("header.presentationShort")}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="btn-open-shortcuts"
+            onClick={() => {
+              setShortcutHelpOpen(!shortcutHelpOpen);
+              setOpen(false);
+            }}
+            className={itemClass}
+          >
+            <span>{t("header.shortcuts")}</span>
+            <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+              ?
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="btn-open-settings"
+            onClick={() => {
+              setSettingsModalOpen(!settingsModalOpen);
+              setOpen(false);
+            }}
+            className={itemClass}
+          >
+            <span>{t("header.settings")}</span>
+          </button>
+
+          <div className="my-1 border-t border-white/10" />
+
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="btn-toggle-locale"
+            aria-label={t("header.switchLanguage")}
+            onClick={() => {
+              setAppLocale(chinese ? "en" : "zh-CN");
+              setOpen(false);
+            }}
+            className={itemClass}
+          >
+            <span>{t("settings.language")}</span>
+            <span className="font-mono text-[11px]">
+              <span className={chinese ? "text-cyan-200" : "text-slate-400"}>中</span> /{" "}
+              <span className={!chinese ? "text-cyan-200" : "text-slate-400"}>EN</span>
+            </span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AudioUnlockInvite() {
+  const { t } = useTranslation();
+  const audioEnabled = useAppStore((state) => state.audioEnabled);
+  const audioStatus = useAppStore((state) => state.audioStatus);
+  const audioPromptDismissed = useAppStore((state) => state.audioPromptDismissed);
+  const setAudioEnabled = useAppStore((state) => state.setAudioEnabled);
+  const dismissAudioPrompt = useAppStore((state) => state.dismissAudioPrompt);
+
+  if (audioEnabled || audioPromptDismissed || audioStatus === "unsupported") return null;
+
+  return (
+    <div
+      data-testid="audio-unlock-invite"
+      className="glass-surface-2 animate-panel-in pointer-events-auto inline-flex items-center gap-1.5 rounded-full py-1 pr-1.5 pl-2.5 text-xs text-slate-100"
     >
-      <span className={inkOf(chinese)}>中</span> / <span className={inkOf(!chinese)}>EN</span>
-    </button>
+      <button
+        type="button"
+        data-testid="btn-audio-unlock-invite"
+        onClick={() => {
+          setAudioEnabled(true);
+          dismissAudioPrompt();
+        }}
+        className={`inline-flex cursor-pointer items-center gap-1.5 font-medium text-cyan-100 transition-colors hover:text-white ${FOCUS_RING}`}
+      >
+        <svg
+          viewBox="0 0 16 16"
+          className="size-3.5 shrink-0 fill-none stroke-cyan-300"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M2.5 6h2.75L8.5 3.25v9.5L5.25 10H2.5z" />
+          <path d="M10.75 5.75a3.2 3.2 0 0 1 0 4.5" />
+          <path d="M12.75 3.75a6 6 0 0 1 0 8.5" />
+        </svg>
+        <span>{t("header.audioInvite")}</span>
+      </button>
+      <button
+        type="button"
+        data-testid="btn-dismiss-audio-invite"
+        aria-label={t("header.audioInviteDismiss")}
+        onClick={dismissAudioPrompt}
+        className={`grid size-5 cursor-pointer place-items-center rounded-full text-slate-400 transition-colors hover:bg-white/10 hover:text-white ${FOCUS_RING}`}
+      >
+        ×
+      </button>
+    </div>
   );
 }
 
@@ -370,8 +685,14 @@ function PresentationOverlay() {
   );
 }
 
-/** Bottom bar for Training mode: viewport controls & mission status without RecordBar stop/start. */
-function TrainingBottomBar() {
+/** Bottom bar for Training mode: Tactile Helm + viewport controls & mission status (NEVER RecordBar!). */
+function TrainingBottomBar({
+  simPanelOpen,
+  onToggleSimPanel,
+}: {
+  simPanelOpen: boolean;
+  onToggleSimPanel: () => void;
+}) {
   const { t } = useTranslation();
   const activeMissionId = useAppStore((state) => state.activeMissionId);
   const isRecording = useAppStore((state) => state.isRecording);
@@ -380,22 +701,27 @@ function TrainingBottomBar() {
       role="region"
       aria-label={t("training.hallTitle")}
       data-testid="training-bottom-bar"
-      className="pointer-events-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-white/10 bg-slate-950/72 px-4 py-2.5 text-slate-100 shadow-2xl backdrop-blur-md"
+      className="glass-surface-2 pointer-events-auto w-full max-w-4xl space-y-2 rounded-2xl px-3.5 py-2.5 text-slate-100"
     >
-      <div className="flex min-w-0 items-center gap-2 text-xs text-slate-300">
-        {activeMissionId !== null && (
-          <span
-            aria-hidden="true"
-            className={`size-2 shrink-0 rounded-full ${isRecording ? "bg-cyan-300" : "bg-emerald-400"}`}
-          />
-        )}
-        <span className="truncate font-medium text-slate-200">
-          {activeMissionId !== null
-            ? t(`training.mission.${activeMissionId}`)
-            : t("training.previewBanner")}
-        </span>
+      <TactileHelmBar simPanelOpen={simPanelOpen} onToggleSimPanel={onToggleSimPanel} />
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-white/10 pt-2">
+        <div className="flex min-w-0 items-center gap-2 text-xs text-slate-300">
+          {activeMissionId !== null && (
+            <span
+              aria-hidden="true"
+              className={`size-2 shrink-0 rounded-full ${isRecording ? "bg-cyan-300" : "bg-emerald-400"}`}
+            />
+          )}
+          <span className="truncate font-medium text-slate-200">
+            {activeMissionId !== null
+              ? t(`training.mission.${activeMissionId}`)
+              : t("training.previewBanner")}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <ViewportControls />
+        </div>
       </div>
-      <ViewportControls />
     </div>
   );
 }
@@ -427,8 +753,9 @@ export function HudRoot() {
   const [liveModalOpen, setLiveModalOpen] = useState(false);
 
   const mode = useAppStore((state) => state.mode);
+  const viewMode = useAppStore((state) => state.viewMode);
+  const setViewMode = useAppStore((state) => state.setViewMode);
   const presentationMode = useAppStore((state) => state.presentationMode);
-  const setPresentationMode = useAppStore((state) => state.setPresentationMode);
   const simulating = mode === "simulation" || mode === "training";
   const hudVisible = useAppStore((state) => state.layers.hud);
   const setLayers = useAppStore((state) => state.setLayers);
@@ -438,17 +765,27 @@ export function HudRoot() {
   const setVoyageLibraryOpen = useAppStore((state) => state.setVoyageLibraryOpen);
   const analyticsDrawerOpen = useAppStore((state) => state.analyticsDrawerOpen);
   const setAnalyticsDrawerOpen = useAppStore((state) => state.setAnalyticsDrawerOpen);
-  const tacticalChartOpen = useAppStore((state) => state.tacticalChartOpen);
-  const setTacticalChartOpen = useAppStore((state) => state.setTacticalChartOpen);
   const courseEditorOpen = useAppStore((state) => state.courseEditorOpen);
   const setCourseEditorOpen = useAppStore((state) => state.setCourseEditorOpen);
   const scorecardModalOpen = useAppStore((state) => state.scorecardModalOpen);
   const trainingPanelOpen = useAppStore((state) => state.trainingPanelOpen);
   const setTrainingPanelOpen = useAppStore((state) => state.setTrainingPanelOpen);
   const settingsModalOpen = useAppStore((state) => state.settingsModalOpen);
-  const setSettingsModalOpen = useAppStore((state) => state.setSettingsModalOpen);
   const shortcutHelpOpen = useAppStore((state) => state.shortcutHelpOpen);
-  const setShortcutHelpOpen = useAppStore((state) => state.setShortcutHelpOpen);
+
+  // In Showcase mode, SimControlPanel defaults to collapsed so 3D + 2D Chart + Tactile Helm breathe.
+  // Storing an optional override keyed to viewMode avoids effect-driven setState cascades.
+  const [simPanelOverride, setSimPanelOverride] = useState<{
+    readonly forViewMode: ViewMode;
+    readonly open: boolean;
+  } | null>(null);
+  const simPanelOpen =
+    simPanelOverride !== null && simPanelOverride.forViewMode === viewMode
+      ? simPanelOverride.open
+      : viewMode === "pro";
+  const setSimPanelOpen = (next: boolean) =>
+    setSimPanelOverride({ forViewMode: viewMode, open: next });
+  const toggleSimPanelOpen = () => setSimPanelOpen(!simPanelOpen);
 
   if (presentationMode) {
     return (
@@ -461,145 +798,184 @@ export function HudRoot() {
   }
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col gap-3 p-4">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-semibold tracking-wide text-slate-100 text-shadow-md">
+    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col gap-2.5 p-3">
+      {/* Single-row zero-wrap 6-zone broadcast header (h-12 = 48px <= 56px at 1280px–2560px) */}
+      <header
+        data-testid="workbench-header"
+        className="glass-surface-1 pointer-events-auto flex h-12 shrink-0 flex-nowrap items-center justify-between gap-2 rounded-xl px-2.5"
+      >
+        {/* Zone 1 + Zone 2: Brand & 4-Mode Segmented Control */}
+        <div className="flex shrink-0 items-center gap-2.5">
+          <span className="text-sm font-bold tracking-wider whitespace-nowrap text-slate-50">
             VELA-SIM
           </span>
-          <DemoPacksMenu />
-          <WeatherQuickSelect />
+          <ModeSwitchBar />
         </div>
 
-        <ModeSwitchBar />
+        {/* Zone 3: Primary Cyan-Gold 30s Auto Showcase CTA + Demo Packs dropdown */}
+        <ShowcaseAndDemoMenu />
 
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
-          <DatasetSourceBadge />
-          <button
-            type="button"
-            data-testid="btn-open-missions"
-            aria-pressed={trainingPanelOpen}
-            onClick={() => setTrainingPanelOpen(!trainingPanelOpen)}
-            className={trainingPanelOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
-          >
-            {t("header.missions")}
-          </button>
-          <button
-            type="button"
-            data-testid="btn-open-courses"
-            aria-pressed={courseEditorOpen}
-            onClick={() => setCourseEditorOpen(!courseEditorOpen)}
-            className={courseEditorOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
-          >
-            {t("header.courses")}
-          </button>
-          <button
-            type="button"
-            data-testid="btn-toggle-voyages"
-            aria-pressed={voyageLibraryOpen}
-            onClick={() => setVoyageLibraryOpen(!voyageLibraryOpen)}
-            className={voyageLibraryOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
-          >
-            {t("header.voyages")}
-            {voyageCount > 0 && (
-              <span className="ml-1 font-mono text-[10px] opacity-75">{voyageCount}</span>
-            )}
-          </button>
-          <button
-            type="button"
-            data-testid="btn-toggle-analytics"
-            aria-pressed={analyticsDrawerOpen}
-            onClick={() => setAnalyticsDrawerOpen(!analyticsDrawerOpen)}
-            className={analyticsDrawerOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
-          >
-            {t("header.analytics")}
-          </button>
-          <button
-            type="button"
-            data-testid="btn-toggle-chart"
-            aria-pressed={tacticalChartOpen}
-            onClick={() => setTacticalChartOpen(!tacticalChartOpen)}
-            className={tacticalChartOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
-          >
-            {t("header.chart")}
-          </button>
-          <button
-            type="button"
-            data-testid="btn-open-import"
-            onClick={() => setImporting(true)}
-            className={HEADER_BUTTON}
-          >
-            {t("header.import")}
-          </button>
-          <button
-            type="button"
-            data-testid="btn-open-live-connect"
-            onClick={() => setLiveModalOpen(true)}
-            className={`${liveStatus !== "disconnected" ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON} inline-flex items-center gap-1.5`}
-          >
-            <span className={`size-1.5 rounded-full ${liveStatusDotClass(liveStatus)}`} />
-            {t("header.live")}
-          </button>
-          <button
-            type="button"
-            data-testid="btn-toggle-presentation"
-            aria-label={t("header.presentation")}
-            title={t("header.presentation")}
-            onClick={() => setPresentationMode(true)}
-            className={`${HEADER_BUTTON_BASE} border-white/10 px-2 text-slate-300`}
-          >
-            P
-          </button>
-          <button
-            type="button"
-            data-testid="btn-open-shortcuts"
-            aria-label={t("header.shortcuts")}
-            title={t("header.shortcuts")}
-            onClick={() => setShortcutHelpOpen(!shortcutHelpOpen)}
-            className={`${shortcutHelpOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON} px-2 font-mono`}
-          >
-            ?
-          </button>
-          <button
-            type="button"
-            data-testid="btn-open-settings"
-            aria-label={t("header.settings")}
-            title={t("header.settings")}
-            onClick={() => setSettingsModalOpen(!settingsModalOpen)}
-            className={settingsModalOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
-          >
-            {t("header.settings")}
-          </button>
+        {/* Zone 4 + Zone 5 + Zone 6: View Toggle, Context Pills (max 2), Utility Cluster */}
+        <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+          <div className="shrink-0 rounded-lg border border-white/10 bg-white/[0.04] p-0.5">
+            <SegmentedControl
+              label={t("header.viewMode")}
+              testIdPrefix="btn-view"
+              options={VIEW_MODES.map((value) => ({
+                value,
+                label: t(value === "showcase" ? "header.viewShowcase" : "header.viewPro"),
+              }))}
+              value={viewMode}
+              onChange={setViewMode}
+              compact
+            />
+          </div>
+
+          <div className="mx-0.5 hidden h-4 w-px shrink-0 bg-white/10 xl:block" />
+
+          {/* Zone 5: Strictly context-aware pills (max 2 per mode) */}
+          {mode === "replay" && (
+            <>
+              <button
+                type="button"
+                data-testid="btn-toggle-voyages"
+                aria-pressed={voyageLibraryOpen}
+                onClick={() => setVoyageLibraryOpen(!voyageLibraryOpen)}
+                className={voyageLibraryOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+              >
+                {t("header.voyages")}
+                {voyageCount > 0 && (
+                  <span className="ml-1 font-mono text-[10px] opacity-75">{voyageCount}</span>
+                )}
+              </button>
+              <button
+                type="button"
+                data-testid="btn-toggle-analytics"
+                aria-pressed={analyticsDrawerOpen}
+                onClick={() => setAnalyticsDrawerOpen(!analyticsDrawerOpen)}
+                className={analyticsDrawerOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+              >
+                {t("header.analytics")}
+              </button>
+            </>
+          )}
+
+          {mode === "simulation" && (
+            <>
+              <button
+                type="button"
+                data-testid="btn-open-courses"
+                aria-pressed={courseEditorOpen}
+                onClick={() => setCourseEditorOpen(!courseEditorOpen)}
+                className={courseEditorOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+              >
+                {t("header.courses")}
+              </button>
+              <button
+                type="button"
+                data-testid="btn-toggle-physics-lab"
+                aria-pressed={simPanelOpen}
+                onClick={toggleSimPanelOpen}
+                className={simPanelOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+              >
+                {t("header.physicsLab")}
+              </button>
+            </>
+          )}
+
+          {mode === "training" && (
+            <>
+              <button
+                type="button"
+                data-testid="btn-open-missions"
+                aria-pressed={trainingPanelOpen}
+                onClick={() => setTrainingPanelOpen(!trainingPanelOpen)}
+                className={trainingPanelOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+              >
+                {t("header.missions")}
+              </button>
+              <button
+                type="button"
+                data-testid="btn-open-courses"
+                aria-pressed={courseEditorOpen}
+                onClick={() => setCourseEditorOpen(!courseEditorOpen)}
+                className={courseEditorOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+              >
+                {t("header.courses")}
+              </button>
+            </>
+          )}
+
+          {mode === "live" && (
+            <>
+              <button
+                type="button"
+                data-testid="btn-open-live-connect"
+                onClick={() => setLiveModalOpen(true)}
+                className={`${liveStatus !== "disconnected" ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON} inline-flex items-center gap-1.5`}
+              >
+                <span className={`size-1.5 rounded-full ${liveStatusDotClass(liveStatus)}`} />
+                {t("header.liveConnect")}
+              </button>
+              <button
+                type="button"
+                data-testid="btn-toggle-voyages"
+                aria-pressed={voyageLibraryOpen}
+                onClick={() => setVoyageLibraryOpen(!voyageLibraryOpen)}
+                className={voyageLibraryOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+              >
+                {t("header.voyages")}
+              </button>
+            </>
+          )}
+
+          <div className="mx-0.5 hidden h-4 w-px shrink-0 bg-white/10 xl:block" />
+
+          {/* Zone 6: Utility cluster (Weather, Audio, More ▾) */}
+          <WeatherQuickSelect />
           <AudioToggle />
-          <LocaleToggle />
+          <MoreMenu onOpenImport={() => setImporting(true)} />
         </div>
       </header>
 
+      {/* Main 3D Stage Overlay */}
       <div className="relative min-h-0 flex-1">
         <div className="pointer-events-none absolute top-0 left-1/2 z-10 flex max-h-full -translate-x-1/2 flex-col items-center gap-2">
           {simulating && <PhysicsEngineStatusPill />}
           <TrainingMissionPanel />
         </div>
 
-        <div className="absolute top-0 left-0 flex max-h-full gap-3">
-          <TelemetryHud />
-          {voyageLibraryOpen && <VoyageLibraryDrawer persistent={libraryStatus.persistent} />}
+        {/* ZERO-Overlap Left Column: TelemetryHud + VoyageLibraryDrawer (scrollable) + AudioUnlockInvite (shrink-0) */}
+        <div
+          data-testid="hud-left-column"
+          className="pointer-events-none absolute top-0 bottom-0 left-0 flex max-h-full flex-col items-start justify-between gap-2"
+        >
+          <div className="flex min-h-0 flex-1 items-start gap-3 overflow-hidden">
+            {hudVisible ? (
+              <TelemetryHud />
+            ) : (
+              <button
+                type="button"
+                data-testid="btn-restore-hud"
+                onClick={() => setLayers({ hud: true })}
+                className="glass-surface-1 pointer-events-auto h-8 cursor-pointer rounded-lg px-3 text-xs font-medium text-slate-200 transition-colors outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-cyan-300"
+              >
+                {t("header.showHud")}
+              </button>
+            )}
+            {voyageLibraryOpen && <VoyageLibraryDrawer persistent={libraryStatus.persistent} />}
+          </div>
+          <div className="shrink-0">
+            <AudioUnlockInvite />
+          </div>
         </div>
 
-        {!hudVisible && (
-          <button
-            type="button"
-            data-testid="btn-restore-hud"
-            onClick={() => setLayers({ hud: true })}
-            className="pointer-events-auto absolute top-0 left-0 h-8 cursor-pointer rounded-lg border border-white/10 bg-slate-950/72 px-3 text-xs font-medium text-slate-200 backdrop-blur-md transition-colors outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-cyan-300"
-          >
-            {t("header.showHud")}
-          </button>
-        )}
-
-        <div className="absolute top-0 right-0 bottom-0 flex max-h-full flex-col items-end justify-between gap-2">
-          <div className="flex min-h-0 flex-1 flex-col items-end">
-            {simulating && <SimControlPanel />}
+        {/* ZERO-Overlap Right Column: SimControlPanel (scrollable) + TacticalChart2D (shrink-0) */}
+        <div className="pointer-events-none absolute top-0 right-0 bottom-0 flex max-h-full flex-col items-end justify-between gap-2">
+          <div className="flex min-h-0 flex-1 flex-col items-end overflow-hidden">
+            {simulating && (
+              <SimControlPanel expanded={simPanelOpen} onExpandedChange={setSimPanelOpen} />
+            )}
           </div>
           <div className="shrink-0">
             <TacticalChart2D />
@@ -607,14 +983,17 @@ export function HudRoot() {
         </div>
       </div>
 
-      <div className="flex flex-col items-center gap-2">
+      {/* Bottom Dock */}
+      <div className="flex shrink-0 flex-col items-center gap-1.5">
+        <ShowcaseTourOverlay />
+        <LiveStoryBanner />
         <VoyageChartsDrawer />
         {mode === "live" ? (
           <LiveBar onConfigure={() => setLiveModalOpen(true)} />
         ) : mode === "training" ? (
-          <TrainingBottomBar />
+          <TrainingBottomBar simPanelOpen={simPanelOpen} onToggleSimPanel={toggleSimPanelOpen} />
         ) : mode === "simulation" ? (
-          <RecordBar />
+          <RecordBar simPanelOpen={simPanelOpen} onToggleSimPanel={toggleSimPanelOpen} />
         ) : (
           <TimelineBar />
         )}

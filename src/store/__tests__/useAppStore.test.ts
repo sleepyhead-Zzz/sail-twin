@@ -11,6 +11,7 @@ import {
   type DatasetSourceKind,
   type TelemetryDataset,
 } from "@/contracts";
+import { forceChannel } from "../forceChannel";
 import { liveBuffer } from "../liveBuffer";
 import { telemetryChannel } from "../telemetryChannel";
 import { useAppStore } from "../useAppStore";
@@ -43,6 +44,7 @@ const { getState } = useAppStore;
 afterEach(() => {
   useAppStore.setState(useAppStore.getInitialState(), true);
   telemetryChannel.reset();
+  forceChannel.clear();
 });
 
 describe("useAppStore", () => {
@@ -573,5 +575,85 @@ describe("useAppStore", () => {
     getState().applyPersistedSettings({ magneticVariationDeg: -50, audioVolume: 5 });
     expect(getState().magneticVariationDeg).toBe(-30);
     expect(getState().audioVolume).toBe(1);
+  });
+
+  it("manages UX Polish viewMode, showcaseTour, maneuverAssist, audioPrompt, AR layers, and clears forces on reset/mode switch", () => {
+    expect(getState()).toMatchObject({
+      viewMode: "showcase",
+      showcaseTourActive: false,
+      showcaseTourStep: 0,
+      maneuverAssist: null,
+      audioPromptDismissed: false,
+    });
+    expect(getState().layers).toMatchObject({
+      airflow: true,
+      forceVectors: false,
+      bowArc: true,
+    });
+
+    getState().setCameraPreset("cinematic");
+    expect(getState().cameraPreset).toBe("cinematic");
+
+    getState().toggleViewMode();
+    expect(getState().viewMode).toBe("pro");
+    getState().setViewMode("showcase");
+    expect(getState().viewMode).toBe("showcase");
+
+    getState().startShowcaseTour();
+    expect(getState().showcaseTourActive).toBe(true);
+    expect(getState().showcaseTourStep).toBe(0);
+    getState().setShowcaseTourStep(2.8);
+    expect(getState().showcaseTourStep).toBe(2);
+    getState().setShowcaseTourStep(-3);
+    expect(getState().showcaseTourStep).toBe(0);
+    getState().setShowcaseTourStep(Number.NaN);
+    expect(getState().showcaseTourStep).toBe(0);
+    getState().stopShowcaseTour();
+    expect(getState().showcaseTourActive).toBe(false);
+
+    getState().dismissAudioPrompt();
+    expect(getState().audioPromptDismissed).toBe(true);
+
+    // Maneuver assist normalizes heading to [0, 2π) and clears cleanly on mode switch & sim reset.
+    getState().setMode("simulation");
+    forceChannel.publish(
+      { x: 100, y: 0, z: -200 },
+      { x: -150, y: 0, z: 0 },
+      { x: 120, y: 0, z: 0 },
+      { x: -5, y: 0, z: 1 },
+      true,
+    );
+    expect(forceChannel.live.active).toBe(true);
+
+    getState().triggerManeuverAssist("tack", -Math.PI / 4, 12.5);
+    expect(getState().maneuverAssist).toEqual({
+      kind: "tack",
+      targetHeadingRad: (7 * Math.PI) / 4,
+      startedAtSec: 12.5,
+    });
+
+    getState().requestSimReset();
+    expect(getState().maneuverAssist).toBeNull();
+    expect(forceChannel.live.active).toBe(false);
+
+    // Switching mode clears maneuverAssist and forceChannel.
+    getState().triggerManeuverAssist("gybe", Math.PI * 2.5, 20);
+    expect(getState().maneuverAssist?.targetHeadingRad).toBeCloseTo(Math.PI / 2, 10);
+    forceChannel.publish(
+      { x: 10, y: 0, z: 0 },
+      { x: 0, y: 0, z: 0 },
+      { x: 0, y: 0, z: 0 },
+      { x: 2, y: 0, z: 0 },
+      true,
+    );
+    getState().setMode("replay");
+    expect(getState().maneuverAssist).toBeNull();
+    expect(forceChannel.live.active).toBe(false);
+
+    // Clear maneuverAssist directly works too.
+    getState().triggerManeuverAssist("tack", 1.0, 5);
+    expect(getState().maneuverAssist).not.toBeNull();
+    getState().clearManeuverAssist();
+    expect(getState().maneuverAssist).toBeNull();
   });
 });

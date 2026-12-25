@@ -10,8 +10,11 @@ export * from "./buoyancy";
 export * from "./sail";
 export * from "./autopilot";
 export * from "./interpolation";
+export * from "./sailingStory";
+export * from "./maneuverAssist";
 export {
   BOAT_INERTIA_DIAGONAL,
+  computeForceBreakdownInto,
   createMutableForceTorqueResult,
   createSailboatPhysicsModel,
   type HullState,

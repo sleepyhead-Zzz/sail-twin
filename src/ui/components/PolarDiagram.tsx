@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   DEG_TO_RAD,
@@ -16,6 +16,7 @@ import {
 } from "@/domain";
 import { useAppStore } from "@/store";
 import { formatSpeed, formatSpeedWithUnit, speedUnitLabel } from "../format";
+import { GlossaryTerm } from "./GlossaryTerm";
 import { formatPolarEfficiency } from "./TelemetryHud";
 
 const SVG_RADIUS = 84;
@@ -62,6 +63,16 @@ function buildPolarCurvePath(
   return commands.join(" ");
 }
 
+/** Builds a closed crimson wedge path covering ±noGoRad from upwind (0° at top). */
+export function buildNoGoSectorPath(noGoRad: number, radius = SVG_RADIUS): string {
+  const clamped = Math.max(0.05, Math.min(Math.PI * 0.48, noGoRad));
+  const leftX = -Math.sin(clamped) * radius;
+  const leftY = -Math.cos(clamped) * radius;
+  const rightX = Math.sin(clamped) * radius;
+  const rightY = -Math.cos(clamped) * radius;
+  return `M0 0 L${leftX.toFixed(1)} ${leftY.toFixed(1)} A${radius} ${radius} 0 0 1 ${rightX.toFixed(1)} ${rightY.toFixed(1)} Z`;
+}
+
 function maxVesselSpeedKnots(vessel: VesselProfile): number {
   let maxMps = 0;
   for (const row of vessel.polar.speedsMps) {
@@ -99,6 +110,8 @@ export function PolarDiagram({
 }) {
   const { t } = useTranslation();
   const speedUnit = useAppStore((state) => state.speedUnit);
+  const [hoverTwaRad, setHoverTwaRad] = useState<number | null>(null);
+
   const maxKn = useMemo(() => maxVesselSpeedKnots(vessel), [vessel]);
   const maxSpeedMps = maxKn * KNOTS_TO_MPS;
   const ringStepKn = maxKn > 12 ? 4 : 3;
@@ -107,6 +120,9 @@ export function PolarDiagram({
     for (let kn = ringStepKn; kn <= maxKn; kn += ringStepKn) rings.push(kn);
     return rings;
   }, [maxKn, ringStepKn]);
+
+  const noGoPath = useMemo(() => buildNoGoSectorPath(vessel.noGoRad, SVG_RADIUS), [vessel.noGoRad]);
+  const noGoDeg = Math.round(vessel.noGoRad * RAD_TO_DEG);
 
   const referenceCurves = useMemo(
     () =>
@@ -167,10 +183,31 @@ export function PolarDiagram({
     maxSpeedMps,
   );
 
+  const hoverSpeedMps =
+    hoverTwaRad !== null && hasWind
+      ? samplePolarSpeedMps(vessel, frame.trueWindSpeedMps, hoverTwaRad)
+      : null;
+  const hoverPt =
+    hoverTwaRad !== null && hoverSpeedMps !== null
+      ? polarPointToSvg(hoverTwaRad, hoverSpeedMps, maxSpeedMps)
+      : null;
+
   const effText =
     metrics.polarEfficiencyPct === null
       ? t("hud.polarNa")
       : formatPolarEfficiency(metrics.polarEfficiencyPct);
+
+  function handleSvgPointerMove(event: React.MouseEvent<SVGSVGElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const nx = ((event.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 212;
+    const ny = ((event.clientY - rect.top) / Math.max(1, rect.height) - 0.5) * 208;
+    const dist = Math.hypot(nx, ny);
+    if (dist < 6 || dist > SVG_RADIUS + 14) {
+      setHoverTwaRad(null);
+      return;
+    }
+    setHoverTwaRad(Math.atan2(nx, -ny));
+  }
 
   return (
     <div
@@ -178,7 +215,9 @@ export function PolarDiagram({
       className={`flex flex-col ${compact ? "gap-1" : "gap-1.5"} select-none`}
     >
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11px] font-medium text-slate-300">{t("polar.title")}</span>
+        <GlossaryTerm term="polar" className="text-[11px] font-medium text-slate-300">
+          {t("polar.title")}
+        </GlossaryTerm>
         <span
           data-testid="polar-efficiency-badge"
           className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
@@ -195,148 +234,238 @@ export function PolarDiagram({
         </span>
       </div>
 
-      <svg
-        viewBox="-106 -104 212 208"
-        className={compact ? "mx-auto h-40 w-40" : "mx-auto h-44 w-44"}
-        role="img"
-        aria-label={t("polar.title")}
-      >
-        <circle r={SVG_RADIUS} className="fill-slate-900/75 stroke-white/15" strokeWidth="1" />
+      <div className="relative">
+        <svg
+          viewBox="-106 -104 212 208"
+          className={compact ? "mx-auto h-36 w-36" : "mx-auto h-44 w-44"}
+          role="img"
+          aria-label={t("polar.title")}
+          onMouseMove={handleSvgPointerMove}
+          onMouseLeave={() => setHoverTwaRad(null)}
+        >
+          <circle r={SVG_RADIUS} className="fill-slate-900/75 stroke-white/15" strokeWidth="1" />
 
-        {ringsKn.map((kn) => {
-          const r = (kn / maxKn) * SVG_RADIUS;
-          return (
-            <g key={kn}>
-              <circle
-                r={r}
-                className="fill-none stroke-white/10"
-                strokeWidth="0.75"
-                strokeDasharray="2 3"
-              />
-              <text x="3" y={-r + 9} className="fill-slate-500 font-mono" fontSize="7.5">
-                {formatSpeed(kn * KNOTS_TO_MPS, speedUnit, 0)}
-                {speedUnitLabel(speedUnit)}
-              </text>
-            </g>
-          );
-        })}
+          {/* Crimson translucent No-Go Zone sector (±vessel.noGoRad) */}
+          <path
+            data-testid="polar-nogo-sector"
+            d={noGoPath}
+            fill="rgba(244, 63, 94, 0.22)"
+            stroke="rgba(251, 113, 133, 0.55)"
+            strokeWidth="0.9"
+            strokeDasharray="3 2"
+          />
+          <text
+            x="0"
+            y={-SVG_RADIUS * 0.54}
+            textAnchor="middle"
+            className="fill-rose-300/90 font-sans font-semibold"
+            fontSize="7.5"
+          >
+            {t("polar.noGoZone")} ±{noGoDeg}°
+          </text>
 
-        {ANGLE_SPOKES_DEG.map((deg) => {
-          const rad = deg * DEG_TO_RAD;
-          const x = Math.sin(rad) * SVG_RADIUS;
-          const y = -Math.cos(rad) * SVG_RADIUS;
-          const lx = Math.sin(rad) * (SVG_RADIUS + 11);
-          const ly = -Math.cos(rad) * (SVG_RADIUS + 11);
-          return (
-            <g key={deg}>
-              <line x1="0" y1="0" x2={x} y2={y} className="stroke-white/10" strokeWidth="0.75" />
-              {deg > 0 && deg < 180 && (
-                <line x1="0" y1="0" x2={-x} y2={y} className="stroke-white/10" strokeWidth="0.75" />
-              )}
-              <text
-                x={lx}
-                y={ly + 3}
-                textAnchor="middle"
-                className="fill-slate-400 font-mono"
-                fontSize="7.5"
-              >
-                {deg}°
-              </text>
-              {deg > 0 && deg < 180 && (
+          {ringsKn.map((kn) => {
+            const r = (kn / maxKn) * SVG_RADIUS;
+            return (
+              <g key={kn}>
+                <circle
+                  r={r}
+                  className="fill-none stroke-white/10"
+                  strokeWidth="0.75"
+                  strokeDasharray="2 3"
+                />
+                <text x="3" y={-r + 9} className="fill-slate-500 font-mono" fontSize="7.5">
+                  {formatSpeed(kn * KNOTS_TO_MPS, speedUnit, 0)}
+                  {speedUnitLabel(speedUnit)}
+                </text>
+              </g>
+            );
+          })}
+
+          {ANGLE_SPOKES_DEG.map((deg) => {
+            const rad = deg * DEG_TO_RAD;
+            const x = Math.sin(rad) * SVG_RADIUS;
+            const y = -Math.cos(rad) * SVG_RADIUS;
+            const lx = Math.sin(rad) * (SVG_RADIUS + 11);
+            const ly = -Math.cos(rad) * (SVG_RADIUS + 11);
+            return (
+              <g key={deg}>
+                <line x1="0" y1="0" x2={x} y2={y} className="stroke-white/10" strokeWidth="0.75" />
+                {deg > 0 && deg < 180 && (
+                  <line
+                    x1="0"
+                    y1="0"
+                    x2={-x}
+                    y2={y}
+                    className="stroke-white/10"
+                    strokeWidth="0.75"
+                  />
+                )}
                 <text
-                  x={-lx}
+                  x={lx}
                   y={ly + 3}
                   textAnchor="middle"
-                  className="fill-slate-500 font-mono"
+                  className="fill-slate-400 font-mono"
                   fontSize="7.5"
                 >
                   {deg}°
                 </text>
-              )}
+                {deg > 0 && deg < 180 && (
+                  <text
+                    x={-lx}
+                    y={ly + 3}
+                    textAnchor="middle"
+                    className="fill-slate-500 font-mono"
+                    fontSize="7.5"
+                  >
+                    {deg}°
+                  </text>
+                )}
+              </g>
+            );
+          })}
+
+          {referenceCurves.map(({ kn, stbd, port }) => (
+            <g key={kn}>
+              <path d={stbd} className="fill-none stroke-slate-500/35" strokeWidth="1" />
+              <path d={port} className="fill-none stroke-slate-500/35" strokeWidth="1" />
             </g>
-          );
-        })}
+          ))}
 
-        {referenceCurves.map(({ kn, stbd, port }) => (
-          <g key={kn}>
-            <path d={stbd} className="fill-none stroke-slate-500/35" strokeWidth="1" />
-            <path d={port} className="fill-none stroke-slate-500/35" strokeWidth="1" />
-          </g>
-        ))}
+          {hasWind && (
+            <>
+              <path
+                d={activeStbdCurve}
+                className="fill-none stroke-cyan-300/90"
+                strokeWidth="1.75"
+              />
+              <path
+                d={activePortCurve}
+                className="fill-none stroke-cyan-300/90"
+                strokeWidth="1.75"
+              />
 
-        {hasWind && (
-          <>
-            <path d={activeStbdCurve} className="fill-none stroke-cyan-300/90" strokeWidth="1.75" />
-            <path d={activePortCurve} className="fill-none stroke-cyan-300/90" strokeWidth="1.75" />
+              <line
+                x1="0"
+                y1="0"
+                x2={upStbd.x}
+                y2={upStbd.y}
+                className="stroke-amber-400/55"
+                strokeWidth="1"
+                strokeDasharray="2 2"
+              />
+              <line
+                x1="0"
+                y1="0"
+                x2={upPort.x}
+                y2={upPort.y}
+                className="stroke-amber-400/55"
+                strokeWidth="1"
+                strokeDasharray="2 2"
+              />
+              <circle cx={upStbd.x} cy={upStbd.y} r="2.5" className="fill-amber-300" />
+              <circle cx={upPort.x} cy={upPort.y} r="2.5" className="fill-amber-300" />
 
-            <line
-              x1="0"
-              y1="0"
-              x2={upStbd.x}
-              y2={upStbd.y}
-              className="stroke-amber-400/55"
-              strokeWidth="1"
-              strokeDasharray="2 2"
+              <circle cx={downStbd.x} cy={downStbd.y} r="2.2" className="fill-sky-300" />
+              <circle cx={downPort.x} cy={downPort.y} r="2.2" className="fill-sky-300" />
+            </>
+          )}
+
+          {comparisonScatter.map((pt, index) => (
+            <circle
+              key={`cmp-${index}`}
+              cx={pt.x}
+              cy={pt.y}
+              r="1.35"
+              fill={comparisonColor}
+              opacity="0.6"
             />
-            <line
-              x1="0"
-              y1="0"
-              x2={upPort.x}
-              y2={upPort.y}
-              className="stroke-amber-400/55"
-              strokeWidth="1"
-              strokeDasharray="2 2"
+          ))}
+
+          {scatter.map((pt, index) => (
+            <circle key={index} cx={pt.x} cy={pt.y} r="1.4" fill={pt.fill} />
+          ))}
+
+          {hasWind && metrics.targetSpeedMps > 0 && (
+            <circle
+              cx={targetPt.x}
+              cy={targetPt.y}
+              r="3"
+              className="fill-none stroke-cyan-200"
+              strokeWidth="1.25"
             />
-            <circle cx={upStbd.x} cy={upStbd.y} r="2.5" className="fill-amber-300" />
-            <circle cx={upPort.x} cy={upPort.y} r="2.5" className="fill-amber-300" />
+          )}
 
-            <circle cx={downStbd.x} cy={downStbd.y} r="2.2" className="fill-sky-300" />
-            <circle cx={downPort.x} cy={downPort.y} r="2.2" className="fill-sky-300" />
-          </>
-        )}
+          {hoverPt && hoverTwaRad !== null && (
+            <g data-testid="polar-hover-marker">
+              <line
+                x1="0"
+                y1="0"
+                x2={Math.sin(hoverTwaRad) * SVG_RADIUS}
+                y2={-Math.cos(hoverTwaRad) * SVG_RADIUS}
+                stroke="rgba(226, 232, 240, 0.35)"
+                strokeWidth="0.9"
+                strokeDasharray="2 2"
+              />
+              <circle
+                cx={hoverPt.x}
+                cy={hoverPt.y}
+                r="3.2"
+                className="fill-cyan-200 stroke-slate-950"
+                strokeWidth="1"
+              />
+            </g>
+          )}
 
-        {comparisonScatter.map((pt, index) => (
-          <circle
-            key={`cmp-${index}`}
-            cx={pt.x}
-            cy={pt.y}
-            r="1.35"
-            fill={comparisonColor}
-            opacity="0.6"
-          />
-        ))}
-
-        {scatter.map((pt, index) => (
-          <circle key={index} cx={pt.x} cy={pt.y} r="1.4" fill={pt.fill} />
-        ))}
-
-        {hasWind && metrics.targetSpeedMps > 0 && (
-          <circle
-            cx={targetPt.x}
-            cy={targetPt.y}
-            r="3"
-            className="fill-none stroke-cyan-200"
+          <line
+            x1="0"
+            y1="0"
+            x2={livePt.x}
+            y2={livePt.y}
+            className="stroke-emerald-300/75"
             strokeWidth="1.25"
           />
-        )}
+          <circle
+            data-testid="polar-live-dot"
+            cx={livePt.x}
+            cy={livePt.y}
+            r="3.8"
+            className="fill-emerald-300 stroke-slate-950"
+            strokeWidth="1.25"
+          />
+        </svg>
 
-        <line
-          x1="0"
-          y1="0"
-          x2={livePt.x}
-          y2={livePt.y}
-          className="stroke-emerald-300/75"
-          strokeWidth="1.25"
-        />
-        <circle
-          data-testid="polar-live-dot"
-          cx={livePt.x}
-          cy={livePt.y}
-          r="3.8"
-          className="fill-emerald-300 stroke-slate-950"
-          strokeWidth="1.25"
-        />
-      </svg>
+        {hoverTwaRad !== null && hoverSpeedMps !== null && (
+          <div
+            data-testid="polar-hover-tooltip"
+            className="glass-surface-3 pointer-events-none absolute top-1 left-1/2 -translate-x-1/2 rounded-md px-2 py-0.5 font-mono text-[10px] whitespace-nowrap tabular-nums text-cyan-100"
+          >
+            {t("polar.hoverReadout", {
+              twa: Math.round(Math.abs(hoverTwaRad * RAD_TO_DEG)),
+              speed: formatSpeedWithUnit(hoverSpeedMps, speedUnit),
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Compact color legend */}
+      <div
+        data-testid="polar-legend"
+        className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[9px] text-slate-400"
+      >
+        <span className="inline-flex items-center gap-1">
+          <span className="h-0.5 w-2.5 rounded-full bg-cyan-300" />
+          {t("polar.legendCurve")}
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="size-1.5 rounded-full bg-emerald-300" />
+          {t("polar.legendScatter")}
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="size-1.5 rounded-full bg-amber-300" />
+          {t("polar.legendVmg")}
+        </span>
+      </div>
 
       <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-mono text-[10px] tabular-nums text-slate-300">
         <div className="flex justify-between">

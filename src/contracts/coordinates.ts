@@ -11,6 +11,13 @@ export interface Vec3 {
   readonly z: number;
 }
 
+/** Mutable world-space vector for zero-allocation hot-path force and wave buffers. */
+export interface MutableVec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface GeoCoord {
   readonly latDeg: number;
   readonly lonDeg: number;

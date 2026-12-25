@@ -10,6 +10,7 @@ import {
   DEFAULT_LIVE_STREAM_STATS,
   DEFAULT_PLAYBACK_STATE,
   DEFAULT_SEA_STATE,
+  DEFAULT_VIEW_MODE,
   DEFAULT_WIND_PARAMS,
   DEFAULT_WIND_VARIATION,
   MAX_MAGNETIC_VARIATION_DEG,
@@ -27,6 +28,8 @@ import {
   type LiveConnectionConfig,
   type LiveStreamStats,
   type LiveStreamStatus,
+  type ManeuverAssistKind,
+  type ManeuverAssistState,
   type MissionId,
   type MissionRunStatus,
   type MissionScorecard,
@@ -40,10 +43,12 @@ import {
   type TelemetryDataset,
   type TelemetryDatasetMeta,
   type VesselProfileId,
+  type ViewMode,
   type WeatherPresetId,
   type WindParams,
   type WindVariationParams,
 } from "@/contracts";
+import { forceChannel } from "./forceChannel";
 import { liveBuffer } from "./liveBuffer";
 import {
   COMPARISON_TRACK_COLORS,
@@ -66,6 +71,11 @@ export type ToggleComparisonTrackInput = Omit<ComparisonTrackConfig, "color"> & 
 
 export interface AppState {
   mode: AppMode;
+  viewMode: ViewMode;
+  showcaseTourActive: boolean;
+  showcaseTourStep: number;
+  maneuverAssist: ManeuverAssistState | null;
+  audioPromptDismissed: boolean;
   playback: PlaybackState;
   wind: WindParams;
   windVariation: WindVariationParams;
@@ -122,6 +132,18 @@ export interface AppState {
   handoffPose: SailboatPoseSnapshot | null;
   simResetVersion: number;
   setMode(mode: AppMode): void;
+  setViewMode(viewMode: ViewMode): void;
+  toggleViewMode(): void;
+  startShowcaseTour(): void;
+  stopShowcaseTour(): void;
+  setShowcaseTourStep(step: number): void;
+  triggerManeuverAssist(
+    kind: ManeuverAssistKind,
+    targetHeadingRad: number,
+    startedAtSec?: number,
+  ): void;
+  clearManeuverAssist(): void;
+  dismissAudioPrompt(): void;
   enterSimulation(options?: EnterSimulationOptions): void;
   setPlayback(patch: Partial<PlaybackState>): void;
   setPlaybackLoop(loop: boolean): void;
@@ -226,9 +248,16 @@ function pickNextComparisonColor(existing: readonly ComparisonTrackConfig[]): st
   return COMPARISON_TRACK_COLORS[existing.length % COMPARISON_TRACK_COLORS.length]!;
 }
 
+const TWO_PI = Math.PI * 2;
+
 function clampFinite(value: number, min: number, max: number, fallback: number): number {
   if (!Number.isFinite(value)) return fallback;
   return Math.max(min, Math.min(max, value));
+}
+
+function normalizeHeadingRad(angleRad: number): number {
+  if (!Number.isFinite(angleRad)) return 0;
+  return ((angleRad % TWO_PI) + TWO_PI) % TWO_PI;
 }
 
 function buildActiveDatasetPatch(dataset: TelemetryDataset | null, loop = true) {
@@ -264,6 +293,11 @@ function snapshotLiveHandoff(): { handoffPose: SailboatPoseSnapshot; wind: WindP
 
 export const useAppStore = create<AppState>((set, get) => ({
   mode: "replay",
+  viewMode: DEFAULT_VIEW_MODE,
+  showcaseTourActive: false,
+  showcaseTourStep: 0,
+  maneuverAssist: null,
+  audioPromptDismissed: false,
   playback: DEFAULT_PLAYBACK_STATE,
   wind: DEFAULT_WIND_PARAMS,
   windVariation: DEFAULT_WIND_VARIATION,
@@ -322,6 +356,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setMode: (mode) =>
     set((state) => {
       if (mode === "replay") {
+        forceChannel.clear();
         const target = resolveReplayDataset(state);
         return {
           mode,
@@ -330,9 +365,11 @@ export const useAppStore = create<AppState>((set, get) => ({
           isRecording: false,
           handoffPose: null,
           autopilot: DEFAULT_AUTOPILOT_STATE,
+          maneuverAssist: null,
         };
       }
       if (mode === "live") {
+        forceChannel.clear();
         multiVesselChannel.clearAll();
         return {
           mode,
@@ -340,17 +377,47 @@ export const useAppStore = create<AppState>((set, get) => ({
           isRecording: false,
           handoffPose: null,
           autopilot: DEFAULT_AUTOPILOT_STATE,
+          maneuverAssist: null,
         };
       }
       const playback = { ...state.playback, isPlaying: false };
       if (mode === state.mode) return state.playback.isPlaying ? { playback } : state;
-      if (telemetryChannel.size === 0) return { mode, playback, handoffPose: null };
+      forceChannel.clear();
+      if (telemetryChannel.size === 0) {
+        return { mode, playback, handoffPose: null, maneuverAssist: null };
+      }
       const { handoffPose, wind } = snapshotLiveHandoff();
-      return { mode, playback, handoffPose, wind };
+      return { mode, playback, handoffPose, wind, maneuverAssist: null };
     }),
+
+  setViewMode: (viewMode) => set({ viewMode }),
+  toggleViewMode: () =>
+    set(({ viewMode }) => ({ viewMode: viewMode === "showcase" ? "pro" : "showcase" })),
+  startShowcaseTour: () => set({ showcaseTourActive: true, showcaseTourStep: 0 }),
+  stopShowcaseTour: () => set({ showcaseTourActive: false }),
+  setShowcaseTourStep: (step) =>
+    set(({ showcaseTourStep }) => ({
+      showcaseTourStep: Number.isFinite(step) ? Math.max(0, Math.floor(step)) : showcaseTourStep,
+    })),
+  triggerManeuverAssist: (kind, targetHeadingRad, startedAtSec) => {
+    const resolvedStartedAt =
+      startedAtSec !== undefined && Number.isFinite(startedAtSec)
+        ? startedAtSec
+        : telemetryChannel.getLiveFrame().timestampSec;
+    set({
+      maneuverAssist: {
+        kind,
+        targetHeadingRad: normalizeHeadingRad(targetHeadingRad),
+        startedAtSec: Number.isFinite(resolvedStartedAt) ? resolvedStartedAt : 0,
+      },
+    });
+  },
+  clearManeuverAssist: () => set({ maneuverAssist: null }),
+  dismissAudioPrompt: () => set({ audioPromptDismissed: true }),
 
   enterSimulation: (options = {}) =>
     set((state) => {
+      forceChannel.clear();
       const targetMode = options.mode ?? "simulation";
       const playback = { ...state.playback, isPlaying: false };
       const hasLive = telemetryChannel.size > 0;
@@ -367,6 +434,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         handoffPose,
         wind,
         seaState,
+        maneuverAssist: null,
       };
     }),
 
@@ -484,7 +552,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   setLiveStats: (patch) => set(({ liveStats }) => ({ liveStats: { ...liveStats, ...patch } })),
   resetLiveSession: () => {
     liveBuffer.clear();
-    set({ liveStatus: "disconnected", liveStats: DEFAULT_LIVE_STREAM_STATS });
+    forceChannel.clear();
+    set({ liveStatus: "disconnected", liveStats: DEFAULT_LIVE_STREAM_STATS, maneuverAssist: null });
   },
   setTacticalChartOpen: (tacticalChartOpen) => set({ tacticalChartOpen }),
   setTacticalChartExpanded: (tacticalChartExpanded) => set({ tacticalChartExpanded }),
@@ -643,11 +712,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   requestSimReset: () => {
     // The simulation clock restarts at zero, so later frames cannot extend the same take.
     recordingBuffer.stop();
+    forceChannel.clear();
     set(({ simResetVersion }) => ({
       simResetVersion: simResetVersion + 1,
       handoffPose: null,
       isRecording: false,
       autopilot: DEFAULT_AUTOPILOT_STATE,
+      maneuverAssist: null,
     }));
   },
 }));

@@ -1,13 +1,25 @@
 import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
+  DEFAULT_CONTROL_INPUTS,
+  copyTelemetryFrame,
+  createEmptyForceBreakdown,
   createNeutralTelemetryFrame,
   type ComparisonTrackConfig,
+  type CurrentParams,
   type PlaybackState,
+  type ReefLevel,
   type TelemetryDataset,
+  type VesselProfile,
 } from "@/contracts";
-import { trySampleDatasetAtTime } from "@/domain";
-import { multiVesselChannel, telemetryChannel, useAppStore } from "@/store";
+import {
+  computeForceBreakdownInto,
+  createWaveFieldSampler,
+  getVesselProfile,
+  trySampleDatasetAtTime,
+} from "@/domain";
+import { forceChannel, multiVesselChannel, telemetryChannel, useAppStore } from "@/store";
+import { resolveEffectiveSeaState } from "../ocean/waveUniforms";
 import {
   clearMultiVesselStepper,
   createMultiVesselStepperState,
@@ -116,6 +128,21 @@ export function ReplayDriver() {
   const scratchFrameRef = useRef(createNeutralTelemetryFrame());
   const clockRef = useRef(createReplayClockState());
   const fleetStepperRef = useRef(createMultiVesselStepperState());
+  const forceScratchRef = useRef({
+    waves: createWaveFieldSampler(),
+    breakdown: createEmptyForceBreakdown(),
+    hull: Object.assign(createNeutralTelemetryFrame(), {
+      angularVelocityWorld: { x: 0, y: 0, z: 0 },
+    }),
+    wind: { trueWindSpeedMps: 0, trueWindDirRad: 0 },
+    sheets: { ...DEFAULT_CONTROL_INPUTS, autoTrim: false },
+    hydroOptions: {
+      vessel: getVesselProfile("racer-11m") as VesselProfile,
+      current: { speedMps: 0, setDirRad: 0 } as CurrentParams,
+      reefLevel: 0 as ReefLevel,
+    },
+    wasEnabled: false,
+  });
   const fleetCacheRef = useRef<{
     tracks: readonly ComparisonTrackConfig[] | null;
     ghostId: string | null;
@@ -132,12 +159,28 @@ export function ReplayDriver() {
     const clock = clockRef.current;
     const fleetStepper = fleetStepperRef.current;
     const fleetCache = fleetCacheRef.current;
-    const { mode, activeDataset, playback, datasetRegistry, comparisonTracks, ghostDatasetId } =
-      useAppStore.getState();
+    const forceScratch = forceScratchRef.current;
+    const {
+      mode,
+      activeDataset,
+      playback,
+      datasetRegistry,
+      comparisonTracks,
+      ghostDatasetId,
+      layers,
+      seaState,
+      vesselProfileId,
+      current,
+      reefLevel,
+    } = useAppStore.getState();
     if (mode !== "replay" || activeDataset === null) {
       if (clock.lastDataset !== null) {
         clock.lastDataset = null;
         fleetCache.timeSec = Number.NaN;
+        if (forceScratch.wasEnabled) {
+          forceScratch.wasEnabled = false;
+          forceChannel.clear();
+        }
         if (mode !== "simulation" && mode !== "training") {
           clearMultiVesselStepper(fleetStepper, multiVesselChannel);
         }
@@ -151,6 +194,36 @@ export function ReplayDriver() {
       if (trySampleDatasetAtTime(activeDataset, clock.localTimeSec, scratchFrameRef.current)) {
         telemetryChannel.publishFrame(scratchFrameRef.current);
       }
+    }
+
+    if (layers.forceVectors) {
+      if (clock.shouldPublish || !forceScratch.wasEnabled) {
+        const live = telemetryChannel.getLiveFrame();
+        copyTelemetryFrame(forceScratch.hull, live);
+        forceScratch.wind.trueWindSpeedMps = live.trueWindSpeedMps;
+        forceScratch.wind.trueWindDirRad = live.trueWindDirRad;
+        forceScratch.sheets.mainSailAngleRad = live.mainSailAngleRad;
+        forceScratch.sheets.jibSailAngleRad = live.jibSailAngleRad;
+        forceScratch.sheets.rudderAngleRad = live.rudderAngleRad;
+        forceScratch.hydroOptions.vessel = getVesselProfile(vesselProfileId);
+        forceScratch.hydroOptions.current = current;
+        forceScratch.hydroOptions.reefLevel = reefLevel;
+        const effectiveSeaState = resolveEffectiveSeaState(mode, seaState, activeDataset);
+        computeForceBreakdownInto(
+          forceScratch.breakdown,
+          forceScratch.hull,
+          forceScratch.wind,
+          effectiveSeaState,
+          forceScratch.sheets,
+          forceScratch.waves,
+          forceScratch.hydroOptions,
+        );
+        forceChannel.publishSnapshot(forceScratch.breakdown);
+        forceScratch.wasEnabled = true;
+      }
+    } else if (forceScratch.wasEnabled) {
+      forceScratch.wasEnabled = false;
+      forceChannel.clear();
     }
 
     const fleetDirty =

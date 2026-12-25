@@ -14,8 +14,11 @@ import { SailboatRig } from "./boat/SailboatRig";
 import { BoatCameraRig } from "./camera/BoatCameraRig";
 import { LiveDriver } from "./drivers/LiveDriver";
 import { ReplayDriver } from "./drivers/ReplayDriver";
+import { AirflowStreamlines } from "./effects/AirflowStreamlines";
 import { CourseMarks } from "./effects/CourseMarks";
 import { CourseOverlay3D } from "./effects/CourseOverlay3D";
+import { ForceVectors3D } from "./effects/ForceVectors3D";
+import { TacticalBowArc } from "./effects/TacticalBowArc";
 import { TrackLine } from "./effects/TrackLine";
 import { WakeAndSpray } from "./effects/WakeAndSpray";
 import { WeatherRain } from "./effects/WeatherRain";
@@ -212,7 +215,10 @@ export function SceneRoot() {
           <WeatherRain />
           <CourseMarks />
           <CourseOverlay3D />
+          <TacticalBowArc />
           <TrackLine />
+          <AirflowStreamlines />
+          <ForceVectors3D />
           <WindVectors />
           <BoatCameraRig />
           <OceanAudio />

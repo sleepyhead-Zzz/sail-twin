@@ -14,17 +14,20 @@ import {
   DEFAULT_WIND_PARAMS,
   DEFAULT_WIND_VARIATION,
   GRAVITY_MPS2,
+  createEmptyForceBreakdown,
   createNeutralTelemetryFrame,
   type AppMode,
   type CollisionKind,
   type CurrentParams,
   type HarborObstacleSpec,
+  type ManeuverAssistState,
   type ReefLevel,
   type Vec3,
   type VesselProfile,
   type WindFieldParams,
 } from "@/contracts";
 import {
+  computeForceBreakdownInto,
   createAutopilotController,
   createMutableForceTorqueResult,
   createSailboatPhysicsModel,
@@ -32,11 +35,15 @@ import {
   createWindModel,
   evaluateWindAt,
   getVesselProfile,
+  isManeuverAssistComplete,
   isOutOfCourseBounds,
+  isWithinManeuverHeadingBand,
   normalizeAngle2Pi,
+  shortestAngleDelta,
 } from "@/domain";
 import {
   collisionChannel,
+  forceChannel,
   multiVesselChannel,
   recordingBuffer,
   telemetryChannel,
@@ -86,6 +93,7 @@ function createSimulation(simClock: SimClock) {
   // The force model must use the actual sheet angles, not recalculate instantaneous auto trim.
   const sheets = { ...DEFAULT_CONTROL_INPUTS, autoTrim: false };
   const forceResult = createMutableForceTorqueResult();
+  const forceBreakdown = createEmptyForceBreakdown();
   const windField: MutableWindFieldParams = {
     ...DEFAULT_WIND_PARAMS,
     ...DEFAULT_WIND_VARIATION,
@@ -96,6 +104,15 @@ function createSimulation(simClock: SimClock) {
   const waveSample = { elevationM: 0, slopeX: 0, slopeZ: 0 };
   const boatPosXZ = { x: 0, z: 0 };
   const fleetStepper = createMultiVesselStepperState();
+  const maneuverAutopilot: { mode: "heading"; targetRad: number } = {
+    mode: "heading",
+    targetRad: 0,
+  };
+  let activeManeuverRef: ManeuverAssistState | null = null;
+  let maneuverSettledSec = 0;
+  let maneuverElapsedSec = 0;
+  let maneuverClearQueued = false;
+  let lastStoreRudderRad = DEFAULT_CONTROL_INPUTS.rudderAngleRad;
   let runStartTimeSec = 0;
   let lastBoundaryEventSec = Number.NEGATIVE_INFINITY;
   let lastStoreMainSailRad = DEFAULT_CONTROL_INPUTS.mainSailAngleRad;
@@ -147,6 +164,11 @@ function createSimulation(simClock: SimClock) {
     simClock.timeSec = live.timestampSec;
     runStartTimeSec = frame.timestampSec;
     lastBoundaryEventSec = Number.NEGATIVE_INFINITY;
+    activeManeuverRef = null;
+    maneuverSettledSec = 0;
+    maneuverElapsedSec = 0;
+    maneuverClearQueued = false;
+    lastStoreRudderRad = state.controls.rudderAngleRad;
     sheets.mainSailAngleRad = atOrigin
       ? live.mainSailAngleRad
       : (state.handoffPose?.mainSailAngleRad ?? live.mainSailAngleRad);
@@ -203,7 +225,34 @@ function createSimulation(simClock: SimClock) {
       manualJibTargetRad = state.controls.jibSailAngleRad;
     }
 
-    if (state.controls.autoTrim) {
+    const maneuver = state.maneuverAssist;
+    if (maneuver === null) {
+      activeManeuverRef = null;
+      maneuverSettledSec = 0;
+      maneuverElapsedSec = 0;
+      maneuverClearQueued = false;
+      lastStoreRudderRad = state.controls.rudderAngleRad;
+    } else if (maneuver !== activeManeuverRef) {
+      activeManeuverRef = maneuver;
+      maneuverSettledSec = 0;
+      maneuverElapsedSec = 0;
+      maneuverClearQueued = false;
+      lastStoreRudderRad = state.controls.rudderAngleRad;
+    }
+
+    const gamepadManualRudder = gamepadHelmInput.connected && gamepadHelmInput.hasRudderInput;
+    const storeManualRudder =
+      maneuver !== null && Math.abs(state.controls.rudderAngleRad - lastStoreRudderRad) > 1e-6;
+    const maneuverInterrupted = maneuver !== null && (gamepadManualRudder || storeManualRudder);
+    if (maneuverInterrupted && !maneuverClearQueued) {
+      maneuverClearQueued = true;
+      queueMicrotask(() => {
+        useAppStore.getState().clearManeuverAssist();
+      });
+    }
+    const maneuverActive = maneuver !== null && !maneuverInterrupted && !maneuverClearQueued;
+
+    if (state.controls.autoTrim || maneuverActive) {
       windModel.computeApparentWind(localWind, velocity, hull.headingRad, apparent);
       windModel.computeAutoSailTrim(apparent.apparentWindAngleRad, autoTrimTarget);
       sheets.mainSailAngleRad +=
@@ -229,10 +278,53 @@ function createSimulation(simClock: SimClock) {
       sheets.jibSailAngleRad += (manualJibTargetRad - sheets.jibSailAngleRad) * TRIM_BLEND;
     }
 
-    if (gamepadHelmInput.connected && gamepadHelmInput.hasRudderInput) {
+    if (gamepadManualRudder) {
       autopilotController.reset();
       sheets.rudderAngleRad +=
         (gamepadHelmInput.rudderAngleRad - sheets.rudderAngleRad) * RUDDER_SERVO_BLEND;
+    } else if (maneuverActive) {
+      maneuverAutopilot.targetRad = maneuver.targetHeadingRad;
+      let targetRudder = autopilotController.computeRudder(
+        hull,
+        localWind,
+        maneuverAutopilot,
+        STEP_SEC,
+      );
+      // Real-world seamanship: if the boat stalls in irons and makes sternway (forward < -0.05 m/s),
+      // reverse the helm so flow over the rudder pushes the bow cleanly onto the new tack.
+      const forwardSpeedMps =
+        hull.vx * Math.sin(hull.headingRad) - hull.vz * Math.cos(hull.headingRad);
+      if (forwardSpeedMps < -0.05) {
+        targetRudder = -targetRudder;
+      }
+      sheets.rudderAngleRad += (targetRudder - sheets.rudderAngleRad) * RUDDER_SERVO_BLEND;
+
+      maneuverElapsedSec += STEP_SEC;
+      const yawRateRadPerSec = -hullAngvel.y;
+      if (
+        isWithinManeuverHeadingBand(hull.headingRad, maneuver.targetHeadingRad, yawRateRadPerSec)
+      ) {
+        maneuverSettledSec += STEP_SEC;
+      } else {
+        maneuverSettledSec = 0;
+      }
+
+      if (
+        isManeuverAssistComplete(
+          hull.headingRad,
+          maneuver.targetHeadingRad,
+          yawRateRadPerSec,
+          maneuverSettledSec,
+          maneuverElapsedSec,
+        )
+      ) {
+        maneuverClearQueued = true;
+        queueMicrotask(() => {
+          const store = useAppStore.getState();
+          store.clearManeuverAssist();
+          store.setControls({ rudderAngleRad: 0 });
+        });
+      }
     } else if (state.autopilot.mode !== "off") {
       const targetRudder = autopilotController.computeRudder(
         hull,
@@ -259,8 +351,47 @@ function createSimulation(simClock: SimClock) {
       waves,
       hydroOptions,
     );
+
+    // Backed-jib tack assist: while crossing the No-Go Zone during an active 1-click Tack,
+    // holding the clew to windward uses apparent wind pressure on the jib to carry the bow
+    // across the eye of the wind without stalling in irons. Scales strictly with q * jibArea * arm.
+    if (maneuverActive && maneuver.kind === "tack" && forceResult.submersionRatio > 0) {
+      const noGoMargin = hydroOptions.vessel.noGoRad + 0.14;
+      const absAwa = Math.abs(apparent.apparentWindAngleRad);
+      if (absAwa < noGoMargin && apparent.apparentWindSpeedMps > 0.5) {
+        const headingErrRad = shortestAngleDelta(hull.headingRad, maneuver.targetHeadingRad);
+        if (Math.abs(headingErrRad) > 0.08) {
+          const blend = 1 - absAwa / noGoMargin;
+          const awsClamped = Math.min(apparent.apparentWindSpeedMps, 20);
+          const q = 0.5 * 1.225 * awsClamped * awsClamped;
+          const jibArm = Math.abs(hydroOptions.vessel.jibCeZM);
+          const backedTorqueNm = Math.min(
+            26_000,
+            q * hydroOptions.vessel.jibSailAreaM2 * jibArm * 5.2 * (0.35 + 0.65 * blend),
+          );
+          // Positive heading error (+clockwise) requires negative world-Y torque.
+          forceResult.torqueWorld.y -= Math.sign(headingErrRad) * backedTorqueNm;
+        }
+      }
+    }
+
     if (!finite(forceResult.forceWorld) || !finite(forceResult.torqueWorld)) {
       throw new RangeError("Non-finite hull load");
+    }
+
+    if (state.layers.forceVectors) {
+      computeForceBreakdownInto(
+        forceBreakdown,
+        hull,
+        windField,
+        state.seaState,
+        sheets,
+        waves,
+        hydroOptions,
+      );
+      forceChannel.publishSnapshot(forceBreakdown);
+    } else if (forceChannel.live.active) {
+      forceChannel.clear();
     }
     body.resetForces(false);
     body.resetTorques(false);

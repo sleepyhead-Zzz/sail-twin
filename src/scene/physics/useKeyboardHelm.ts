@@ -137,17 +137,29 @@ export function handleHelmKeyDown(event: KeyboardEvent) {
   // Shortcuts such as Ctrl+A or Alt+Left belong to the browser.
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (hasOpenModalDialog()) return;
-  const { mode, controls, autopilot, reefLevel, setControls, setAutopilot, setReefLevel } =
-    useAppStore.getState();
+  const {
+    mode,
+    controls,
+    autopilot,
+    maneuverAssist,
+    reefLevel,
+    setControls,
+    setAutopilot,
+    clearManeuverAssist,
+    setReefLevel,
+  } = useAppStore.getState();
   const target = event.target instanceof HTMLElement ? event.target : null;
   const autopilotActive = autopilot.mode !== "off";
+  const maneuverActive = maneuverAssist !== null;
   const live = telemetryChannel.getLiveFrame();
-  const baseRudder = autopilotActive ? live.rudderAngleRad : controls.rudderAngleRad;
+  const baseRudder =
+    autopilotActive || maneuverActive ? live.rudderAngleRad : controls.rudderAngleRad;
 
   const rudderAngleRad = nextRudderAngle(mode, event.key, baseRudder, target);
   if (rudderAngleRad !== null) {
     event.preventDefault();
     if (autopilotActive) setAutopilot({ mode: "off" });
+    if (maneuverActive) clearManeuverAssist();
     setControls({ rudderAngleRad });
     return;
   }

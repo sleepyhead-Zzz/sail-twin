@@ -36,7 +36,7 @@ const GROUPS: readonly {
   {
     titleKey: "shortcuts.groupView",
     items: [
-      { keys: ["1", "2", "3", "4"], labelKey: "shortcuts.cameras" },
+      { keys: ["1", "2", "3", "4", "5"], labelKey: "shortcuts.cameras" },
       { keys: ["H"], labelKey: "shortcuts.toggleHud" },
       { keys: ["T"], labelKey: "shortcuts.toggleChart" },
       { keys: ["G"], labelKey: "shortcuts.toggleAnalytics" },

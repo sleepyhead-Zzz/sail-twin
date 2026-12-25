@@ -33,7 +33,7 @@ export function LiveBar({ onConfigure }: { onConfigure: () => void }) {
       role="region"
       aria-label={t("live.region")}
       data-testid="live-bar"
-      className="pointer-events-auto w-full max-w-3xl rounded-xl border border-white/10 bg-slate-950/72 px-4 py-3 text-slate-100 shadow-2xl backdrop-blur-md"
+      className="glass-surface-2 pointer-events-auto w-full max-w-4xl rounded-2xl px-4 py-2.5 text-slate-100"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">

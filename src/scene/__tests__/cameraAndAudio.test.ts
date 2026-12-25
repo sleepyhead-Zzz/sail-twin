@@ -13,11 +13,17 @@ import {
 } from "../audio/audioMix";
 import {
   CAMERA_WAVE_CLEARANCE_M,
+  CINEMATIC_SHOTS,
+  CINEMATIC_SHOT_DURATION_SEC,
   COCKPIT_MAX_ROLL_RAD,
   COCKPIT_ROLL_FOLLOW_RATIO,
   COCKPIT_WAVE_CLEARANCE_M,
   clampCameraAboveWave,
   computeCockpitRollRad,
+  createCinematicDirectorState,
+  resetCinematicDirector,
+  stepCinematicDirector,
+  yieldCinematicDirector,
 } from "../camera/BoatCameraRig";
 
 describe("camera helpers", () => {
@@ -54,6 +60,71 @@ describe("camera helpers", () => {
       expect(computeCockpitRollRad(-1.2)).toBeCloseTo(-cap, 10);
       expect(computeCockpitRollRad(Math.PI / 2)).toBeCloseTo(cap, 10);
       expect(computeCockpitRollRad(-Math.PI / 2)).toBeCloseTo(-cap, 10);
+    });
+  });
+
+  describe("cinematic auto-director", () => {
+    it("cycles across 4 distinct broadcast shots every ~9s and wraps smoothly", () => {
+      expect(CINEMATIC_SHOTS).toHaveLength(4);
+      expect(CINEMATIC_SHOT_DURATION_SEC).toBe(9);
+      const ids = new Set(CINEMATIC_SHOTS.map((shot) => shot.id));
+      expect(ids.size).toBe(4);
+
+      const director = createCinematicDirectorState();
+      expect(director.shotIndex).toBe(0);
+
+      // Stepping 8.5s in 0.25s slices holds shot 0.
+      for (let i = 0; i < 34; i++) {
+        expect(stepCinematicDirector(director, 0.25)).toBe(false);
+      }
+      expect(director.shotIndex).toBe(0);
+
+      // Stepping past 9s triggers shot 1.
+      let switched = false;
+      for (let i = 0; i < 4; i++) {
+        if (stepCinematicDirector(director, 0.25)) switched = true;
+      }
+      expect(switched).toBe(true);
+      expect(director.shotIndex).toBe(1);
+
+      // Advance through shots 2, 3, and wrap back to 0.
+      for (const expected of [2, 3, 0]) {
+        let changed = false;
+        for (let i = 0; i < 40; i++) {
+          if (stepCinematicDirector(director, 0.25)) {
+            changed = true;
+            break;
+          }
+        }
+        expect(changed).toBe(true);
+        expect(director.shotIndex).toBe(expected);
+      }
+    });
+
+    it("yields immediately on user orbit drag/wheel and resumes cleanly when reset", () => {
+      const director = createCinematicDirectorState();
+      stepCinematicDirector(director, 0.25);
+      yieldCinematicDirector(director);
+      expect(director.userYielded).toBe(true);
+
+      // Even after 30 seconds of stepping, cinematic director never fights user control.
+      for (let i = 0; i < 120; i++) {
+        expect(stepCinematicDirector(director, 0.25)).toBe(false);
+      }
+      expect(director.shotIndex).toBe(0);
+
+      // Re-entering cinematic preset resets userYielded cleanly.
+      resetCinematicDirector(director);
+      expect(director.userYielded).toBe(false);
+      let advanced = false;
+      for (let i = 0; i < 40; i++) {
+        if (stepCinematicDirector(director, 0.25)) {
+          advanced = true;
+          break;
+        }
+      }
+      expect(advanced).toBe(true);
+      expect(director.shotIndex).toBe(1);
     });
   });
 });

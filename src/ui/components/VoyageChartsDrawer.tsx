@@ -26,6 +26,7 @@ interface BaseChannelDef {
   readonly color: string;
   readonly extract: (pt: VoyageAnalyticsPoint, speedUnit: SpeedUnit) => number | null;
   readonly format: (value: number, speedUnit: SpeedUnit) => string;
+  readonly formatTick: (value: number) => string;
   readonly zeroLine?: boolean;
 }
 
@@ -46,6 +47,7 @@ const CHANNELS: readonly ChannelDef[] = [
     color: "#22d3ee",
     extract: (p, u) => convertSpeedFromMps(p.sogMps, u),
     format: (v, u) => `${v.toFixed(1)} ${speedUnitLabel(u)}`,
+    formatTick: (v) => v.toFixed(1),
     usesSpeedUnit: true,
   },
   {
@@ -54,6 +56,7 @@ const CHANNELS: readonly ChannelDef[] = [
     color: "#34d399",
     extract: (p) => p.polarEfficiencyPct,
     format: (v) => `${v.toFixed(1)}%`,
+    formatTick: (v) => `${Math.round(v)}%`,
   },
   {
     id: "vmg",
@@ -61,6 +64,7 @@ const CHANNELS: readonly ChannelDef[] = [
     color: "#38bdf8",
     extract: (p, u) => convertSpeedFromMps(p.vmgMps, u),
     format: (v, u) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} ${speedUnitLabel(u)}`,
+    formatTick: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}`,
     usesSpeedUnit: true,
     zeroLine: true,
   },
@@ -70,6 +74,7 @@ const CHANNELS: readonly ChannelDef[] = [
     color: "#fbbf24",
     extract: (p) => p.rollRad * RAD_TO_DEG,
     format: (v) => `${v.toFixed(1)}°`,
+    formatTick: (v) => `${Math.round(v)}°`,
     zeroLine: true,
   },
   {
@@ -78,6 +83,7 @@ const CHANNELS: readonly ChannelDef[] = [
     color: "#a78bfa",
     extract: (p, u) => convertSpeedFromMps(p.twsMps, u),
     format: (v, u) => `${v.toFixed(1)} ${speedUnitLabel(u)}`,
+    formatTick: (v) => v.toFixed(1),
     usesSpeedUnit: true,
   },
   {
@@ -86,12 +92,13 @@ const CHANNELS: readonly ChannelDef[] = [
     color: "#fb7185",
     extract: (p) => p.rudderAngleRad * RAD_TO_DEG,
     format: (v) => `${v.toFixed(1)}°`,
+    formatTick: (v) => `${Math.round(v)}°`,
     zeroLine: true,
   },
 ];
 
 const CHART_W = 540;
-const CHART_H = 44;
+const CHART_H = 42;
 const PAD_X = 6;
 const PAD_Y = 5;
 const MAX_POLY_POINTS = 180;
@@ -132,7 +139,7 @@ export function computeSeriesBounds(
   return { minVal, maxVal, hasValues: true };
 }
 
-/** Computes polyline SVG path segments (splitting cleanly on null values such as dead-calm %Polar). */
+/** Computes polyline SVG stroke & gradient area paths (splitting cleanly on null values). */
 export function buildSeriesPaths(
   points: readonly VoyageAnalyticsPoint[],
   extract: (pt: VoyageAnalyticsPoint) => number | null,
@@ -141,6 +148,7 @@ export function buildSeriesPaths(
   boundsOverride?: SeriesBounds,
 ): {
   readonly pathD: string;
+  readonly areaD: string;
   readonly minVal: number;
   readonly maxVal: number;
 } {
@@ -165,7 +173,7 @@ export function buildSeriesPaths(
     maxVal = boundsOverride.maxVal;
   } else {
     if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
-      return { pathD: "", minVal: 0, maxVal: 1 };
+      return { pathD: "", areaD: "", minVal: 0, maxVal: 1 };
     }
     if (Math.abs(maxVal - minVal) < 0.5) {
       minVal -= 0.5;
@@ -175,19 +183,45 @@ export function buildSeriesPaths(
 
   const stride = Math.max(1, Math.ceil(inWindow.length / MAX_POLY_POINTS));
   const commands: string[] = [];
+  const areaSegments: string[] = [];
   let penDown = false;
+  let segStartX = 0;
+  let lastX = 0;
+  let segCmds: string[] = [];
+  const baseY = (CHART_H - PAD_Y).toFixed(1);
+
+  const flushSegment = () => {
+    if (segCmds.length > 1) {
+      areaSegments.push(
+        `${segCmds.join(" ")} L${lastX.toFixed(1)} ${baseY} L${segStartX.toFixed(1)} ${baseY} Z`,
+      );
+    }
+    segCmds = [];
+  };
+
   for (let i = 0; i < inWindow.length; i += stride) {
     const sample = inWindow[i]!;
     if (sample.v === null || !Number.isFinite(sample.v)) {
+      if (penDown) flushSegment();
       penDown = false;
       continue;
     }
     const x = PAD_X + ((sample.t - startSec) / spanSec) * (CHART_W - 2 * PAD_X);
     const y = CHART_H - PAD_Y - ((sample.v - minVal) / (maxVal - minVal)) * (CHART_H - 2 * PAD_Y);
-    commands.push(`${penDown ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`);
+    const cmd = `${penDown ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`;
+    commands.push(cmd);
+    if (!penDown) {
+      segStartX = x;
+      segCmds = [`M${x.toFixed(1)} ${y.toFixed(1)}`];
+    } else {
+      segCmds.push(`L${x.toFixed(1)} ${y.toFixed(1)}`);
+    }
+    lastX = x;
     penDown = true;
   }
-  return { pathD: commands.join(" "), minVal, maxVal };
+  if (penDown) flushSegment();
+
+  return { pathD: commands.join(" "), areaD: areaSegments.join(" "), minVal, maxVal };
 }
 
 function formatDistance(distanceM: number): string {
@@ -216,10 +250,10 @@ function KpiCard({ label, value, testId }: { label: string; value: string; testI
   return (
     <div
       data-testid={testId}
-      className="flex flex-col rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1"
+      className="flex flex-col rounded-lg border border-white/10 bg-white/[0.04] px-2 py-0.5"
     >
-      <span className="text-[10px] text-slate-400">{label}</span>
-      <span className="font-mono text-xs font-medium tabular-nums text-slate-100">{value}</span>
+      <span className="text-[9px] text-slate-400">{label}</span>
+      <span className="font-mono text-[11px] font-medium tabular-nums text-slate-100">{value}</span>
     </div>
   );
 }
@@ -247,7 +281,7 @@ function ManeuverList({
             type="button"
             data-testid={`btn-maneuver-${m.id}`}
             onClick={() => onSelect(Math.max(0, m.timestampSec - 2))}
-            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-left text-xs transition-colors hover:border-cyan-300/35 hover:bg-white/[0.07] ${FOCUS_RING}`}
+            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1 text-left text-xs transition-colors hover:border-cyan-300/35 hover:bg-white/[0.07] ${FOCUS_RING}`}
           >
             <div className="flex items-center gap-2">
               <span
@@ -285,6 +319,7 @@ function ManeuverList({
 
 export function VoyageChartsDrawer() {
   const { t } = useTranslation();
+  const mode = useAppStore((state) => state.mode);
   const open = useAppStore((state) => state.analyticsDrawerOpen);
   const setOpen = useAppStore((state) => state.setAnalyticsDrawerOpen);
   const activeDataset = useAppStore((state) => state.activeDataset);
@@ -323,8 +358,9 @@ export function VoyageChartsDrawer() {
   ]);
   const [zoomFactor, setZoomFactor] = useState(1);
   const [hoverTimeSec, setHoverTimeSec] = useState<number | null>(null);
+  const [hoverRatioX, setHoverRatioX] = useState<number>(0.5);
 
-  if (!open) return null;
+  if (!open || mode !== "replay") return null;
 
   const durationSec = analytics?.summary.durationSec ?? 0;
   const halfWindow = durationSec > 0 ? durationSec / (2 * zoomFactor) : 0;
@@ -360,9 +396,9 @@ export function VoyageChartsDrawer() {
     <section
       data-testid="analytics-drawer"
       aria-label={t("analytics.title")}
-      className="pointer-events-auto flex max-h-64 w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-white/10 bg-slate-950/84 text-slate-100 shadow-2xl backdrop-blur-xl"
+      className="glass-surface-2 animate-panel-in pointer-events-auto flex max-h-52 w-full max-w-5xl flex-col overflow-hidden rounded-xl text-slate-100"
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-1.5">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-1">
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold text-slate-100">{t("analytics.title")}</span>
           <div className="flex rounded-lg bg-white/5 p-0.5">
@@ -371,7 +407,7 @@ export function VoyageChartsDrawer() {
               data-testid="btn-analytics-tab-charts"
               aria-pressed={tab === "charts"}
               onClick={() => setTab("charts")}
-              className={`h-6 cursor-pointer rounded-md px-2 text-[11px] font-medium transition-colors ${FOCUS_RING} ${
+              className={`h-5 cursor-pointer rounded-md px-2 text-[10px] font-medium transition-colors ${FOCUS_RING} ${
                 tab === "charts" ? "bg-white/15 text-slate-50" : "text-slate-400 hover:text-white"
               }`}
             >
@@ -382,7 +418,7 @@ export function VoyageChartsDrawer() {
               data-testid="btn-analytics-tab-maneuvers"
               aria-pressed={tab === "maneuvers"}
               onClick={() => setTab("maneuvers")}
-              className={`h-6 cursor-pointer rounded-md px-2 text-[11px] font-medium transition-colors ${FOCUS_RING} ${
+              className={`h-5 cursor-pointer rounded-md px-2 text-[10px] font-medium transition-colors ${FOCUS_RING} ${
                 tab === "maneuvers"
                   ? "bg-white/15 text-slate-50"
                   : "text-slate-400 hover:text-white"
@@ -444,12 +480,12 @@ export function VoyageChartsDrawer() {
       </header>
 
       {!analytics || analytics.summary.empty ? (
-        <div className="grid h-44 place-items-center text-xs text-slate-400">
+        <div className="grid h-36 place-items-center text-xs text-slate-400">
           {t("analytics.emptyVoyage")}
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 gap-3 overflow-hidden px-3 py-2">
-          <div className="w-48 shrink-0 overflow-y-auto border-r border-white/10 pr-3">
+        <div className="flex min-h-0 flex-1 gap-3 overflow-hidden px-3 py-1.5">
+          <div className="w-44 shrink-0 overflow-y-auto border-r border-white/10 pr-2.5">
             <PolarDiagram
               vessel={vessel}
               frame={frame}
@@ -465,7 +501,7 @@ export function VoyageChartsDrawer() {
             />
           </div>
 
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5">
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-1">
             {tab === "charts" ? (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -495,11 +531,6 @@ export function VoyageChartsDrawer() {
                     })}
                   </div>
                   <div className="flex items-center gap-1 font-mono text-[10px] text-slate-400">
-                    {hoverPoint && (
-                      <span className="mr-2 text-cyan-200 tabular-nums">
-                        {formatClock(hoverPoint.timestampSec)}
-                      </span>
-                    )}
                     <button
                       type="button"
                       data-testid="btn-analytics-zoom-out"
@@ -532,6 +563,33 @@ export function VoyageChartsDrawer() {
                   </div>
                 </div>
 
+                {/* Floating multi-channel crosshair tooltip */}
+                {hoverPoint && (
+                  <div
+                    data-testid="analytics-hover-tooltip"
+                    style={{
+                      left: `${Math.max(12, Math.min(82, hoverRatioX * 100))}%`,
+                    }}
+                    className="glass-surface-3 pointer-events-none absolute top-6 z-20 flex -translate-x-1/2 items-center gap-2 rounded-lg px-2 py-1 font-mono text-[10px] whitespace-nowrap tabular-nums text-slate-100"
+                  >
+                    <span className="font-semibold text-cyan-200">
+                      {formatClock(hoverPoint.timestampSec)}
+                    </span>
+                    {visibleChannels.map((ch) => {
+                      const val = ch.extract(hoverPoint, speedUnit);
+                      return (
+                        <span key={ch.id} className="inline-flex items-center gap-1">
+                          <span
+                            className="size-1.5 rounded-full"
+                            style={{ backgroundColor: ch.color }}
+                          />
+                          <span>{val === null ? t("hud.polarNa") : ch.format(val, speedUnit)}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
                 <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
                   {visibleChannels.map((ch) => {
                     const extract = (pt: VoyageAnalyticsPoint) => ch.extract(pt, speedUnit);
@@ -544,7 +602,7 @@ export function VoyageChartsDrawer() {
                             windowEndSec,
                           )
                         : undefined;
-                    const { pathD, minVal, maxVal } = buildSeriesPaths(
+                    const { pathD, areaD, minVal, maxVal } = buildSeriesPaths(
                       analytics.points,
                       extract,
                       windowStartSec,
@@ -570,25 +628,31 @@ export function VoyageChartsDrawer() {
                           PAD_Y -
                           ((0 - minVal) / (maxVal - minVal)) * (CHART_H - 2 * PAD_Y)
                         : null;
+                    const gradId = `vela-grad-${ch.id}`;
                     return (
                       <div
                         key={ch.id}
                         data-testid={`series-chart-${ch.id}`}
-                        className="grid grid-cols-[5.5rem_1fr_4rem] items-center gap-2 rounded-lg border border-white/5 bg-white/[0.02] px-2 py-0.5"
+                        className="grid grid-cols-[5.25rem_2.25rem_1fr_3.75rem] items-center gap-1.5 rounded-lg border border-white/5 bg-white/[0.02] px-2 py-0.5"
                       >
                         <span className="truncate text-[10px] font-medium text-slate-300">
                           {ch.usesSpeedUnit ? t(ch.labelKey, { unit: unitText }) : t(ch.labelKey)}
                         </span>
+                        <div className="flex h-9 flex-col justify-between text-right font-mono text-[8px] leading-none tabular-nums text-slate-500">
+                          <span>{ch.formatTick(maxVal)}</span>
+                          <span>{ch.formatTick(minVal)}</span>
+                        </div>
                         <svg
                           viewBox={`0 0 ${CHART_W} ${CHART_H}`}
                           preserveAspectRatio="none"
-                          className="h-10 w-full cursor-pointer"
+                          className="h-9 w-full cursor-pointer"
                           onMouseMove={(event) => {
                             const rect = event.currentTarget.getBoundingClientRect();
                             const ratio = Math.max(
                               0,
                               Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)),
                             );
+                            setHoverRatioX(ratio);
                             setHoverTimeSec(windowStartSec + ratio * spanSec);
                           }}
                           onMouseLeave={() => setHoverTimeSec(null)}
@@ -601,6 +665,12 @@ export function VoyageChartsDrawer() {
                             seekPlayback(windowStartSec + ratio * spanSec);
                           }}
                         >
+                          <defs>
+                            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor={ch.color} stopOpacity="0.28" />
+                              <stop offset="100%" stopColor={ch.color} stopOpacity="0.01" />
+                            </linearGradient>
+                          </defs>
                           {zeroY !== null && (
                             <line
                               x1={PAD_X}
@@ -612,6 +682,7 @@ export function VoyageChartsDrawer() {
                               strokeWidth="1"
                             />
                           )}
+                          {areaD && <path d={areaD} fill={`url(#${gradId})`} />}
                           {comparisonPathD && primaryComparison && (
                             <path
                               data-testid="series-comparison-sog"
@@ -628,7 +699,7 @@ export function VoyageChartsDrawer() {
                               d={pathD}
                               fill="none"
                               stroke={ch.color}
-                              strokeWidth="1.5"
+                              strokeWidth="1.6"
                               strokeLinejoin="round"
                               strokeLinecap="round"
                             />
@@ -647,13 +718,13 @@ export function VoyageChartsDrawer() {
                               x2={cursorX(hoverTimeSec)}
                               y1={0}
                               y2={CHART_H}
-                              stroke="rgba(103,232,249,0.55)"
+                              stroke="rgba(103,232,249,0.65)"
                               strokeDasharray="2 2"
                               strokeWidth="1"
                             />
                           )}
                         </svg>
-                        <span className="text-right font-mono text-[11px] tabular-nums text-slate-200">
+                        <span className="text-right font-mono text-[10px] tabular-nums text-slate-200">
                           {inspectedVal === null
                             ? t("hud.polarNa")
                             : ch.format(inspectedVal, speedUnit)}

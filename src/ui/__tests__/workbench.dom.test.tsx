@@ -14,13 +14,19 @@ import { getCoursePreset } from "@/domain";
 import { collisionChannel, telemetryChannel, useAppStore } from "@/store";
 import { HudRoot } from "../HudRoot";
 import { ImportModal } from "../components/ImportModal";
+import { LiveStoryBanner } from "../components/LiveStoryBanner";
+import { PolarDiagram } from "../components/PolarDiagram";
 import { ScorecardModal } from "../components/ScorecardModal";
+import { TactileHelmBar } from "../components/TactileHelmBar";
 import { TelemetryHud } from "../components/TelemetryHud";
 import { TimelineBar } from "../components/TimelineBar";
 import { TrainingMissionPanel } from "../components/TrainingMissionPanel";
+import { VoyageChartsDrawer } from "../components/VoyageChartsDrawer";
 import { i18next } from "../i18n";
 import { SETTINGS_STORAGE_KEY } from "../settingsPersistence";
+import { showcaseTourController } from "../showcaseTour";
 import { trainingController } from "../trainingController";
+import { getVesselProfile } from "@/domain";
 
 function renderWithI18n(ui: React.ReactElement) {
   return render(<I18nextProvider i18n={i18next}>{ui}</I18nextProvider>);
@@ -66,6 +72,7 @@ function makeTestDataset(overrides?: {
 }
 
 function resetWorkbenchState() {
+  showcaseTourController.stop();
   trainingController.reset();
   telemetryChannel.reset();
   collisionChannel.reset();
@@ -75,13 +82,27 @@ function resetWorkbenchState() {
   useAppStore.setState((state) => ({
     ...state,
     mode: "replay",
+    viewMode: "showcase",
+    showcaseTourActive: false,
+    showcaseTourStep: 0,
+    maneuverAssist: null,
+    audioPromptDismissed: false,
     builtinDataset: ds,
     activeDataset: ds,
     datasetRegistry: [ds],
     comparisonTracks: [],
     ghostDatasetId: null,
     cameraPreset: "chase",
-    layers: { track: true, windVectors: true, laylines: false, courseOverlay: true, hud: true },
+    layers: {
+      track: true,
+      windVectors: true,
+      laylines: false,
+      courseOverlay: true,
+      hud: true,
+      airflow: true,
+      forceVectors: false,
+      bowArc: true,
+    },
     playback: {
       isPlaying: false,
       timeSec: 10,
@@ -117,7 +138,9 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  showcaseTourController.stop();
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -125,6 +148,7 @@ describe("SettingsModal + localStorage persistence", () => {
   it("updates store and persists speed unit, magnetic variation, weather, quality, and volume to localStorage", async () => {
     renderWithI18n(<HudRoot />);
 
+    fireEvent.click(screen.getByTestId("btn-header-more"));
     fireEvent.click(screen.getByTestId("btn-open-settings"));
     expect(screen.getByTestId("settings-modal")).toBeTruthy();
 
@@ -387,6 +411,9 @@ describe("TrainingMissionPanel + ScorecardModal DOM interactions", () => {
     expect(screen.queryByTestId("record-bar")).toBeNull();
 
     const restartSpy = vi.spyOn(trainingController, "restartMission");
+    // In Showcase mode SimControlPanel starts collapsed; expand it via Physics Lab toggle first.
+    expect(screen.queryByTestId("btn-reset-origin")).toBeNull();
+    fireEvent.click(screen.getByTestId("btn-helm-physics-lab"));
     const resetBtn = screen.getByTestId("btn-reset-origin");
     fireEvent.click(resetBtn);
     expect(restartSpy).toHaveBeenCalledTimes(1);
@@ -415,13 +442,15 @@ describe("useWorkbenchShortcuts + ShortcutHelpModal + Presentation Mode", () => 
     });
     expect(screen.queryByTestId("presentation-watermark")).toBeNull();
 
-    // Camera presets 1-4
+    // Camera presets 1-5 (including Cinematic)
     fireEvent.keyDown(window, { key: "2" });
     expect(useAppStore.getState().cameraPreset).toBe("stern");
     fireEvent.keyDown(window, { key: "3" });
     expect(useAppStore.getState().cameraPreset).toBe("cockpit");
     fireEvent.keyDown(window, { key: "4" });
     expect(useAppStore.getState().cameraPreset).toBe("overview");
+    fireEvent.keyDown(window, { key: "5" });
+    expect(useAppStore.getState().cameraPreset).toBe("cinematic");
     fireEvent.keyDown(window, { key: "1" });
     expect(useAppStore.getState().cameraPreset).toBe("chase");
 
@@ -535,9 +564,9 @@ describe("useWorkbenchShortcuts + ShortcutHelpModal + Presentation Mode", () => 
 });
 
 describe("DerivedBadge keyboard & click accessibility", () => {
-  it("reveals the provenance formula popover on keyboard focus and toggles on click", () => {
+  it("reveals the provenance formula popover on keyboard focus and toggles on click in Pro view", () => {
     const derivedDs = makeTestDataset({ derivedSog: true });
-    useAppStore.setState({ mode: "replay", activeDataset: derivedDs });
+    useAppStore.setState({ mode: "replay", viewMode: "pro", activeDataset: derivedDs });
 
     renderWithI18n(<TelemetryHud />);
 
@@ -560,5 +589,216 @@ describe("DerivedBadge keyboard & click accessibility", () => {
     expect(screen.getByTestId("tooltip-derived-sogMps").textContent).toContain("hypot(vx, vz)");
     fireEvent.click(badge);
     expect(screen.queryByTestId("tooltip-derived-sogMps")).toBeNull();
+  });
+});
+
+describe("UX Slice C: Showcase vs Pro, Glossary, Story Banner, Tactile Helm, Polar No-Go, 30s Tour", () => {
+  it("switches between Showcase (<= 1 derived label) and Pro view, and opens Glossary plain-language popover", async () => {
+    await i18next.changeLanguage("zh-CN");
+    const derivedDs = makeTestDataset({ derivedSog: true });
+    useAppStore.setState({ mode: "replay", viewMode: "showcase", activeDataset: derivedDs });
+
+    renderWithI18n(<HudRoot />);
+
+    // Showcase mode renders compact card with at most 1 derived summary badge and zero per-field badges.
+    const hud = screen.getByTestId("hud-panel");
+    expect(hud.getAttribute("data-view-mode")).toBe("showcase");
+    expect(screen.getByTestId("hud-derived-summary")).toBeTruthy();
+    expect(screen.queryAllByTestId(/^badge-derived-/)).toHaveLength(0);
+    const derivedMatches = (hud.textContent ?? "").match(/推算/g) ?? [];
+    expect(derivedMatches.length).toBeLessThanOrEqual(1);
+
+    // Glossary trigger opens plain-language What + How popover on focus/click and closes on Escape.
+    const polarGlossary = screen.getByTestId("glossary-trigger-polar");
+    fireEvent.focus(polarGlossary);
+    const popover = screen.getByTestId("glossary-popover-polar");
+    expect(popover.textContent).toContain("这是什么");
+    expect(popover.textContent).toContain("怎么看");
+    fireEvent.keyDown(polarGlossary, { key: "Escape" });
+    expect(screen.queryByTestId("glossary-popover-polar")).toBeNull();
+
+    // Audio unlock invite pill unlocks audio on click and disappears.
+    expect(screen.getByTestId("audio-unlock-invite")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("btn-audio-unlock-invite"));
+    expect(useAppStore.getState().audioEnabled).toBe(true);
+    expect(useAppStore.getState().audioPromptDismissed).toBe(true);
+    expect(screen.queryByTestId("audio-unlock-invite")).toBeNull();
+
+    // Switching to Pro view via top-bar segmented toggle reveals full 20-field TelemetryHud.
+    fireEvent.click(screen.getByTestId("btn-view-pro"));
+    await waitFor(() => {
+      expect(screen.getByTestId("hud-panel").getAttribute("data-view-mode")).toBe("pro");
+      expect(screen.getByTestId("badge-derived-sogMps")).toBeTruthy();
+      expect(screen.getByTestId("hud-vmg")).toBeTruthy();
+    });
+  });
+
+  it("renders localized vessel names (zero raw racer-11m IDs) in TrainingMissionPanel", async () => {
+    await i18next.changeLanguage("zh-CN");
+    useAppStore.getState().setTrainingPanelOpen(true);
+
+    renderWithI18n(<TrainingMissionPanel />);
+
+    const hallText = screen.getByTestId("training-mission-hall").textContent ?? "";
+    expect(hallText).not.toContain("racer-11m");
+    expect(hallText).not.toContain("trainer-7m");
+    expect(hallText).not.toContain("cruiser-13m");
+    expect(hallText).toContain("7m 龙骨训练艇");
+    expect(hallText).toContain("11m 龙骨赛船");
+    expect(hallText).toContain("13m 远航巡航艇");
+  });
+
+  it("renders LiveStoryBanner commentary and actionable helm hint when in irons during Simulation", async () => {
+    await i18next.changeLanguage("zh-CN");
+    useAppStore.setState({ mode: "simulation" });
+    // Head straight into the wind (heading 0, wind from 0) -> irons!
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({
+        headingRad: 0,
+        trueWindDirRad: 0,
+        trueWindSpeedMps: 8,
+        sogMps: 0.4,
+      }),
+    );
+
+    renderWithI18n(<LiveStoryBanner />);
+
+    const banner = screen.getByTestId("live-story-banner");
+    expect(banner.getAttribute("data-point-of-sail")).toBe("irons");
+    expect(banner.textContent).toContain("进入禁风区");
+    expect(screen.getByTestId("live-story-hint").textContent).toContain("一键迎风换舷");
+  });
+
+  it("steers smoothly via TactileHelmBar pointer drag and triggers/cancels 1-click Tack & Gybe", () => {
+    useAppStore.setState({ mode: "simulation" });
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({
+        headingRad: 45 * DEG_TO_RAD,
+        trueWindDirRad: 0,
+        trueWindSpeedMps: 8,
+        sogMps: 4.5,
+      }),
+    );
+    const onToggleSim = vi.fn();
+
+    renderWithI18n(<TactileHelmBar simPanelOpen={false} onToggleSimPanel={onToggleSim} />);
+
+    // Pointer drag to the right steers rudder to starboard (+rad).
+    const wheel = screen.getByTestId("tactile-helm-wheel");
+    fireEvent.pointerDown(wheel, { clientX: 100, pointerId: 1 });
+    fireEvent.pointerMove(wheel, { clientX: 134, pointerId: 1 });
+    fireEvent.pointerUp(wheel, { clientX: 134, pointerId: 1 });
+    expect(useAppStore.getState().controls.rudderAngleRad).toBeGreaterThan(0.2);
+
+    // Center button zeroes rudder.
+    fireEvent.click(screen.getByTestId("btn-helm-center"));
+    expect(useAppStore.getState().controls.rudderAngleRad).toBe(0);
+
+    // 1-Click Tack triggers maneuverAssist targeting opposite tack, clicking again cancels.
+    fireEvent.click(screen.getByTestId("btn-helm-tack"));
+    expect(useAppStore.getState().maneuverAssist?.kind).toBe("tack");
+    fireEvent.click(screen.getByTestId("btn-helm-tack"));
+    expect(useAppStore.getState().maneuverAssist).toBeNull();
+
+    // 1-Click Gybe triggers maneuverAssist, and steering manually cancels it.
+    fireEvent.click(screen.getByTestId("btn-helm-gybe"));
+    expect(useAppStore.getState().maneuverAssist?.kind).toBe("gybe");
+    fireEvent.click(screen.getByTestId("btn-helm-port"));
+    expect(useAppStore.getState().maneuverAssist).toBeNull();
+    expect(useAppStore.getState().controls.rudderAngleRad).toBeLessThan(0);
+
+    // Physics Lab button invokes callback.
+    fireEvent.click(screen.getByTestId("btn-helm-physics-lab"));
+    expect(onToggleSim).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders PolarDiagram No-Go Zone sector, legend, and VoyageChartsDrawer gradient area fills", () => {
+    const vessel = getVesselProfile("racer-11m");
+    const frame = createNeutralTelemetryFrame({
+      sogMps: 4.5,
+      trueWindSpeedMps: 8,
+      trueWindDirRad: 0,
+      headingRad: 60 * DEG_TO_RAD,
+    });
+    const { container } = renderWithI18n(
+      <PolarDiagram vessel={vessel} frame={frame} points={[]} />,
+    );
+    expect(screen.getByTestId("polar-nogo-sector")).toBeTruthy();
+    expect(screen.getByTestId("polar-legend")).toBeTruthy();
+    expect(container.querySelector("path[data-testid='polar-nogo-sector']")).not.toBeNull();
+
+    // VoyageChartsDrawer includes linearGradient area fills.
+    useAppStore.getState().setAnalyticsDrawerOpen(true);
+    const charts = renderWithI18n(<VoyageChartsDrawer />);
+    expect(charts.container.querySelector("linearGradient")).not.toBeNull();
+  });
+
+  it("runs the 30s Auto Showcase Tour across acts and cancels ALL timers cleanly on Escape", () => {
+    vi.useFakeTimers();
+    renderWithI18n(<HudRoot />);
+
+    // Start 30s Showcase Tour from header CTA.
+    fireEvent.click(screen.getByTestId("btn-showcase-tour"));
+    expect(useAppStore.getState().showcaseTourActive).toBe(true);
+    expect(useAppStore.getState().cameraPreset).toBe("cinematic");
+    expect(useAppStore.getState().layers.forceVectors).toBe(true);
+    expect(screen.getByTestId("showcase-tour-overlay")).toBeTruthy();
+    expect(screen.getByTestId("showcase-tour-overlay").getAttribute("data-tour-act")).toBe("0");
+
+    // Advance 8s -> transitions automatically to Act 2 (Dual-Boat Regatta + Analytics Drawer).
+    vi.advanceTimersByTime(8100);
+    expect(useAppStore.getState().showcaseTourStep).toBe(1);
+    expect(useAppStore.getState().analyticsDrawerOpen).toBe(true);
+    expect(useAppStore.getState().comparisonTracks).toHaveLength(1);
+
+    // Pause keeps act frozen even if time advances.
+    fireEvent.click(screen.getByTestId("btn-tour-pause"));
+    vi.advanceTimersByTime(10000);
+    expect(useAppStore.getState().showcaseTourStep).toBe(1);
+
+    // Press Escape -> immediately exits tour and clears ALL timers so later time NEVER hijacks mode!
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useAppStore.getState().showcaseTourActive).toBe(false);
+    expect(screen.queryByTestId("showcase-tour-overlay")).toBeNull();
+
+    useAppStore.getState().setMode("simulation");
+    vi.advanceTimersByTime(30000);
+    expect(useAppStore.getState().mode).toBe("simulation");
+    expect(useAppStore.getState().showcaseTourActive).toBe(false);
+  });
+
+  it("uses crisp inline SVG icons (no emoji tofu), non-overlapping left column, and hides VoyageChartsDrawer outside Replay", () => {
+    useAppStore.setState({
+      mode: "replay",
+      viewMode: "pro",
+      analyticsDrawerOpen: true,
+      audioEnabled: false,
+      audioPromptDismissed: false,
+    });
+    renderWithI18n(<HudRoot />);
+
+    // Inline SVG icons replace emoji characters on Showcase CTA and Audio Unlock Invite.
+    const tourBtn = screen.getByTestId("btn-showcase-tour");
+    const audioBtn = screen.getByTestId("btn-audio-unlock-invite");
+    expect(tourBtn.querySelector("svg")).not.toBeNull();
+    expect(tourBtn.textContent ?? "").not.toContain("✨");
+    expect(audioBtn.querySelector("svg")).not.toBeNull();
+    expect(audioBtn.textContent ?? "").not.toContain("🔊");
+
+    // Left column hosts TelemetryHud and AudioUnlockInvite in a single non-overlapping flex column.
+    const leftCol = screen.getByTestId("hud-left-column");
+    expect(leftCol.contains(screen.getByTestId("hud-panel"))).toBe(true);
+    expect(leftCol.contains(screen.getByTestId("audio-unlock-invite"))).toBe(true);
+
+    // VoyageChartsDrawer is open in Replay, then hides immediately when leaving Replay.
+    expect(screen.getByTestId("analytics-drawer")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("btn-mode-simulation"));
+    expect(useAppStore.getState().mode).toBe("simulation");
+    expect(useAppStore.getState().analyticsDrawerOpen).toBe(false);
+    expect(screen.queryByTestId("analytics-drawer")).toBeNull();
+
+    // Even if analyticsDrawerOpen is toggled on outside Replay, VoyageChartsDrawer stays hidden.
+    useAppStore.getState().setAnalyticsDrawerOpen(true);
+    expect(screen.queryByTestId("analytics-drawer")).toBeNull();
   });
 });

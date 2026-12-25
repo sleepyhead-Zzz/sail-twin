@@ -144,7 +144,8 @@ function MissionSelectionHall({ onClose, canClose }: { onClose: () => void; canC
                       {t(`training.difficulty.${spec.difficulty}`)}
                     </span>
                     <span className="font-mono text-[10px] text-slate-400">
-                      {t(`course.presetName.${spec.coursePresetId}`)} · {spec.vesselProfileId}
+                      {t(`course.presetName.${spec.coursePresetId}`)} ·{" "}
+                      {t(`vessel.${spec.vesselProfileId}`)}
                     </span>
                   </div>
                   <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
@@ -292,12 +293,17 @@ export function TrainingMissionPanel() {
               key={cue.id}
               role="status"
               data-testid={`coaching-cue-${cue.code}`}
-              className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-[11px] font-medium ${cueToneClass(cue)}`}
+              className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${cueToneClass(cue)}`}
             >
-              <span>{t(`training.cue.${cue.code}`)}</span>
-              {cue.value !== undefined && (
-                <span className="shrink-0 font-mono text-[10px] tabular-nums">{cue.value}</span>
-              )}
+              <div className="flex items-center justify-between gap-2 font-medium">
+                <span>{t(`training.cue.${cue.code}`)}</span>
+                {cue.value !== undefined && (
+                  <span className="shrink-0 font-mono text-[10px] tabular-nums">{cue.value}</span>
+                )}
+              </div>
+              <div className="mt-0.5 text-[10px] opacity-85">
+                {t(`training.cueHint.${cue.code}`)}
+              </div>
             </div>
           ))}
         </div>

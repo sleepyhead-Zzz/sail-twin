@@ -1,12 +1,23 @@
 import type { BoatRigDimensions } from "./boat";
-import type { Vec3 } from "./coordinates";
+import type { MutableVec3, Vec3 } from "./coordinates";
 import type { CanonicalTelemetryFrame, DatasetSeaState } from "./telemetry";
 
 /** Standard gravitational acceleration in m/s² shared across waves, buoyancy, and Rapier. */
 export const GRAVITY_MPS2 = 9.80665;
 
 export type AppMode = "replay" | "simulation" | "training" | "live";
-export type CameraPreset = "chase" | "stern" | "cockpit" | "overview";
+export type ViewMode = "showcase" | "pro";
+export type CameraPreset = "chase" | "stern" | "cockpit" | "overview" | "cinematic";
+export type ManeuverAssistKind = "tack" | "gybe";
+
+export const DEFAULT_VIEW_MODE: ViewMode = "showcase";
+export const CAMERA_PRESETS: readonly CameraPreset[] = [
+  "chase",
+  "stern",
+  "cockpit",
+  "overview",
+  "cinematic",
+];
 export type PlaybackSpeed = 0.5 | 1 | 2 | 4;
 export type SeaStatePresetId = "calm" | "moderate" | "fresh" | "storm";
 export type AutopilotMode = "off" | "heading" | "awa";
@@ -148,6 +159,48 @@ export interface LayerVisibility {
   readonly hud: boolean;
   readonly laylines: boolean;
   readonly courseOverlay: boolean;
+  readonly airflow: boolean;
+  readonly forceVectors: boolean;
+  readonly bowArc: boolean;
+}
+
+export interface ManeuverAssistState {
+  readonly kind: ManeuverAssistKind;
+  /** Target magnetic/true world heading in [0, 2π) rad on the opposite tack. */
+  readonly targetHeadingRad: number;
+  /** Simulation or playback timestamp in seconds when the assist was triggered. */
+  readonly startedAtSec: number;
+}
+
+export interface ForceBreakdownSnapshot {
+  /** World-frame aerodynamic drive force along the vessel's heading axis (N). */
+  readonly sailDriveWorld: Vec3;
+  /** World-frame aerodynamic lateral/heeling force perpendicular to heading (N). */
+  readonly sailSideWorld: Vec3;
+  /** World-frame hydrodynamic lateral keel resistance force (N). */
+  readonly keelSideWorld: Vec3;
+  /** World-frame apparent wind velocity vector (m/s, direction airflow travels). */
+  readonly apparentWindWorld: Vec3;
+  /** True when the snapshot contains active sailing forces rather than a cleared/calm state. */
+  readonly active: boolean;
+}
+
+export interface MutableForceBreakdownSnapshot {
+  readonly sailDriveWorld: MutableVec3;
+  readonly sailSideWorld: MutableVec3;
+  readonly keelSideWorld: MutableVec3;
+  readonly apparentWindWorld: MutableVec3;
+  active: boolean;
+}
+
+export function createEmptyForceBreakdown(): MutableForceBreakdownSnapshot {
+  return {
+    sailDriveWorld: { x: 0, y: 0, z: 0 },
+    sailSideWorld: { x: 0, y: 0, z: 0 },
+    keelSideWorld: { x: 0, y: 0, z: 0 },
+    apparentWindWorld: { x: 0, y: 0, z: 0 },
+    active: false,
+  };
 }
 
 export interface PlaybackState {
@@ -234,6 +287,9 @@ export const DEFAULT_LAYER_VISIBILITY: LayerVisibility = {
   hud: true,
   laylines: false,
   courseOverlay: true,
+  airflow: true,
+  forceVectors: false,
+  bowArc: true,
 };
 export const DEFAULT_PLAYBACK_STATE: PlaybackState = {
   timeSec: 0,
