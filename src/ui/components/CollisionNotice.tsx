@@ -20,14 +20,14 @@ function readCollisionSnapshot(channel: CollisionChannel): CollisionSnapshot | n
   if (latest === null) return null;
   return {
     event: { ...latest },
-    revision: channel.revision,
+    revision: channel.version,
     totalCount: channel.totalCount,
   };
 }
 
-/** Polls collisionChannel at 12Hz, updating React state only when a new collision revision arrives. */
+/** Polls collisionChannel at 12Hz, updating React state only when a new collision version arrives. */
 function useLatestCollision(channel: CollisionChannel, hz = COLLISION_POLL_HZ) {
-  const lastRef = useRef({ channel, revision: channel.revision });
+  const lastRef = useRef({ channel, version: channel.version });
   const [snapshot, setSnapshot] = useState<CollisionSnapshot | null>(() =>
     readCollisionSnapshot(channel),
   );
@@ -35,11 +35,11 @@ function useLatestCollision(channel: CollisionChannel, hz = COLLISION_POLL_HZ) {
 
   useEffect(() => {
     function syncCollision() {
-      if (lastRef.current.channel === channel && lastRef.current.revision === channel.revision) {
+      if (lastRef.current.channel === channel && lastRef.current.version === channel.version) {
         return;
       }
       lastRef.current.channel = channel;
-      lastRef.current.revision = channel.revision;
+      lastRef.current.version = channel.version;
       setSnapshot(readCollisionSnapshot(channel));
     }
 

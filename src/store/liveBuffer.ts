@@ -2,31 +2,15 @@ import {
   TELEMETRY_FIELD_KEYS,
   copyTelemetryFrame,
   createNeutralTelemetryFrame,
+  normalizeAngle2Pi,
+  normalizeAnglePi,
+  shortestAngleDelta,
   type CanonicalTelemetryFrame,
   type MutableTelemetryFrame,
 } from "@/contracts";
 
 export const DEFAULT_LIVE_BUFFER_CAPACITY = 32;
 export const DEFAULT_MAX_EXTRAPOLATION_SEC = 1.5;
-
-const TAU = Math.PI * 2;
-
-function norm2Pi(rad: number): number {
-  const r = rad % TAU;
-  const a = r < 0 ? r + TAU : r;
-  return a === TAU || a === 0 ? 0 : a;
-}
-
-function normPi(rad: number): number {
-  const a = rad % TAU;
-  if (a > Math.PI) return a - TAU;
-  if (a < -Math.PI) return a + TAU;
-  return a === 0 ? 0 : a;
-}
-
-function angleDelta(fromRad: number, toRad: number): number {
-  return normPi(toRad - fromRad);
-}
 
 export interface LiveBufferEntry {
   readonly frame: CanonicalTelemetryFrame;
@@ -81,20 +65,10 @@ export class LiveBuffer {
     }));
   }
 
-  get count(): number {
-    return this.itemCount;
-  }
-
-  /** Alias matching TelemetryChannel.size. */
   get size(): number {
     return this.itemCount;
   }
 
-  get revision(): number {
-    return this.rev;
-  }
-
-  /** Alias matching TelemetryChannel.version. */
   get version(): number {
     return this.rev;
   }
@@ -104,7 +78,6 @@ export class LiveBuffer {
    * Strictly regressive `receivedAtSec` packets are dropped to keep the timeline monotonic.
    */
   push(frame: CanonicalTelemetryFrame, receivedAtSec = frame.timestampSec): boolean {
-    if (!Number.isFinite(receivedAtSec)) return false;
     if (this.itemCount > 0) {
       const latest = this.slotAt(this.itemCount - 1);
       if (receivedAtSec < latest.receivedAtSec) return false;
@@ -220,10 +193,11 @@ export class LiveBuffer {
       if (pair.previous !== null) {
         const prevSpan = pair.after.receivedAtSec - pair.previous.receivedAtSec;
         if (prevSpan > 1e-3 && prevSpan <= 5) {
-          const yawRate = angleDelta(pair.previous.frame.headingRad, b.headingRad) / prevSpan;
+          const yawRate =
+            shortestAngleDelta(pair.previous.frame.headingRad, b.headingRad) / prevSpan;
           // Damp extrapolated turn rate slightly so brief packet drops stay smooth.
           const clampedRate = Math.max(-0.6, Math.min(0.6, yawRate));
-          out.headingRad = norm2Pi(b.headingRad + clampedRate * dt * 0.65);
+          out.headingRad = normalizeAngle2Pi(b.headingRad + clampedRate * dt * 0.65);
         }
       }
       return true;
@@ -245,10 +219,10 @@ export class LiveBuffer {
         case "headingRad":
         case "cogRad":
         case "trueWindDirRad":
-          out[key] = norm2Pi(a[key] + angleDelta(a[key], b[key]) * alpha);
+          out[key] = normalizeAngle2Pi(a[key] + shortestAngleDelta(a[key], b[key]) * alpha);
           break;
         case "apparentWindAngleRad":
-          out[key] = normPi(a[key] + angleDelta(a[key], b[key]) * alpha);
+          out[key] = normalizeAnglePi(a[key] + shortestAngleDelta(a[key], b[key]) * alpha);
           break;
         default:
           out[key] = a[key] + (b[key] - a[key]) * alpha;

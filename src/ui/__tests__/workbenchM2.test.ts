@@ -362,7 +362,7 @@ describe("Live controller, LiveBar, LiveConnectModal, ImportModal, and Workbench
     expect(useAppStore.getState().liveStatus).toBe("connected");
 
     vi.advanceTimersByTime(650);
-    expect(liveBuffer.count).toBeGreaterThanOrEqual(3);
+    expect(liveBuffer.size).toBeGreaterThanOrEqual(3);
     expect(useAppStore.getState().liveStats.frameCount).toBeGreaterThanOrEqual(3);
 
     // Record frames from live stream and persist straight to VoyageRepository.
@@ -379,7 +379,7 @@ describe("Live controller, LiveBar, LiveConnectModal, ImportModal, and Workbench
 
     controller.disconnect();
     expect(useAppStore.getState().liveStatus).toBe("disconnected");
-    expect(liveBuffer.count).toBe(0);
+    expect(liveBuffer.size).toBe(0);
   });
 
   it("renders LiveBar, LiveConnectModal, ImportModal multi-format buttons, and 4-mode HudRoot", () => {
@@ -457,15 +457,15 @@ describe("Live controller, LiveBar, LiveConnectModal, ImportModal, and Workbench
     expect(useAppStore.getState().mode).toBe("live");
     expect(useAppStore.getState().liveStatus).toBe("connected");
     vi.advanceTimersByTime(450);
-    expect(liveBuffer.count).toBeGreaterThanOrEqual(2);
+    expect(liveBuffer.size).toBeGreaterThanOrEqual(2);
 
     // Switching back to built-in track via Voyage Library / switcher disconnects the live stream.
     expect(selectTrackDataset(builtin.meta.id)).toBe(true);
     expect(useAppStore.getState().mode).toBe("replay");
     expect(useAppStore.getState().liveStatus).toBe("disconnected");
-    expect(liveBuffer.count).toBe(0);
+    expect(liveBuffer.size).toBe(0);
     vi.advanceTimersByTime(1000);
-    expect(liveBuffer.count).toBe(0);
+    expect(liveBuffer.size).toBe(0);
 
     // Leaving via replayRecording also disconnects an active live stream.
     liveController.startSimulated(5);
@@ -475,7 +475,7 @@ describe("Live controller, LiveBar, LiveConnectModal, ImportModal, and Workbench
     expect(useAppStore.getState().mode).toBe("replay");
     expect(useAppStore.getState().liveStatus).toBe("disconnected");
     vi.advanceTimersByTime(1000);
-    expect(liveBuffer.count).toBe(0);
+    expect(liveBuffer.size).toBe(0);
   });
 
   it("assigns unique IDs to repeated imports and simulation takes so VoyageRepository and registry never overwrite", async () => {

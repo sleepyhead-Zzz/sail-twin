@@ -27,11 +27,6 @@ export class CollisionChannel {
     this.slots = Array.from({ length: capacity }, () => createEmptyCollisionEvent());
   }
 
-  get revision(): number {
-    return this.rev;
-  }
-
-  /** Alias matching TelemetryChannel.version for uniform polling helpers. */
   get version(): number {
     return this.rev;
   }

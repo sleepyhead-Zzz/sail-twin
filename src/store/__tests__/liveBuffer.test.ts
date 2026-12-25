@@ -15,9 +15,7 @@ describe("LiveBuffer", () => {
     }
     const buf = createLiveBuffer();
     expect(buf.capacity).toBe(DEFAULT_LIVE_BUFFER_CAPACITY);
-    expect(buf.count).toBe(0);
     expect(buf.size).toBe(0);
-    expect(buf.revision).toBe(0);
     expect(buf.version).toBe(0);
     expect(buf.getLatest()).toBeNull();
     expect(buf.getOldest()).toBeNull();
@@ -37,11 +35,11 @@ describe("LiveBuffer", () => {
     const oldestSlotBefore = buf.getOldest()!.frame;
     // Regressive packet rejected.
     expect(buf.push(createNeutralTelemetryFrame({ timestampSec: 2.5, x: 999 }), 2.5)).toBe(false);
-    expect(buf.count).toBe(3);
+    expect(buf.size).toBe(3);
 
     // 4th packet wraps into the oldest slot in place.
     expect(buf.push(createNeutralTelemetryFrame({ timestampSec: 4, x: 40 }), 4)).toBe(true);
-    expect(buf.count).toBe(3);
+    expect(buf.size).toBe(3);
     expect(buf.getOldest()!.frame.x).toBe(20);
     expect(buf.getLatest()!.frame).toBe(oldestSlotBefore);
     expect(buf.getLatest()!.frame.x).toBe(40);
@@ -109,10 +107,10 @@ describe("LiveBuffer", () => {
     expect(out.z).toBeCloseTo(-3 - 3 * 1.5, 12);
     expect(out.timestampSec).toBeCloseTo(3.5, 12);
 
-    const revBefore = buf.revision;
+    const verBefore = buf.version;
     buf.clear();
-    expect(buf.count).toBe(0);
-    expect(buf.revision).toBeGreaterThan(revBefore);
+    expect(buf.size).toBe(0);
+    expect(buf.version).toBeGreaterThan(verBefore);
     expect(buf.sampleInterpolated(2.5, out)).toBe(false);
   });
 });

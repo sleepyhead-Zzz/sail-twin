@@ -147,16 +147,16 @@ export function stepLiveDriver(
   const bufferReset =
     !driver.initialized ||
     latest.receivedAtSec < driver.lastLatestSec ||
-    buffer.count < driver.lastBufferCount ||
-    (buffer.count === 1 && buffer.revision !== driver.lastBufferRevision && !driver.hasObservedGap);
+    buffer.size < driver.lastBufferCount ||
+    (buffer.size === 1 && buffer.version !== driver.lastBufferRevision && !driver.hasObservedGap);
 
   if (bufferReset) {
     driver.initialized = true;
     driver.lastLatestSec = latest.receivedAtSec;
-    driver.lastBufferCount = buffer.count;
-    driver.lastBufferRevision = buffer.revision;
-    if (buffer.count >= 2) {
-      const avgGap = (latest.receivedAtSec - oldest.receivedAtSec) / (buffer.count - 1);
+    driver.lastBufferCount = buffer.size;
+    driver.lastBufferRevision = buffer.version;
+    if (buffer.size >= 2) {
+      const avgGap = (latest.receivedAtSec - oldest.receivedAtSec) / (buffer.size - 1);
       driver.estIntervalSec = clamp(avgGap, MIN_INTERVAL_SEC, MAX_INTERVAL_SEC);
       driver.hasObservedGap = true;
       driver.targetDelaySec = clamp(driver.estIntervalSec * 1.05, MIN_DELAY_SEC, MAX_DELAY_SEC);
@@ -189,8 +189,8 @@ export function stepLiveDriver(
       driver.lastLatestSec = latest.receivedAtSec;
       driver.reachedExtrapolationCap = false;
     }
-    driver.lastBufferCount = buffer.count;
-    driver.lastBufferRevision = buffer.revision;
+    driver.lastBufferCount = buffer.size;
+    driver.lastBufferRevision = buffer.version;
 
     const lagSec = latest.receivedAtSec - driver.playTimeSec;
     if (driver.playTimeSec < oldest.receivedAtSec - 0.05 || lagSec > MAX_CATCHUP_LAG_SEC) {

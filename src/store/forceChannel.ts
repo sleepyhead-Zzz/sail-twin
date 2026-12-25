@@ -7,9 +7,9 @@ import {
 } from "@/contracts";
 
 function writeVec3(target: MutableVec3, source: Vec3): void {
-  target.x = Number.isFinite(source.x) ? source.x : 0;
-  target.y = Number.isFinite(source.y) ? source.y : 0;
-  target.z = Number.isFinite(source.z) ? source.z : 0;
+  target.x = source.x;
+  target.y = source.y;
+  target.z = source.z;
 }
 
 function zeroVec3(target: MutableVec3): void {
@@ -26,21 +26,12 @@ export class ForceChannel {
   private readonly snapshot: MutableForceBreakdownSnapshot = createEmptyForceBreakdown();
   private rev = 0;
 
-  get revision(): number {
-    return this.rev;
-  }
-
-  /** Alias matching TelemetryChannel.version for uniform polling helpers. */
   get version(): number {
     return this.rev;
   }
 
   /** Borrowed read-only view of the live force breakdown. Do not retain across frames. */
   get live(): Readonly<ForceBreakdownSnapshot> {
-    return this.snapshot;
-  }
-
-  getLiveSnapshot(): Readonly<ForceBreakdownSnapshot> {
     return this.snapshot;
   }
 

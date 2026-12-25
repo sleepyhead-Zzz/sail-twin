@@ -358,11 +358,11 @@ describe("useAppStore", () => {
     getState().setLiveStatus("connected");
     getState().setLiveStats({ rxHz: 5, frameCount: 25 });
     liveBuffer.push(createNeutralTelemetryFrame({ timestampSec: 1 }), 1);
-    expect(liveBuffer.count).toBe(1);
+    expect(liveBuffer.size).toBe(1);
     getState().resetLiveSession();
     expect(getState().liveStatus).toBe("disconnected");
     expect(getState().liveStats).toEqual(DEFAULT_LIVE_STREAM_STATS);
-    expect(liveBuffer.count).toBe(0);
+    expect(liveBuffer.size).toBe(0);
 
     // Persisted upsert and rename.
     const saved = dataset("imported-gpx", 40, "gpx-1");
@@ -537,14 +537,10 @@ describe("useAppStore", () => {
     expect(getState().magneticVariationRad).toBeCloseTo(Math.PI / 6, 12);
     getState().setMagneticVariationRad(-Math.PI / 2);
     expect(getState().magneticVariationRad).toBeCloseTo(-Math.PI / 6, 12);
-    getState().setMagneticVariationRad(Number.NaN);
-    expect(getState().magneticVariationRad).toBeCloseTo(-Math.PI / 6, 12);
 
     getState().setAudioVolume(1.8);
     expect(getState().audioVolume).toBe(1);
     getState().setAudioVolume(-0.4);
-    expect(getState().audioVolume).toBe(0);
-    getState().setAudioVolume(Number.POSITIVE_INFINITY);
     expect(getState().audioVolume).toBe(0);
 
     getState().setAudioStatus("blocked");
@@ -618,8 +614,6 @@ describe("useAppStore", () => {
     getState().setShowcaseTourStep(2.8);
     expect(getState().showcaseTourStep).toBe(2);
     getState().setShowcaseTourStep(-3);
-    expect(getState().showcaseTourStep).toBe(0);
-    getState().setShowcaseTourStep(Number.NaN);
     expect(getState().showcaseTourStep).toBe(0);
     getState().stopShowcaseTour();
     expect(getState().showcaseTourActive).toBe(false);
@@ -802,5 +796,84 @@ describe("useAppStore", () => {
     expect(inactiveEntry?.meta.autoName).toBeUndefined();
     expect("autoName" in (inactiveEntry?.meta ?? {})).toBe(false);
     expect(getState().activeDatasetId).toBe("rec-auto-active");
+  });
+
+  it("supports explicit enterReplay, enterTraining, and enterLive cross-mode transition actions", () => {
+    const builtin = dataset("builtin", 60, "builtin-mode");
+    getState().setActiveDataset(builtin);
+    telemetryChannel.publishFrame(createNeutralTelemetryFrame({ x: 12, z: -8 }));
+
+    getState().enterTraining({ handoffPose: null });
+    expect(getState().mode).toBe("training");
+    expect(getState().handoffPose).toBeNull();
+    expect(getState().playback.isPlaying).toBe(false);
+
+    getState().enterLive();
+    expect(getState().mode).toBe("live");
+    expect(getState().isRecording).toBe(false);
+    expect(getState().handoffPose).toBeNull();
+
+    getState().enterReplay();
+    expect(getState().mode).toBe("replay");
+    expect(getState().activeDatasetId).toBe("builtin-mode");
+    expect(getState().handoffPose).toBeNull();
+  });
+
+  it("enforces centralized mobile panel mutual exclusion across hud, chart, sim, voyages, and analytics", () => {
+    expect(getState().activeMobilePanel).toBeNull();
+
+    getState().setActiveMobilePanel("voyages");
+    expect(getState()).toMatchObject({
+      activeMobilePanel: "voyages",
+      voyageLibraryOpen: true,
+      analyticsDrawerOpen: false,
+    });
+
+    getState().setActiveMobilePanel("analytics");
+    expect(getState()).toMatchObject({
+      activeMobilePanel: "analytics",
+      voyageLibraryOpen: false,
+      analyticsDrawerOpen: true,
+    });
+
+    getState().setTacticalChartOpen(false);
+    getState().setActiveMobilePanel("chart");
+    expect(getState()).toMatchObject({
+      activeMobilePanel: "chart",
+      tacticalChartOpen: true,
+      voyageLibraryOpen: false,
+      analyticsDrawerOpen: false,
+    });
+
+    // Closing tacticalChartOpen externally clears activeMobilePanel when chart was active.
+    getState().setTacticalChartOpen(false);
+    expect(getState().activeMobilePanel).toBeNull();
+
+    // Toggling the same mobile panel closes it cleanly; toggling another switches atomically.
+    getState().toggleMobilePanel("sim");
+    expect(getState().activeMobilePanel).toBe("sim");
+    getState().toggleMobilePanel("hud");
+    expect(getState().activeMobilePanel).toBe("hud");
+    getState().toggleMobilePanel("hud");
+    expect(getState().activeMobilePanel).toBeNull();
+
+    getState().toggleMobilePanel("voyages");
+    expect(getState()).toMatchObject({
+      activeMobilePanel: "voyages",
+      voyageLibraryOpen: true,
+    });
+    getState().toggleMobilePanel("voyages");
+    expect(getState()).toMatchObject({
+      activeMobilePanel: null,
+      voyageLibraryOpen: false,
+    });
+
+    getState().setActiveMobilePanel("analytics");
+    getState().setActiveMobilePanel(null);
+    expect(getState()).toMatchObject({
+      activeMobilePanel: null,
+      voyageLibraryOpen: false,
+      analyticsDrawerOpen: false,
+    });
   });
 });

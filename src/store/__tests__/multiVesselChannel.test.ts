@@ -14,7 +14,6 @@ describe("MultiVesselChannel", () => {
     const channel = createMultiVesselChannel();
     expect(channel.capacity).toBe(MAX_COMPARISON_VESSELS);
     expect(channel.getActiveCount()).toBe(0);
-    expect(channel.revision).toBe(0);
     expect(channel.version).toBe(0);
     expect(channel.getSlot(-1)).toBeNull();
     expect(channel.getSlot(MAX_COMPARISON_VESSELS)).toBeNull();
@@ -89,10 +88,10 @@ describe("MultiVesselChannel", () => {
     expect(channel.getSlot(2)?.active).toBe(false);
     expect(channel.getSlot(2)?.pose).toBe(initialPoseRefs[2]);
 
-    const revBefore = channel.revision;
+    const verBefore = channel.version;
     channel.clearAll();
     expect(channel.getActiveCount()).toBe(0);
-    expect(channel.revision).toBeGreaterThan(revBefore);
+    expect(channel.version).toBeGreaterThan(verBefore);
     expect(channel.getSlot(0)?.pose).toBe(initialPoseRefs[0]);
     expect(channel.getSlot(0)?.pose.x).toBe(0);
   });

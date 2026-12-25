@@ -524,7 +524,7 @@ export function OceanAudio() {
     volume: 0.75,
     weatherPreset: "golden",
   });
-  const lastCollisionRevRef = useRef(collisionChannel.revision);
+  const lastCollisionRevRef = useRef(collisionChannel.version);
   const suspendTimerRef = useRef<number | null>(null);
   const sfxTrackerRef = useRef(createSfxTrackerState());
   const sfxOutRef = useRef(createEmptySfxTriggerOutput());
@@ -638,7 +638,7 @@ export function OceanAudio() {
     const live = telemetryChannel.getLiveFrame();
 
     // Advance collision & SFX state machine even while muted so unmuting never replays stale triggers.
-    const collRev = collisionChannel.revision;
+    const collRev = collisionChannel.version;
     const hasNewCollision = collRev !== lastCollisionRevRef.current;
     lastCollisionRevRef.current = collRev;
 

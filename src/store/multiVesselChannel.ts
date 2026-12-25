@@ -79,11 +79,6 @@ export class MultiVesselChannel {
     }));
   }
 
-  get revision(): number {
-    return this.rev;
-  }
-
-  /** Alias matching TelemetryChannel.version. */
   get version(): number {
     return this.rev;
   }

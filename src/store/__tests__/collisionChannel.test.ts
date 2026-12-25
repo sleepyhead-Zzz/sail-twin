@@ -19,7 +19,6 @@ describe("CollisionChannel", () => {
     const channel = createCollisionChannel(3);
     expect(channel.capacity).toBe(3);
     expect(channel.size).toBe(0);
-    expect(channel.revision).toBe(0);
     expect(channel.version).toBe(0);
     expect(channel.getLatest()).toBeNull();
 
@@ -42,7 +41,6 @@ describe("CollisionChannel", () => {
     channel.pushFields("boundary", "outer-ring", 4.0, 16, 200, -100);
     expect(channel.size).toBe(3);
     expect(channel.totalCount).toBe(4);
-    expect(channel.revision).toBe(4);
     expect(channel.version).toBe(4);
     expect(channel.getLatest()).toEqual({
       kind: "boundary",
@@ -81,12 +79,12 @@ describe("CollisionChannel", () => {
     expect(channel.drain((ev) => secondDrain.push(ev.targetId))).toBe(1);
     expect(secondDrain).toEqual(["d1"]);
 
-    const revBeforeReset = channel.revision;
+    const verBeforeReset = channel.version;
     channel.reset();
     expect(channel.size).toBe(0);
     expect(channel.unreadCount).toBe(0);
     expect(channel.totalCount).toBe(0);
     expect(channel.getLatest()).toBeNull();
-    expect(channel.revision).toBeGreaterThan(revBeforeReset);
+    expect(channel.version).toBeGreaterThan(verBeforeReset);
   });
 });
