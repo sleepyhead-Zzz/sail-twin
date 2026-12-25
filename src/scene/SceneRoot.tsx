@@ -86,8 +86,11 @@ function WebGLContextMonitor({
   return null;
 }
 
-function SceneUnavailable() {
+export function SceneUnavailable() {
   const { t } = useTranslation();
+  useEffect(() => {
+    useAppStore.getState().setSceneReady(true);
+  }, []);
   return (
     <div className="pointer-events-auto fixed inset-0 z-40 grid place-items-center bg-slate-950 p-6">
       <div
@@ -179,6 +182,7 @@ export function SceneRoot() {
   const handleContextLost = useCallback(() => setContextLost(true), []);
   const handleContextRestored = useCallback(() => setContextLost(false), []);
   const handleRetry = useCallback(() => {
+    useAppStore.getState().setSceneReady(false);
     setContextLost(false);
     setRecoveryKey((n) => n + 1);
   }, []);
@@ -186,7 +190,7 @@ export function SceneRoot() {
   return (
     <>
       <ErrorBoundary fallback={<SceneUnavailable />}>
-        <div className="fixed inset-0 z-0">
+        <div className="fixed inset-0 z-0 touch-none">
           <Canvas
             key={recoveryKey}
             shadows

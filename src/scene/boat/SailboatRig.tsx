@@ -1,4 +1,4 @@
-import { Suspense } from "react";
+import { Suspense, useEffect } from "react";
 import { BOAT_NODE_NAMES } from "@/contracts";
 import { useAppStore } from "@/store";
 import { ErrorBoundary } from "../ErrorBoundary";
@@ -142,13 +142,27 @@ function ProceduralSailboatModel() {
   );
 }
 
+function SceneReadyReporter() {
+  useEffect(() => {
+    useAppStore.getState().setSceneReady(true);
+  }, []);
+  return null;
+}
+
 /** The lofted boat sails until the .glb arrives, and for good if it never does. */
 export function SailboatRig() {
-  const lofted = <ProceduralSailboatModel />;
   return (
-    <ErrorBoundary fallback={lofted}>
-      <Suspense fallback={lofted}>
+    <ErrorBoundary
+      fallback={
+        <>
+          <ProceduralSailboatModel />
+          <SceneReadyReporter />
+        </>
+      }
+    >
+      <Suspense fallback={<ProceduralSailboatModel />}>
         <GlbSailboatModel />
+        <SceneReadyReporter />
       </Suspense>
     </ErrorBoundary>
   );

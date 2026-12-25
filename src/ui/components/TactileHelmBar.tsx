@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DEG_TO_RAD, RAD_TO_DEG, type ManeuverAssistKind } from "@/contracts";
 import {
@@ -9,7 +9,6 @@ import {
 } from "@/domain";
 import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { formatSidedDeg } from "../format";
-import { applyManualRudder } from "./SimControlPanel";
 import { FOCUS_RING } from "./controls";
 
 const MAX_RUDDER_DEG = 35;
@@ -18,9 +17,35 @@ const MAX_JIB_DEG = 75;
 const DRAG_PIXELS_PER_FULL_LOCK = 68;
 const WHEEL_SPOKE_ANGLES = [0, 60, 120, 180, 240, 300] as const;
 
+const CLICK_RUDDER_STEP_DEG = 10;
+const HOLD_INITIAL_STEP_DEG = 8;
+const HOLD_REPEAT_STEP_DEG = 4;
+const HOLD_INITIAL_DELAY_MS = 150;
+const HOLD_REPEAT_INTERVAL_MS = 75;
+
+const TOUCH_BTN_HEIGHT = "min-h-11 md:min-h-0 md:h-7 [@media(pointer:coarse)]:min-h-11";
+
+type HoldDirection = -1 | 1;
+
 function clampRad(rad: number, limitDeg: number): number {
   const limit = limitDeg * DEG_TO_RAD;
   return Math.max(-limit, Math.min(limit, rad));
+}
+
+function applyManualHelmRudder(rudderAngleRad: number): void {
+  const { autopilot, maneuverAssist, clearManeuverAssist, setAutopilot, setControls } =
+    useAppStore.getState();
+  if (maneuverAssist !== null) clearManeuverAssist();
+  if (autopilot.mode !== "off") setAutopilot({ mode: "off" });
+  setControls({ rudderAngleRad: clampRad(rudderAngleRad, MAX_RUDDER_DEG) });
+}
+
+function readLiveOrManualRudderRad(): number {
+  const state = useAppStore.getState();
+  const isAssisted = state.autopilot.mode !== "off" || state.maneuverAssist !== null;
+  return isAssisted
+    ? clampRad(telemetryChannel.getLiveFrame().rudderAngleRad, MAX_RUDDER_DEG)
+    : state.controls.rudderAngleRad;
 }
 
 /** Triggers or cancels 1-click Tack / Gybe maneuver assist from the current live vessel frame. */
@@ -43,6 +68,7 @@ export function toggleOneClickManeuver(kind: ManeuverAssistKind): void {
 
 /**
  * Interactive 6-spoke ship's helm wheel + 1-click novice actions (Auto-Trim, Tack, Gybe, Physics Lab).
+ * Supports >= 44px touch targets on mobile/coarse pointers and press-and-hold continuous rudder stepping.
  */
 export function TactileHelmBar({
   simPanelOpen,
@@ -56,15 +82,43 @@ export function TactileHelmBar({
   const setControls = useAppStore((state) => state.setControls);
   const autopilotMode = useAppStore((state) => state.autopilot.mode);
   const maneuverAssist = useAppStore((state) => state.maneuverAssist);
-  const clearManeuverAssist = useAppStore((state) => state.clearManeuverAssist);
   const frame = useThrottledTelemetry(telemetryChannel, 12);
 
   const [keysHeld, setKeysHeld] = useState<{ a: boolean; d: boolean }>({ a: false, d: false });
+  const [pointerHeld, setPointerHeld] = useState<HoldDirection | null>(null);
   const dragRef = useRef<{ active: boolean; startX: number; startRad: number }>({
     active: false,
     startX: 0,
     startRad: 0,
   });
+  const holdRef = useRef<{
+    activePointer: number | null;
+    timeoutId: ReturnType<typeof setTimeout> | null;
+    intervalId: ReturnType<typeof setInterval> | null;
+    cleanupWindow: (() => void) | null;
+  }>({ activePointer: null, timeoutId: null, intervalId: null, cleanupWindow: null });
+  const suppressNextClickRef = useRef(false);
+
+  const stopHoldSteer = useCallback((resetClickSuppression = false) => {
+    const hold = holdRef.current;
+    hold.activePointer = null;
+    if (hold.timeoutId !== null) {
+      clearTimeout(hold.timeoutId);
+      hold.timeoutId = null;
+    }
+    if (hold.intervalId !== null) {
+      clearInterval(hold.intervalId);
+      hold.intervalId = null;
+    }
+    if (hold.cleanupWindow !== null) {
+      hold.cleanupWindow();
+      hold.cleanupWindow = null;
+    }
+    if (resetClickSuppression) {
+      suppressNextClickRef.current = false;
+    }
+    setPointerHeld(null);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -80,8 +134,9 @@ export function TactileHelmBar({
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      stopHoldSteer(true);
     };
-  }, []);
+  }, [stopHoldSteer]);
 
   const assisted = autopilotMode !== "off" || maneuverAssist !== null;
   const activeRudderRad = assisted
@@ -92,8 +147,82 @@ export function TactileHelmBar({
   const formattedRudder = formatSidedDeg(activeRudderRad, 0);
 
   function steerManual(nextRad: number) {
-    if (useAppStore.getState().maneuverAssist !== null) clearManeuverAssist();
-    applyManualRudder(clampRad(nextRad, MAX_RUDDER_DEG));
+    applyManualHelmRudder(nextRad);
+  }
+
+  function stepRudder(dir: HoldDirection, stepDeg: number) {
+    steerManual(readLiveOrManualRudderRad() + dir * stepDeg * DEG_TO_RAD);
+  }
+
+  function startHoldSteer(dir: HoldDirection, event: React.PointerEvent<HTMLButtonElement>) {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    stopHoldSteer(false);
+    const pointer = event.pointerId;
+    holdRef.current.activePointer = pointer;
+    suppressNextClickRef.current = true;
+    setPointerHeld(dir);
+    stepRudder(dir, HOLD_INITIAL_STEP_DEG);
+
+    const onWindowPointerUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointer) return;
+      stopHoldSteer(false);
+    };
+    const onWindowPointerCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointer) return;
+      stopHoldSteer(true);
+    };
+    const onWindowBlur = () => stopHoldSteer(true);
+    window.addEventListener("pointerup", onWindowPointerUp);
+    window.addEventListener("pointercancel", onWindowPointerCancel);
+    window.addEventListener("blur", onWindowBlur);
+    holdRef.current.cleanupWindow = () => {
+      window.removeEventListener("pointerup", onWindowPointerUp);
+      window.removeEventListener("pointercancel", onWindowPointerCancel);
+      window.removeEventListener("blur", onWindowBlur);
+    };
+
+    holdRef.current.timeoutId = setTimeout(() => {
+      holdRef.current.timeoutId = null;
+      holdRef.current.intervalId = setInterval(() => {
+        stepRudder(dir, HOLD_REPEAT_STEP_DEG);
+      }, HOLD_REPEAT_INTERVAL_MS);
+    }, HOLD_INITIAL_DELAY_MS);
+  }
+
+  function handleSteerPointerUp(event: React.PointerEvent<HTMLButtonElement>) {
+    if (holdRef.current.activePointer !== event.pointerId) return;
+    stopHoldSteer(false);
+  }
+
+  function handleSteerPointerCancel(event: React.PointerEvent<HTMLButtonElement>) {
+    if (holdRef.current.activePointer !== event.pointerId) return;
+    stopHoldSteer(true);
+  }
+
+  function handleSteerPointerLeave(event: React.PointerEvent<HTMLButtonElement>) {
+    // On touchscreens, pointerleave fires AFTER pointerup and BEFORE click; ignore it once inactive
+    // so suppressNextClickRef stays intact and never double-steps on finger lift.
+    if (holdRef.current.activePointer !== event.pointerId) return;
+    stopHoldSteer(true);
+  }
+
+  function handleSteerBlur() {
+    if (holdRef.current.activePointer === null) return;
+    stopHoldSteer(true);
+  }
+
+  function handleSteerKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
+    if (event.key === "Enter" || event.key === " ") {
+      suppressNextClickRef.current = false;
+    }
+  }
+
+  function handleSteerClick(dir: HoldDirection) {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
+    stepRudder(dir, CLICK_RUDDER_STEP_DEG);
   }
 
   function toggleAutoTrim() {
@@ -111,32 +240,40 @@ export function TactileHelmBar({
 
   const tacking = maneuverAssist?.kind === "tack";
   const gybing = maneuverAssist?.kind === "gybe";
+  const portActive = keysHeld.a || pointerHeld === -1;
+  const stbdActive = keysHeld.d || pointerHeld === 1;
 
   return (
     <div
       role="group"
       aria-label={t("helm.region")}
       data-testid="tactile-helm-bar"
-      className="flex flex-wrap items-center justify-between gap-2.5"
+      className="flex flex-wrap items-center justify-between gap-2 sm:gap-2.5"
     >
-      {/* Left: Tactile 6-spoke wheel + A/D indicators + quick Port/Center/Stbd */}
-      <div className="flex items-center gap-2">
+      {/* Left: Tactile 6-spoke wheel + A/D indicators + press-and-hold Port/Center/Stbd */}
+      <div className="flex max-w-full items-center gap-1.5 sm:gap-2">
         <button
           type="button"
           data-testid="btn-helm-port"
-          onClick={() => steerManual(activeRudderRad - 10 * DEG_TO_RAD)}
-          className={`flex h-7 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors ${FOCUS_RING} ${
-            keysHeld.a
+          onPointerDown={(event) => startHoldSteer(-1, event)}
+          onPointerUp={handleSteerPointerUp}
+          onPointerCancel={handleSteerPointerCancel}
+          onPointerLeave={handleSteerPointerLeave}
+          onBlur={handleSteerBlur}
+          onKeyDown={handleSteerKeyDown}
+          onClick={() => handleSteerClick(-1)}
+          className={`flex ${TOUCH_BTN_HEIGHT} min-w-11 cursor-pointer touch-none items-center justify-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium select-none transition-colors md:min-w-0 md:px-2 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING} ${
+            portActive
               ? "border-cyan-300 bg-cyan-400/25 text-cyan-100 shadow-[0_0_10px_rgba(34,211,238,0.4)]"
               : "border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"
           }`}
         >
-          <kbd className="font-mono text-[10px] text-cyan-200">A</kbd>
+          <kbd className="hidden font-mono text-[10px] text-cyan-200 sm:inline">A</kbd>
           <span>{t("helm.portBtn")}</span>
         </button>
 
         {/* Interactive draggable 6-spoke ship's helm wheel */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <div
             role="slider"
             tabIndex={0}
@@ -165,6 +302,12 @@ export function TactileHelmBar({
                 event.currentTarget.releasePointerCapture(event.pointerId);
               }
             }}
+            onPointerCancel={(event) => {
+              dragRef.current.active = false;
+              if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+            }}
             onDoubleClick={() => steerManual(0)}
             onKeyDown={(event) => {
               if (event.key === "ArrowLeft") {
@@ -178,9 +321,13 @@ export function TactileHelmBar({
                 steerManual(0);
               }
             }}
-            className={`relative grid size-12 shrink-0 cursor-grab touch-none place-items-center rounded-full border border-cyan-300/30 bg-slate-900/80 shadow-inner select-none active:cursor-grabbing ${FOCUS_RING}`}
+            className={`relative grid size-14 shrink-0 cursor-grab touch-none place-items-center rounded-full border border-cyan-300/30 bg-slate-900/80 shadow-inner select-none active:cursor-grabbing md:size-12 [@media(pointer:coarse)]:size-14 ${FOCUS_RING}`}
           >
-            <svg viewBox="-26 -26 52 52" className="size-11" aria-hidden="true">
+            <svg
+              viewBox="-26 -26 52 52"
+              className="size-12 md:size-11 [@media(pointer:coarse)]:size-12"
+              aria-hidden="true"
+            >
               <g transform={`rotate(${wheelSpinDeg.toFixed(1)})`}>
                 <circle r="16.5" className="fill-none stroke-amber-300/80" strokeWidth="2.6" />
                 <circle r="5" className="fill-slate-800 stroke-cyan-300/75" strokeWidth="1.5" />
@@ -218,7 +365,7 @@ export function TactileHelmBar({
               type="button"
               data-testid="btn-helm-center"
               onClick={() => steerManual(0)}
-              className={`mt-0.5 cursor-pointer text-left text-[10px] text-slate-400 transition-colors hover:text-cyan-200 ${FOCUS_RING}`}
+              className={`mt-0.5 inline-flex min-h-11 cursor-pointer items-center text-left text-[11px] text-slate-300 transition-colors hover:text-cyan-200 md:min-h-0 md:text-[10px] md:text-slate-400 [@media(pointer:coarse)]:min-h-11 ${FOCUS_RING}`}
             >
               {t("helm.centerBtn")}
             </button>
@@ -228,26 +375,32 @@ export function TactileHelmBar({
         <button
           type="button"
           data-testid="btn-helm-starboard"
-          onClick={() => steerManual(activeRudderRad + 10 * DEG_TO_RAD)}
-          className={`flex h-7 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors ${FOCUS_RING} ${
-            keysHeld.d
+          onPointerDown={(event) => startHoldSteer(1, event)}
+          onPointerUp={handleSteerPointerUp}
+          onPointerCancel={handleSteerPointerCancel}
+          onPointerLeave={handleSteerPointerLeave}
+          onBlur={handleSteerBlur}
+          onKeyDown={handleSteerKeyDown}
+          onClick={() => handleSteerClick(1)}
+          className={`flex ${TOUCH_BTN_HEIGHT} min-w-11 cursor-pointer touch-none items-center justify-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium select-none transition-colors md:min-w-0 md:px-2 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING} ${
+            stbdActive
               ? "border-cyan-300 bg-cyan-400/25 text-cyan-100 shadow-[0_0_10px_rgba(34,211,238,0.4)]"
               : "border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"
           }`}
         >
           <span>{t("helm.starboardBtn")}</span>
-          <kbd className="font-mono text-[10px] text-cyan-200">D</kbd>
+          <kbd className="hidden font-mono text-[10px] text-cyan-200 sm:inline">D</kbd>
         </button>
       </div>
 
       {/* Right: Novice 1-click actions (Auto-Trim, 1-Click Tack, 1-Click Gybe, Physics Lab) */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex max-w-full flex-wrap items-center gap-1.5">
         <button
           type="button"
           data-testid="btn-helm-auto-trim"
           aria-pressed={controls.autoTrim}
           onClick={toggleAutoTrim}
-          className={`h-7 cursor-pointer rounded-lg border px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors ${FOCUS_RING} ${
+          className={`${TOUCH_BTN_HEIGHT} cursor-pointer rounded-lg border px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors ${FOCUS_RING} ${
             controls.autoTrim
               ? "border-emerald-400/45 bg-emerald-500/18 text-emerald-100"
               : "border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"
@@ -261,7 +414,7 @@ export function TactileHelmBar({
           data-testid="btn-helm-tack"
           aria-pressed={tacking}
           onClick={() => toggleOneClickManeuver("tack")}
-          className={`h-7 cursor-pointer rounded-lg border px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors ${FOCUS_RING} ${
+          className={`${TOUCH_BTN_HEIGHT} cursor-pointer rounded-lg border px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors ${FOCUS_RING} ${
             tacking
               ? "animate-pulse border-amber-300 bg-amber-400/25 text-amber-100"
               : "border-cyan-300/30 bg-cyan-400/12 text-cyan-100 hover:bg-cyan-400/22"
@@ -275,7 +428,7 @@ export function TactileHelmBar({
           data-testid="btn-helm-gybe"
           aria-pressed={gybing}
           onClick={() => toggleOneClickManeuver("gybe")}
-          className={`h-7 cursor-pointer rounded-lg border px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors ${FOCUS_RING} ${
+          className={`${TOUCH_BTN_HEIGHT} cursor-pointer rounded-lg border px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors ${FOCUS_RING} ${
             gybing
               ? "animate-pulse border-amber-300 bg-amber-400/25 text-amber-100"
               : "border-sky-300/30 bg-sky-400/12 text-sky-100 hover:bg-sky-400/22"
@@ -289,7 +442,7 @@ export function TactileHelmBar({
           data-testid="btn-helm-physics-lab"
           aria-pressed={simPanelOpen}
           onClick={onToggleSimPanel}
-          className={`h-7 cursor-pointer rounded-lg border px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors ${FOCUS_RING} ${
+          className={`${TOUCH_BTN_HEIGHT} cursor-pointer rounded-lg border px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors ${FOCUS_RING} ${
             simPanelOpen
               ? "border-cyan-300/45 bg-cyan-400/18 text-cyan-100"
               : "border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"

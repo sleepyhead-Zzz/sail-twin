@@ -240,14 +240,16 @@ export function ViewportControls() {
 
   return (
     <>
-      <SegmentedControl
-        label={t("controls.camera")}
-        testIdPrefix="btn-cam"
-        options={CAMERAS.map((value) => ({ value, label: t(`controls.${value}`) }))}
-        value={cameraPreset}
-        onChange={setCameraPreset}
-        compact
-      />
+      <div className="no-scrollbar max-w-full overflow-x-auto">
+        <SegmentedControl
+          label={t("controls.camera")}
+          testIdPrefix="btn-cam"
+          options={CAMERAS.map((value) => ({ value, label: t(`controls.${value}`) }))}
+          value={cameraPreset}
+          onChange={setCameraPreset}
+          compact
+        />
+      </div>
 
       {viewMode === "pro" ? (
         <div role="group" aria-label={t("controls.layers")} className="flex flex-wrap gap-0.5">

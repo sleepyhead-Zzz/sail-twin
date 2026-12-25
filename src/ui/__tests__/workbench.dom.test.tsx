@@ -31,6 +31,7 @@ import { VoyageChartsDrawer } from "../components/VoyageChartsDrawer";
 import { VoyageLibraryDrawer } from "../components/VoyageLibraryDrawer";
 import { i18next, setAppLocale } from "../i18n";
 import { Z_LAYER } from "../layers";
+import { markOnboardingDismissed } from "../onboardingPersistence";
 import { switchMode } from "../recording";
 import { SETTINGS_STORAGE_KEY } from "../settingsPersistence";
 import { showcaseTourController } from "../showcaseTour";
@@ -159,7 +160,7 @@ describe("SettingsModal + localStorage persistence", () => {
 
     fireEvent.click(screen.getByTestId("btn-header-more"));
     fireEvent.click(screen.getByTestId("btn-open-settings"));
-    expect(screen.getByTestId("settings-modal")).toBeTruthy();
+    expect(await screen.findByTestId("settings-modal")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("btn-setting-speed-kmh"));
     fireEvent.click(screen.getByTestId("btn-setting-weather-dusk"));
@@ -626,7 +627,13 @@ describe("UX Slice C: Showcase vs Pro, Glossary, Story Banner, Tactile Helm, Pol
     fireEvent.keyDown(polarGlossary, { key: "Escape" });
     expect(screen.queryByTestId("glossary-popover-polar")).toBeNull();
 
-    // Audio unlock invite pill unlocks audio on click and disappears.
+    // OnboardingCard is shown on fresh mount and is strictly mutually exclusive with AudioUnlockInvite.
+    expect(screen.getByTestId("onboarding-card")).toBeTruthy();
+    expect(screen.queryByTestId("audio-unlock-invite")).toBeNull();
+
+    // Dismissing OnboardingCard without enabling audio reveals AudioUnlockInvite.
+    fireEvent.click(screen.getByTestId("btn-onboarding-explore"));
+    expect(screen.queryByTestId("onboarding-card")).toBeNull();
     expect(screen.getByTestId("audio-unlock-invite")).toBeTruthy();
     fireEvent.click(screen.getByTestId("btn-audio-unlock-invite"));
     expect(useAppStore.getState().audioEnabled).toBe(true);
@@ -776,7 +783,8 @@ describe("UX Slice C: Showcase vs Pro, Glossary, Story Banner, Tactile Helm, Pol
     expect(useAppStore.getState().showcaseTourActive).toBe(false);
   });
 
-  it("uses crisp inline SVG icons (no emoji tofu), non-overlapping left column, and hides VoyageChartsDrawer outside Replay", () => {
+  it("uses crisp inline SVG icons (no emoji tofu), non-overlapping left column, and hides VoyageChartsDrawer outside Replay", async () => {
+    markOnboardingDismissed();
     useAppStore.setState({
       mode: "replay",
       viewMode: "pro",
@@ -799,8 +807,8 @@ describe("UX Slice C: Showcase vs Pro, Glossary, Story Banner, Tactile Helm, Pol
     expect(leftCol.contains(screen.getByTestId("hud-panel"))).toBe(true);
     expect(leftCol.contains(screen.getByTestId("audio-unlock-invite"))).toBe(true);
 
-    // VoyageChartsDrawer is open in Replay, then hides immediately when leaving Replay.
-    expect(screen.getByTestId("analytics-drawer")).toBeTruthy();
+    // VoyageChartsDrawer is lazy-loaded and open in Replay, then hides immediately when leaving Replay.
+    expect(await screen.findByTestId("analytics-drawer")).toBeTruthy();
     fireEvent.click(screen.getByTestId("btn-mode-simulation"));
     expect(useAppStore.getState().mode).toBe("simulation");
     expect(useAppStore.getState().analyticsDrawerOpen).toBe(false);
@@ -1320,6 +1328,7 @@ describe("i18n overhaul DOM regressions (punctuation, grades, autoName, units, m
   });
 
   it("opens Showcase Layers popover, obeys single-layer Escape during Showcase Tour, and resets cleanly across Showcase -> Pro -> Showcase", () => {
+    markOnboardingDismissed();
     useAppStore.getState().setViewMode("showcase");
     renderWithI18n(<HudRoot />);
 
@@ -1396,5 +1405,64 @@ describe("i18n overhaul DOM regressions (punctuation, grades, autoName, units, m
     });
     const enBanner = screen.getByTestId("live-error-banner");
     expect(enBanner.textContent).toContain('Unsupported WebSocket scheme "http:"');
+  });
+
+  it("displays non-blocking SceneLoadingPill until sceneReady becomes true and lazily mounts all split modals/drawers", async () => {
+    markOnboardingDismissed();
+    useAppStore.getState().setSceneReady(false);
+    renderWithI18n(<HudRoot />);
+
+    // SceneLoadingPill renders inside floating-status-stack while sceneReady === false.
+    const pill = screen.getByTestId("scene-loading-pill");
+    expect(screen.getByTestId("floating-status-stack").contains(pill)).toBe(true);
+
+    act(() => {
+      useAppStore.getState().setSceneReady(true);
+    });
+    expect(screen.queryByTestId("scene-loading-pill")).toBeNull();
+
+    // Reappears on WebGL context recovery reset.
+    act(() => {
+      useAppStore.getState().setSceneReady(false);
+    });
+    expect(screen.getByTestId("scene-loading-pill")).toBeTruthy();
+    act(() => {
+      useAppStore.getState().setSceneReady(true);
+    });
+
+    // Lazy ImportModal + VoyageLibraryDrawer + VoyageChartsDrawer
+    fireEvent.click(screen.getByTestId("btn-header-more"));
+    fireEvent.click(screen.getByTestId("btn-open-import"));
+    expect(await screen.findByTestId("import-modal")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("btn-import-close"));
+    expect(screen.queryByTestId("import-modal")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("btn-toggle-voyages"));
+    expect(await screen.findByTestId("voyage-library-drawer")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("btn-toggle-analytics"));
+    expect(await screen.findByTestId("analytics-drawer")).toBeTruthy();
+
+    // Lazy CourseEditorModal + SimControlPanel in Simulation mode
+    fireEvent.click(screen.getByTestId("btn-mode-simulation"));
+    expect(await screen.findByTestId("sim-control-panel")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("btn-open-courses"));
+    expect(await screen.findByTestId("course-editor-modal")).toBeTruthy();
+    act(() => {
+      useAppStore.getState().setCourseEditorOpen(false);
+    });
+
+    // Lazy LiveConnectModal in Live mode
+    fireEvent.click(screen.getByTestId("btn-mode-live"));
+    fireEvent.click(screen.getByTestId("btn-open-live-connect"));
+    expect(await screen.findByTestId("live-connect-modal")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("btn-live-modal-close"));
+
+    // Lazy MissionSelectionHallModal + ScorecardModal in Training mode
+    fireEvent.click(screen.getByTestId("btn-mode-training"));
+    expect(await screen.findByTestId("training-mission-hall")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("btn-start-mission-tack-drill"));
+    expect(await screen.findByTestId("training-mission-hud")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("btn-finish-mission"));
+    expect(await screen.findByTestId("scorecard-modal")).toBeTruthy();
   });
 });

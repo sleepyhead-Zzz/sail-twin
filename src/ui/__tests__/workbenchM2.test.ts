@@ -53,6 +53,7 @@ import {
 } from "../components/TacticalChart2D";
 import { TelemetryHud, formatPolarEfficiency } from "../components/TelemetryHud";
 import { TimelineBar } from "../components/TimelineBar";
+import { MissionSelectionHallModal } from "../components/TrainingMissionPanel";
 import { VoyageChartsDrawer, buildSeriesPaths } from "../components/VoyageChartsDrawer";
 import { VoyageLibraryDrawer } from "../components/VoyageLibraryDrawer";
 import { i18next } from "../i18n";
@@ -419,9 +420,14 @@ describe("Live controller, LiveBar, LiveConnectModal, ImportModal, and Workbench
     expect(hudHtml).toContain('data-testid="btn-toggle-analytics"');
     expect(hudHtml).toContain('data-testid="btn-header-more"');
 
-    // Training mode renders the mission selection hall when no mission is active yet.
+    // Training mode renders TrainingBottomBar & Missions trigger in HudRoot, and MissionSelectionHallModal directly.
     useAppStore.getState().enterSimulation({ mode: "training" });
-    expect(renderHtml(createElement(HudRoot))).toContain('data-testid="training-mission-hall"');
+    const trainingHudHtml = renderHtml(createElement(HudRoot));
+    expect(trainingHudHtml).toContain('data-testid="training-bottom-bar"');
+    expect(trainingHudHtml).toContain('data-testid="btn-open-missions"');
+    expect(renderHtml(createElement(MissionSelectionHallModal))).toContain(
+      'data-testid="training-mission-hall"',
+    );
 
     // Demo pack quick-launchers.
     launchDemoPack("regatta");

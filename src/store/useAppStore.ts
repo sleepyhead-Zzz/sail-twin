@@ -89,6 +89,7 @@ export interface AppState {
   weatherPreset: WeatherPresetId;
   graphicsQuality: GraphicsQuality;
   physicsEngineStatus: PhysicsEngineStatus;
+  sceneReady: boolean;
   activeCourse: CourseSpec;
   customCourses: readonly CourseSpec[];
   activeMissionId: MissionId | null;
@@ -161,6 +162,7 @@ export interface AppState {
   setWeatherPreset(weatherPreset: WeatherPresetId): void;
   setGraphicsQuality(graphicsQuality: GraphicsQuality): void;
   setPhysicsEngineStatus(physicsEngineStatus: PhysicsEngineStatus): void;
+  setSceneReady(sceneReady: boolean): void;
   setActiveCourse(activeCourse: CourseSpec): void;
   saveCustomCourse(course: CourseSpec): void;
   deleteCustomCourse(courseId: string): void;
@@ -323,6 +325,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   weatherPreset: "golden",
   graphicsQuality: "high",
   physicsEngineStatus: "idle",
+  sceneReady: false,
   activeCourse: DEFAULT_COURSE_SPEC,
   customCourses: [],
   activeMissionId: null,
@@ -496,6 +499,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setWeatherPreset: (weatherPreset) => set({ weatherPreset }),
   setGraphicsQuality: (graphicsQuality) => set({ graphicsQuality }),
   setPhysicsEngineStatus: (physicsEngineStatus) => set({ physicsEngineStatus }),
+  setSceneReady: (sceneReady) => set({ sceneReady }),
   setActiveCourse: (activeCourse) => set({ activeCourse }),
   saveCustomCourse: (course) =>
     set(({ customCourses }) => ({ customCourses: upsertById(customCourses, course) })),

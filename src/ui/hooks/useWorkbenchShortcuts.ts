@@ -58,7 +58,8 @@ function hasOpenHeaderMenu(): boolean {
   if (typeof document !== "undefined" && typeof document.querySelector === "function") {
     return (
       document.querySelector('[data-header-menu-open="true"]') !== null ||
-      document.querySelector('[data-viewport-popover-open="true"]') !== null
+      document.querySelector('[data-viewport-popover-open="true"]') !== null ||
+      document.querySelector('[data-onboarding-open="true"]') !== null
     );
   }
   return false;
@@ -88,7 +89,7 @@ function hasOpenModalDialog(): boolean {
  * Strictly ignores editable inputs, never steals `Space` from Sim/Training rudder centering,
  * and enforces a single-layer `Escape` stack:
  * 1) Open `<dialog>` -> close ONLY the dialog (never also cancel showcase tour or presentation).
- * 2) Open header dropdown (`[data-header-menu-open="true"]`) -> let menu close ONLY itself.
+ * 2) Open header dropdown / popover / onboarding card (`[data-header-menu-open="true"]`, `[data-viewport-popover-open="true"]`, `[data-onboarding-open="true"]`) -> let it close ONLY itself.
  * 3) Active 30s Showcase Tour -> stop tour.
  * 4) Active Presentation Mode -> exit presentation.
  */

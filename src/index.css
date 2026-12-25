@@ -17,11 +17,27 @@
 
 body {
   overflow: hidden;
+  overscroll-behavior: none;
 }
 
 body,
 #root {
   min-height: 100dvh;
+}
+
+.safe-hud-inset {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .timeline-range {

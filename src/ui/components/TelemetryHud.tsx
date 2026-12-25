@@ -31,6 +31,7 @@ import {
 import { DerivedBadge } from "./DerivedBadge";
 import { GlossaryTerm } from "./GlossaryTerm";
 import { Sparklines } from "./Sparklines";
+import { FOCUS_RING } from "./controls";
 
 const MINUS = "\u2212";
 const VMG_SOURCE_FIELDS: readonly TelemetryFieldKey[] = ["vx", "vz", "trueWindDirRad"];
@@ -295,7 +296,17 @@ function RigReadout({
   );
 }
 
-export function TelemetryHud() {
+export interface TelemetryHudProps {
+  readonly mobileCompact?: boolean;
+  readonly mobileExpanded?: boolean;
+  readonly onMobileExpandedChange?: (expanded: boolean) => void;
+}
+
+export function TelemetryHud({
+  mobileCompact = false,
+  mobileExpanded = false,
+  onMobileExpandedChange,
+}: TelemetryHudProps = {}) {
   const { t, i18n } = useTranslation();
   const locale = normalizeLocale(i18n.language);
   const units = SHARED_UNIT_LABELS[locale];
@@ -334,6 +345,54 @@ export function TelemetryHud() {
 
   const showShowcaseDerivedBadge = hasAnyDerivedField(mode, activeDataset);
 
+  // Mobile collapsed 3-metric top-left pill (SOG / HDG / TWS) — tap to expand full HUD.
+  if (mobileCompact && !mobileExpanded) {
+    return (
+      <button
+        type="button"
+        data-testid="hud-mobile-pill"
+        aria-expanded={false}
+        aria-label={t("hud.expandMobile")}
+        inert={!visible}
+        onClick={() => onMobileExpandedChange?.(true)}
+        className={`glass-surface-1 animate-panel-in pointer-events-auto inline-flex max-w-[calc(100vw-1.5rem)] cursor-pointer items-center gap-2.5 rounded-full px-3 py-1.5 text-left text-slate-100 transition-[opacity,translate,visibility] duration-200 ease-out hover:border-cyan-300/40 motion-reduce:transition-none ${FOCUS_RING} ${
+          visible ? "" : "invisible -translate-x-3 opacity-0"
+        }`}
+      >
+        <span className="flex items-baseline gap-1 font-mono text-xs tabular-nums">
+          <span className="font-sans text-[10px] text-slate-400">{t("hud.sogShort")}</span>
+          <span className="font-semibold text-white">{formatSpeed(frame.sogMps, speedUnit)}</span>
+          <span className="text-[10px] text-slate-400">{unitLabel}</span>
+        </span>
+        <span aria-hidden="true" className="h-3 w-px bg-white/15" />
+        <span className="flex items-baseline gap-1 font-mono text-xs tabular-nums">
+          <span className="font-sans text-[10px] text-slate-400">{t("hud.hdgShort")}</span>
+          <span className="font-medium text-slate-100">
+            {formatBearingWithRef(frame.headingRad, magneticVariationDeg, locale)}
+          </span>
+        </span>
+        <span aria-hidden="true" className="h-3 w-px bg-white/15" />
+        <span className="flex items-baseline gap-1 font-mono text-xs tabular-nums">
+          <span className="font-sans text-[10px] text-amber-300/90">{t("hud.twsShort")}</span>
+          <span className="font-medium text-slate-100">
+            {formatSpeed(frame.trueWindSpeedMps, speedUnit)}
+          </span>
+          <span className="text-[10px] text-slate-400">{unitLabel}</span>
+        </span>
+        <svg
+          viewBox="0 0 16 16"
+          className="size-3.5 shrink-0 fill-none stroke-cyan-300"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M4.5 6.5 8 10l3.5-3.5" />
+        </svg>
+      </button>
+    );
+  }
+
   // Showcase (Broadcast) Tier: sleek compact SailGP 4-KPI card with zero `derived` spam.
   if (viewMode === "showcase") {
     return (
@@ -342,9 +401,9 @@ export function TelemetryHud() {
         data-view-mode="showcase"
         aria-label={t("hud.title")}
         inert={!visible}
-        className={`glass-surface-1 animate-panel-in pointer-events-auto max-h-full w-64 overflow-y-auto rounded-2xl text-slate-100 transition-[opacity,translate,visibility] duration-200 ease-out motion-reduce:transition-none ${
-          visible ? "" : "invisible -translate-x-3 opacity-0"
-        }`}
+        className={`glass-surface-1 animate-panel-in pointer-events-auto max-h-full overflow-y-auto rounded-2xl text-slate-100 transition-[opacity,translate,visibility] duration-200 ease-out motion-reduce:transition-none ${
+          mobileCompact ? "w-[min(17.5rem,calc(100vw-1.5rem))]" : "w-64"
+        } ${visible ? "" : "invisible -translate-x-3 opacity-0"}`}
       >
         <header className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2">
           <div className="flex items-center gap-1.5">
@@ -361,12 +420,34 @@ export function TelemetryHud() {
               </span>
             )}
           </div>
-          <span
-            data-testid="hud-time"
-            className="font-mono text-[11px] tabular-nums text-slate-400"
-          >
-            {formatClock(frame.timestampSec)}
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span
+              data-testid="hud-time"
+              className="font-mono text-[11px] tabular-nums text-slate-400"
+            >
+              {formatClock(frame.timestampSec)}
+            </span>
+            {mobileCompact && (
+              <button
+                type="button"
+                data-testid="btn-collapse-mobile-hud"
+                aria-label={t("hud.collapseMobile")}
+                onClick={() => onMobileExpandedChange?.(false)}
+                className={`grid size-6 cursor-pointer place-items-center rounded-md text-slate-300 transition-colors hover:bg-white/10 hover:text-white ${FOCUS_RING}`}
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  className="size-3.5 fill-none stroke-current"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4.5 9.5 8 6l3.5 3.5" />
+                </svg>
+              </button>
+            )}
+          </div>
         </header>
 
         {/* 1. Hero Speed + Heading + Compact Compass Rose */}
@@ -485,15 +566,37 @@ export function TelemetryHud() {
       data-view-mode="pro"
       aria-label={t("hud.title")}
       inert={!visible}
-      className={`glass-surface-2 animate-panel-in pointer-events-auto max-h-full w-72 overflow-y-auto rounded-xl text-slate-100 transition-[opacity,translate,visibility] duration-200 ease-out motion-reduce:transition-none ${
-        visible ? "" : "invisible -translate-x-3 opacity-0"
-      }`}
+      className={`glass-surface-2 animate-panel-in pointer-events-auto max-h-full overflow-y-auto rounded-xl text-slate-100 transition-[opacity,translate,visibility] duration-200 ease-out motion-reduce:transition-none ${
+        mobileCompact ? "w-[min(18rem,calc(100vw-1.5rem))]" : "w-72"
+      } ${visible ? "" : "invisible -translate-x-3 opacity-0"}`}
     >
-      <header className="flex items-baseline justify-between px-4 py-2.5">
+      <header className="flex items-center justify-between px-4 py-2.5">
         <span className="text-xs font-medium text-slate-300">{t("hud.title")}</span>
-        <span data-testid="hud-time" className="font-mono text-xs tabular-nums text-slate-300">
-          {formatClock(frame.timestampSec)}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span data-testid="hud-time" className="font-mono text-xs tabular-nums text-slate-300">
+            {formatClock(frame.timestampSec)}
+          </span>
+          {mobileCompact && (
+            <button
+              type="button"
+              data-testid="btn-collapse-mobile-hud"
+              aria-label={t("hud.collapseMobile")}
+              onClick={() => onMobileExpandedChange?.(false)}
+              className={`grid size-6 cursor-pointer place-items-center rounded-md text-slate-300 transition-colors hover:bg-white/10 hover:text-white ${FOCUS_RING}`}
+            >
+              <svg
+                viewBox="0 0 16 16"
+                className="size-3.5 fill-none stroke-current"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4.5 9.5 8 6l3.5 3.5" />
+              </svg>
+            </button>
+          )}
+        </div>
       </header>
 
       <Section title={t("hud.navigation")}>

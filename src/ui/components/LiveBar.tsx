@@ -1,9 +1,42 @@
 import { useTranslation } from "react-i18next";
+import type { LiveStreamStatus } from "@/contracts";
 import { recordingBuffer, telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { formatDuration } from "../format";
 import { liveController } from "../liveController";
-import { liveStatusDotClass, liveStatusLabelKey } from "./LiveConnectModal";
 import { FOCUS_RING, ViewportControls } from "./controls";
+
+export function liveStatusLabelKey(status: LiveStreamStatus) {
+  switch (status) {
+    case "connected":
+      return "live.statusConnected" as const;
+    case "connecting":
+      return "live.statusConnecting" as const;
+    case "reconnecting":
+      return "live.statusReconnecting" as const;
+    case "degraded":
+      return "live.statusDegraded" as const;
+    case "error":
+      return "live.statusError" as const;
+    default:
+      return "live.statusDisconnected" as const;
+  }
+}
+
+export function liveStatusDotClass(status: LiveStreamStatus): string {
+  switch (status) {
+    case "connected":
+      return "bg-emerald-400";
+    case "connecting":
+    case "reconnecting":
+      return "bg-cyan-300 animate-pulse motion-reduce:animate-none";
+    case "degraded":
+      return "bg-amber-400";
+    case "error":
+      return "bg-red-400";
+    default:
+      return "bg-slate-500";
+  }
+}
 
 function LiveRecordingCounter() {
   const { t } = useTranslation();
@@ -33,10 +66,10 @@ export function LiveBar({ onConfigure }: { onConfigure: () => void }) {
       role="region"
       aria-label={t("live.region")}
       data-testid="live-bar"
-      className="glass-surface-2 pointer-events-auto w-full max-w-4xl rounded-2xl px-4 py-2.5 text-slate-100"
+      className="glass-surface-2 pointer-events-auto w-full max-w-4xl rounded-2xl px-2.5 py-2 text-slate-100 sm:px-4 sm:py-2.5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
           <span
             data-testid="live-status-pill"
             data-live-status={status}
@@ -51,7 +84,7 @@ export function LiveBar({ onConfigure }: { onConfigure: () => void }) {
           {isRecording && <LiveRecordingCounter />}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
           {!connected ? (
             <button
               type="button"
@@ -99,7 +132,7 @@ export function LiveBar({ onConfigure }: { onConfigure: () => void }) {
         </div>
       </div>
 
-      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div className="mt-2 flex min-w-0 max-w-full flex-wrap items-center justify-between gap-x-3 gap-y-1.5 sm:mt-2.5 sm:gap-x-4 sm:gap-y-2">
         <ViewportControls />
       </div>
     </div>

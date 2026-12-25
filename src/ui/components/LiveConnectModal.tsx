@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { LiveProtocol, LiveStreamErrorDetail, LiveStreamStatus } from "@/contracts";
+import type { LiveProtocol, LiveStreamErrorDetail } from "@/contracts";
 import { useAppStore } from "@/store";
 import { liveController } from "../liveController";
 import { useSafeDialogBackdrop } from "../layers";
+import { liveStatusDotClass, liveStatusLabelKey } from "./LiveBar";
 import { FOCUS_RING, SegmentedControl } from "./controls";
+
+export { liveStatusDotClass, liveStatusLabelKey };
 
 type TranslateFn = ReturnType<typeof useTranslation>["t"];
 
@@ -58,39 +61,6 @@ const SIMULATED_RATES = [
   { value: 5, label: "5 Hz" },
   { value: 10, label: "10 Hz" },
 ] as const;
-
-export function liveStatusLabelKey(status: LiveStreamStatus) {
-  switch (status) {
-    case "connected":
-      return "live.statusConnected" as const;
-    case "connecting":
-      return "live.statusConnecting" as const;
-    case "reconnecting":
-      return "live.statusReconnecting" as const;
-    case "degraded":
-      return "live.statusDegraded" as const;
-    case "error":
-      return "live.statusError" as const;
-    default:
-      return "live.statusDisconnected" as const;
-  }
-}
-
-export function liveStatusDotClass(status: LiveStreamStatus): string {
-  switch (status) {
-    case "connected":
-      return "bg-emerald-400";
-    case "connecting":
-    case "reconnecting":
-      return "bg-cyan-300 animate-pulse motion-reduce:animate-none";
-    case "degraded":
-      return "bg-amber-400";
-    case "error":
-      return "bg-red-400";
-    default:
-      return "bg-slate-500";
-  }
-}
 
 export function LiveConnectModal({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();

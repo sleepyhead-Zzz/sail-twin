@@ -111,9 +111,9 @@ export function TimelineBar() {
       role="region"
       aria-label={t("timeline.region")}
       data-testid="timeline-bar"
-      className="glass-surface-2 pointer-events-auto w-full max-w-4xl rounded-2xl px-3.5 py-2 text-slate-100"
+      className="glass-surface-2 pointer-events-auto w-full max-w-4xl rounded-2xl px-2.5 py-2 text-slate-100 sm:px-3.5"
     >
-      <div className="flex items-center gap-3.5">
+      <div className="flex items-center gap-2 sm:gap-3.5">
         <button
           type="button"
           data-testid="btn-play-pause"
@@ -157,8 +157,8 @@ export function TimelineBar() {
         </span>
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-        <div className="flex items-center gap-2">
+      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 sm:mt-2 sm:gap-x-3">
+        <div className="no-scrollbar flex max-w-full items-center gap-1.5 overflow-x-auto sm:gap-2">
           <SegmentedControl
             label={t("timeline.speed")}
             testIdPrefix="btn-speed"
