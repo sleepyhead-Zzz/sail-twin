@@ -21,8 +21,6 @@ describe("boat frame", () => {
     const converter = createAttitudeConverter();
     const pose = { headingRad: 5.9, pitchRad: 0.1, rollRad: -0.3 };
     const euler = { x: 0.1, y: -5.9, z: 0.3, order: "YXZ" } as const;
-    expect(converter.toThreeEulerYXZ(pose)).toStrictEqual(euler);
-    expect(converter.fromThreeEulerYXZ(euler)).toStrictEqual(pose);
     expect(converter.toEulerYXZ(pose)).toStrictEqual(euler);
     expect(converter.fromEulerYXZ(euler)).toStrictEqual(pose);
   });

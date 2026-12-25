@@ -11,8 +11,8 @@ import {
   createGeoProjector,
   createWaveFieldSampler,
   createWindModel,
-  sampleDatasetAtTime,
   shortestAngleDelta,
+  trySampleDatasetAtTime,
 } from "@/domain";
 import { createBuiltinTrackGenerator } from "../index";
 
@@ -67,7 +67,8 @@ describe("builtin sailing track", () => {
         expect(Math.abs(angle)).toBeLessThanOrEqual(Math.PI / 2);
       }
       expect(Math.abs(f.rudderAngleRad)).toBeLessThanOrEqual(MAX_RUDDER_RAD);
-      expect(sampleDatasetAtTime(dataset, f.timestampSec, target)).toStrictEqual(f);
+      expect(trySampleDatasetAtTime(dataset, f.timestampSec, target)).toBe(true);
+      expect(target).toStrictEqual(f);
     });
   });
 
@@ -101,12 +102,13 @@ describe("builtin sailing track", () => {
     for (const seed of [2026, 2027]) {
       const dataset = createBuiltinTrackGenerator().generate(seed);
       for (const t of [11.45025, 11.475, 11.49999, 11.50001, 11.525]) {
-        const f = sampleDatasetAtTime(dataset, t, target);
-        expect(f.mainSailAngleRad * f.apparentWindAngleRad).toBeLessThan(0);
-        expect(f.jibSailAngleRad * f.apparentWindAngleRad).toBeLessThan(0);
-        expect(f.rollRad * f.apparentWindAngleRad).toBeLessThan(0);
+        expect(trySampleDatasetAtTime(dataset, t, target)).toBe(true);
+        expect(target.mainSailAngleRad * target.apparentWindAngleRad).toBeLessThan(0);
+        expect(target.jibSailAngleRad * target.apparentWindAngleRad).toBeLessThan(0);
+        expect(target.rollRad * target.apparentWindAngleRad).toBeLessThan(0);
       }
-      expect(sampleDatasetAtTime(dataset, 11.5, target)).toMatchObject({
+      expect(trySampleDatasetAtTime(dataset, 11.5, target)).toBe(true);
+      expect(target).toMatchObject({
         apparentWindAngleRad: 0,
         mainSailAngleRad: 0,
         jibSailAngleRad: 0,

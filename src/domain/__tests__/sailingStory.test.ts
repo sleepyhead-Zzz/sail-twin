@@ -40,16 +40,16 @@ function buildCase(options: {
 }
 
 describe("evaluateSailingNarrative", () => {
-  it("classifies all five points of sail and tack sides accurately", () => {
+  it("classifies all five points of sail and tack sides accurately using SI metrics and enum codes", () => {
     // Wind from North (0 deg).
     const irons = buildCase({ headingDeg: 10, twdDeg: 0, sogMps: 0.4 });
     const ironsStory = evaluateSailingNarrative(irons.frame, racer, irons.polar, null, "replay");
     expect(ironsStory.pointOfSail).toBe("irons");
     expect(ironsStory.tackSide).toBe("port");
     expect(ironsStory.efficiencyTier).toBe("stalled");
-    expect(ironsStory.headlineKey).toBe("story.headline.irons");
-    expect(ironsStory.detailKey).toBe("story.detail.irons");
-    expect(ironsStory.actionHintKey).toBeNull();
+    expect(ironsStory.headlineCode).toBe("irons");
+    expect(ironsStory.detailCode).toBe("irons");
+    expect(ironsStory.actionHintCode).toBeNull();
 
     // Dead head-to-wind -> center tack.
     const headToWind = buildCase({ headingDeg: 2, twdDeg: 0, sogMps: 0.2 });
@@ -69,11 +69,17 @@ describe("evaluateSailingNarrative", () => {
     expect(closeStory.pointOfSail).toBe("close-hauled");
     expect(closeStory.tackSide).toBe("starboard");
     expect(closeStory.heelStatus).toBe("balanced");
-    expect(closeStory.headlineKey).toBe("story.headline.closeHauled");
-    expect(closeStory.params.twaDeg).toBe(45);
-    expect(closeStory.params.sogMps).toBeCloseTo(3.4, 6);
-    expect(closeStory.params.twsMps).toBeCloseTo(8, 6);
-    expect(closeStory.params.courseName).toBe(DEFAULT_COURSE_SPEC.name);
+    expect(closeStory.headlineCode).toBe("close-hauled");
+    expect(closeStory.metrics.absTwaRad).toBeCloseTo(45 * DEG_TO_RAD, 10);
+    expect(closeStory.metrics.absHeelRad).toBeCloseTo(14 * DEG_TO_RAD, 10);
+    expect(closeStory.metrics.sogMps).toBeCloseTo(3.4, 6);
+    expect(closeStory.metrics.twsMps).toBeCloseTo(8, 6);
+    expect(closeStory.metrics.noGoRad).toBeCloseTo(racer.noGoRad, 10);
+    expect(closeStory.metrics.targetUpwindRad).toBeCloseTo(
+      closeHauled.polar.optimalUpwindTwaRad,
+      10,
+    );
+    expect(closeStory.metrics.courseName).toBe(DEFAULT_COURSE_SPEC.name);
 
     // Beam reach port tack (TWA = -90° <= 110°).
     const beam = buildCase({ headingDeg: 90, twdDeg: 0, sogMps: 4.3, rollDeg: 12 });
@@ -81,8 +87,8 @@ describe("evaluateSailingNarrative", () => {
     expect(beamStory.pointOfSail).toBe("beam-reach");
     expect(beamStory.tackSide).toBe("port");
     expect(beamStory.efficiencyTier).toBe("peak");
-    expect(beamStory.headlineKey).toBe("story.headline.beamReach");
-    expect(beamStory.detailKey).toBe("story.detail.peak");
+    expect(beamStory.headlineCode).toBe("beam-reach");
+    expect(beamStory.detailCode).toBe("peak");
 
     // Broad reach starboard tack (TWA = +135° <= 155°).
     const broad = buildCase({ headingDeg: 225, twdDeg: 0, sogMps: 3.5, rollDeg: -6 });
@@ -90,33 +96,33 @@ describe("evaluateSailingNarrative", () => {
     expect(broadStory.pointOfSail).toBe("broad-reach");
     expect(broadStory.tackSide).toBe("starboard");
     expect(broadStory.heelStatus).toBe("flat");
-    expect(broadStory.headlineKey).toBe("story.headline.broadReach");
+    expect(broadStory.headlineCode).toBe("broad-reach");
 
     // Running dead downwind (TWA = 178° > 155° -> center).
     const run = buildCase({ headingDeg: 178, twdDeg: 0, sogMps: 2.5, rollDeg: 2 });
     const runStory = evaluateSailingNarrative(run.frame, racer, run.polar);
     expect(runStory.pointOfSail).toBe("running");
     expect(runStory.tackSide).toBe("center");
-    expect(runStory.headlineKey).toBe("story.headline.running");
+    expect(runStory.headlineCode).toBe("running");
   });
 
   it("produces actionable hints only in interactive modes (simulation/training)", () => {
-    // In irons -> bearAway in simulation/training, null in replay/live.
+    // In irons -> bear-away in simulation/training, null in replay/live.
     const irons = buildCase({ headingDeg: 350, twdDeg: 0, sogMps: 0.3 });
     expect(
-      evaluateSailingNarrative(irons.frame, racer, irons.polar, null, "simulation").actionHintKey,
-    ).toBe("story.hint.bearAway");
+      evaluateSailingNarrative(irons.frame, racer, irons.polar, null, "simulation").actionHintCode,
+    ).toBe("bear-away");
     expect(
-      evaluateSailingNarrative(irons.frame, racer, irons.polar, null, "training").actionHintKey,
-    ).toBe("story.hint.bearAway");
+      evaluateSailingNarrative(irons.frame, racer, irons.polar, null, "training").actionHintCode,
+    ).toBe("bear-away");
     expect(
-      evaluateSailingNarrative(irons.frame, racer, irons.polar, null, "replay").actionHintKey,
+      evaluateSailingNarrative(irons.frame, racer, irons.polar, null, "replay").actionHintCode,
     ).toBeNull();
     expect(
-      evaluateSailingNarrative(irons.frame, racer, irons.polar, null, "live").actionHintKey,
+      evaluateSailingNarrative(irons.frame, racer, irons.polar, null, "live").actionHintCode,
     ).toBeNull();
 
-    // Heavy heel -> easeOrReef.
+    // Heavy heel -> ease-or-reef.
     const heavy = buildCase({ headingDeg: 310, twdDeg: 0, sogMps: 3.8, rollDeg: -28 });
     const heavyStory = evaluateSailingNarrative(
       heavy.frame,
@@ -126,10 +132,10 @@ describe("evaluateSailingNarrative", () => {
       "simulation",
     );
     expect(heavyStory.heelStatus).toBe("heavy");
-    expect(heavyStory.detailKey).toBe("story.detail.heavyHeel");
-    expect(heavyStory.actionHintKey).toBe("story.hint.easeOrReef");
+    expect(heavyStory.detailCode).toBe("heavy-heel");
+    expect(heavyStory.actionHintCode).toBe("ease-or-reef");
 
-    // Moderate polar efficiency (~60%) -> optimizeTrim.
+    // Moderate polar efficiency (~60%) -> optimize-trim.
     const underTrimmed = buildCase({ headingDeg: 270, twdDeg: 0, sogMps: 2.7, rollDeg: -10 });
     const trimStory = evaluateSailingNarrative(
       underTrimmed.frame,
@@ -139,9 +145,9 @@ describe("evaluateSailingNarrative", () => {
       "training",
     );
     expect(trimStory.efficiencyTier).toBe("moderate");
-    expect(trimStory.actionHintKey).toBe("story.hint.optimizeTrim");
+    expect(trimStory.actionHintCode).toBe("optimize-trim");
 
-    // Stalled outside no-go zone -> trimAndBuildSpeed.
+    // Stalled outside no-go zone -> trim-and-build-speed.
     const stalled = buildCase({ headingDeg: 270, twdDeg: 0, sogMps: 0.2, rollDeg: -5 });
     const stallStory = evaluateSailingNarrative(
       stalled.frame,
@@ -151,21 +157,21 @@ describe("evaluateSailingNarrative", () => {
       "simulation",
     );
     expect(stallStory.efficiencyTier).toBe("stalled");
-    expect(stallStory.actionHintKey).toBe("story.hint.trimAndBuildSpeed");
+    expect(stallStory.actionHintCode).toBe("trim-and-build-speed");
 
     // Peak sailing with balanced heel -> no hint needed.
     const peak = buildCase({ headingDeg: 270, twdDeg: 0, sogMps: 4.5, rollDeg: -15 });
     const peakStory = evaluateSailingNarrative(peak.frame, racer, peak.polar, null, "simulation");
     expect(peakStory.efficiencyTier).toBe("peak");
-    expect(peakStory.actionHintKey).toBeNull();
+    expect(peakStory.actionHintCode).toBeNull();
   });
 
   it("handles calm conditions and pure functional boundary hysteresis deterministically", () => {
     const calm = buildCase({ headingDeg: 90, twdDeg: 0, twsMps: 0.2, sogMps: 0.1 });
     const calmStory = evaluateSailingNarrative(calm.frame, racer, calm.polar, null, "simulation");
-    expect(calmStory.headlineKey).toBe("story.headline.calm");
-    expect(calmStory.detailKey).toBe("story.detail.calm");
-    expect(calmStory.actionHintKey).toBeNull();
+    expect(calmStory.headlineCode).toBe("calm");
+    expect(calmStory.detailCode).toBe("calm");
+    expect(calmStory.actionHintCode).toBeNull();
 
     // Hysteresis holds close-hauled across a tiny 1-degree jitter past 60°.
     const at59 = buildCase({ headingDeg: 59, twdDeg: 0, sogMps: 3.6, rollDeg: 14 });
@@ -210,16 +216,15 @@ describe("evaluateSailingNarrative", () => {
       "simulation",
     );
     expect(ironsStory.pointOfSail).toBe("irons");
-    expect(ironsStory.params.polarPct).toBeNull();
+    expect(ironsStory.metrics.polarPct).toBeNull();
 
     // Dead calm: polarEfficiencyPct is null -> polarPct must be null.
     const calm = buildCase({ headingDeg: 90, twdDeg: 0, twsMps: 0.1, sogMps: 0.05 });
     expect(calm.polar.polarEfficiencyPct).toBeNull();
     const calmStory = evaluateSailingNarrative(calm.frame, racer, calm.polar, null, "simulation");
-    expect(calmStory.params.polarPct).toBeNull();
+    expect(calmStory.metrics.polarPct).toBeNull();
 
     // Hysteresis edge: previously close-hauled at 40°, briefly pinches 1° inside no-go zone with speed.
-    // Even if pointOfSail holds "close-hauled", polarPct must stay null (not fake 0%).
     const closeHauled = buildCase({ headingDeg: 40, twdDeg: 0, twsMps: 8, sogMps: 3.2 });
     const prevClose = evaluateSailingNarrative(
       closeHauled.frame,
@@ -229,8 +234,8 @@ describe("evaluateSailingNarrative", () => {
       "simulation",
     );
     expect(prevClose.pointOfSail).toBe("close-hauled");
-    expect(prevClose.params.polarPct).toBeTypeOf("number");
-    expect(prevClose.params.polarPct).toBe(Math.round(closeHauled.polar.polarEfficiencyPct!));
+    expect(prevClose.metrics.polarPct).toBeTypeOf("number");
+    expect(prevClose.metrics.polarPct).toBe(Math.round(closeHauled.polar.polarEfficiencyPct!));
 
     const noGoEdgeDeg = Math.floor(racer.noGoRad * (180 / Math.PI)) - 1;
     const pinched = buildCase({ headingDeg: noGoEdgeDeg, twdDeg: 0, twsMps: 8, sogMps: 2.0 });
@@ -244,6 +249,6 @@ describe("evaluateSailingNarrative", () => {
       prevClose,
     );
     expect(pinchedStory.pointOfSail).toBe("close-hauled");
-    expect(pinchedStory.params.polarPct).toBeNull();
+    expect(pinchedStory.metrics.polarPct).toBeNull();
   });
 });

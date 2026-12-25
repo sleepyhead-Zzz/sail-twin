@@ -12,7 +12,6 @@ import {
   deriveSeaStateFromWind,
   getVesselProfile,
   resolveCourseById,
-  resolveDatasetCourseId,
   resolveSafeVesselPose,
 } from "@/domain";
 import { collisionChannel, recordingBuffer, telemetryChannel, useAppStore } from "@/store";
@@ -64,7 +63,7 @@ export function clearObstacleCourse(): void {
 function syncReplayCourse(): void {
   const { activeCourse, activeDatasetMeta, customCourses, setActiveCourse } =
     useAppStore.getState();
-  const courseId = activeDatasetMeta && resolveDatasetCourseId(activeDatasetMeta);
+  const courseId = activeDatasetMeta?.courseId ?? null;
   if (courseId === activeCourse.id) return;
   const course = courseId === null ? null : resolveCourseById(courseId, customCourses);
   if (course) setActiveCourse(course);

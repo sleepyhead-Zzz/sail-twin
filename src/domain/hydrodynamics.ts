@@ -16,8 +16,7 @@ import {
 import { addBuoyancy } from "./buoyancy";
 import { createAttitudeConverter, type MutableEulerYXZ } from "./coordinates";
 import { evaluateCurrentVector, evaluateWindAt, type MutableWindSample } from "./environment";
-import { addKeelResistance } from "./keel";
-import { addRudder } from "./rudder";
+import { addKeelResistance, addRudder } from "./foils";
 import { addSails, type MutableSailAerodynamicState } from "./sail";
 import { VESSEL_PROFILES } from "./vessels";
 import type { WaveFieldSampler } from "./waves";

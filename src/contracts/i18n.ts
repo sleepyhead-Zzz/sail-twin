@@ -160,8 +160,8 @@ export interface ReportLocalizer {
     meta: Pick<TelemetryDatasetMeta, "id" | "name" | "source" | "autoName">,
   ): string;
   resolveGradeLabel(grade: MissionGrade): string;
-  resolveDimensionLabel(key: ScorecardDimensionKey | string): string;
-  resolveObjectiveLabel(key: MissionObjectiveKey | string): string;
+  resolveDimensionLabel(key: ScorecardDimensionKey): string;
+  resolveObjectiveLabel(key: MissionObjectiveKey): string;
   resolvePenaltyLabel(kind: PenaltyKind): string;
   resolveCollisionTargetLabel(
     kind: PenaltyKind,

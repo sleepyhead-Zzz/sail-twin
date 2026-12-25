@@ -1,12 +1,6 @@
-import type { CurrentParams, SeaStateParams, Vec3, WindFieldParams, WindParams } from "@/contracts";
+import type { CurrentParams, Vec3, WindFieldParams, WindParams } from "@/contracts";
 import { normalizeAngle2Pi } from "./coordinates";
 import type { MutableVec3 } from "./waves";
-
-export interface EnvironmentState {
-  readonly wind: WindParams | WindFieldParams;
-  readonly seaState: SeaStateParams;
-  readonly current?: CurrentParams;
-}
 
 export interface MutableWindSample {
   trueWindSpeedMps: number;

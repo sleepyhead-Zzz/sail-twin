@@ -127,21 +127,21 @@ function makeScorecard(overrides: Partial<MissionScorecard> = {}): MissionScorec
     dimensions: [
       {
         id: "course",
-        labelKey: "scorecard.dim.courseCompletion",
+        labelKey: "courseCompletion",
         weightPct: 40,
         score: 100,
         weightedPoints: 40,
       },
       {
         id: "polar",
-        labelKey: "scorecard.dim.polarEfficiency",
+        labelKey: "polarEfficiency",
         weightPct: 35,
         score: 92,
         weightedPoints: 32.2,
       },
       {
         id: "handling",
-        labelKey: "scorecard.dim.maneuverQuality",
+        labelKey: "maneuverQuality",
         weightPct: 25,
         score: 97.2,
         weightedPoints: 24.3,
@@ -159,13 +159,13 @@ function makeScorecard(overrides: Partial<MissionScorecard> = {}): MissionScorec
     objectives: [
       {
         id: "start",
-        labelKey: "training.obj.crossStartGate",
+        labelKey: "crossStartGate",
         required: true,
         completed: true,
       },
       {
         id: "round-w",
-        labelKey: "training.obj.roundWindward",
+        labelKey: "roundWindward",
         required: true,
         completed: true,
         currentValue: 1,
@@ -226,8 +226,8 @@ describe("exportScorecardHtml", () => {
     expect(html).toContain("PENALTY:buoy");
     expect(html).toContain("TARGET:buoy:mark-windward");
     expect(html).toContain("MARK:Windward Mark");
-    expect(html).toContain("DIM:scorecard.dim.courseCompletion");
-    expect(html).toContain("OBJ:training.obj.crossStartGate");
+    expect(html).toContain("DIM:courseCompletion");
+    expect(html).toContain("OBJ:crossStartGate");
     expect(html).toContain("NORTH-C");
     expect(html).toContain("KT-UNIT");
     expect(html).toContain("TWS-LBL ");

@@ -18,6 +18,10 @@ describe("vessel profiles", () => {
     const racer = getVesselProfile("racer-11m");
     const cruiser = getVesselProfile("cruiser-13m");
 
+    expect(trainer.name).toBe("7m Training Keelboat");
+    expect(racer.name).toBe("11m Racing Keelboat");
+    expect(cruiser.name).toBe("13m Offshore Cruiser");
+
     expect(trainer.dimensions.loaM).toBeLessThan(racer.dimensions.loaM);
     expect(racer.dimensions.loaM).toBeLessThan(cruiser.dimensions.loaM);
     expect(trainer.dimensions.displacementKg).toBeLessThan(racer.dimensions.displacementKg);
@@ -62,14 +66,12 @@ describe("vessel profiles", () => {
 describe("samplePolarSpeedMps", () => {
   const racer = getVesselProfile("racer-11m");
 
-  it("returns 0 below 0.5 m/s wind, inside the no-go zone, or on non-finite inputs", () => {
+  it("returns 0 below 0.5 m/s wind or inside the no-go zone", () => {
     expect(samplePolarSpeedMps(racer, 0, Math.PI / 2)).toBe(0);
     expect(samplePolarSpeedMps(racer, 0.49, Math.PI / 2)).toBe(0);
     expect(samplePolarSpeedMps(racer, 10, 0)).toBe(0);
     expect(samplePolarSpeedMps(racer, 10, racer.noGoRad - 0.01)).toBe(0);
     expect(samplePolarSpeedMps(racer, 10, -(racer.noGoRad - 0.01))).toBe(0);
-    expect(samplePolarSpeedMps(racer, NaN, Math.PI / 2)).toBe(0);
-    expect(samplePolarSpeedMps(racer, 8, Infinity)).toBe(0);
   });
 
   it("performs exact grid lookup, symmetric signed TWA handling, clamping, and bilinear interpolation", () => {

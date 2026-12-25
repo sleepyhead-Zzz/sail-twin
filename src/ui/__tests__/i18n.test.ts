@@ -837,8 +837,9 @@ describe("exhaustive SSOT completeness", () => {
       expect(zhCN.training.missionDesc[missionId].trim()).not.toBe("");
       expect(en.training.missionDesc[missionId].trim()).not.toBe("");
       for (const objective of MISSION_SPECS[missionId].objectives) {
-        expect(english.get(objective.labelKey)?.trim(), objective.labelKey).toBeTruthy();
-        expect(chinese.get(objective.labelKey)?.trim(), objective.labelKey).toBeTruthy();
+        const key = `training.obj.${objective.labelKey}`;
+        expect(english.get(key)?.trim(), key).toBeTruthy();
+        expect(chinese.get(key)?.trim(), key).toBeTruthy();
       }
     }
 

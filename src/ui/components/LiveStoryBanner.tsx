@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { normalizeLocale, type AppLocale, type SpeedUnit } from "@/contracts";
+import { RAD_TO_DEG, normalizeLocale, type AppLocale, type SpeedUnit } from "@/contracts";
 import {
   computePointPolarMetrics,
   evaluateSailingNarrative,
@@ -14,18 +14,18 @@ import { formatSpeedWithUnit } from "../format";
 const STORY_POLL_MS = 500;
 
 function formatStoryHeadline(t: TFunction, narrative: SailingNarrative): string {
-  switch (narrative.headlineKey) {
-    case "story.headline.calm":
+  switch (narrative.headlineCode) {
+    case "calm":
       return t("story.headline.calm");
-    case "story.headline.irons":
+    case "irons":
       return t("story.headline.irons");
-    case "story.headline.closeHauled":
+    case "close-hauled":
       return t("story.headline.closeHauled");
-    case "story.headline.beamReach":
+    case "beam-reach":
       return t("story.headline.beamReach");
-    case "story.headline.broadReach":
+    case "broad-reach":
       return t("story.headline.broadReach");
-    default:
+    case "running":
       return t("story.headline.running");
   }
 }
@@ -36,51 +36,56 @@ function formatStoryDetail(
   speedUnit: SpeedUnit,
   locale: AppLocale,
 ): string {
-  const p = narrative.params;
-  const polarText = p.polarPct === null ? t("hud.polarNa") : `${p.polarPct}%`;
-  const tws = formatSpeedWithUnit(p.twsMps, speedUnit, 1, locale);
-  const sog = formatSpeedWithUnit(p.sogMps, speedUnit, 1, locale);
-  switch (narrative.detailKey) {
-    case "story.detail.calm":
+  const m = narrative.metrics;
+  const polarText = m.polarPct === null ? t("hud.polarNa") : `${m.polarPct}%`;
+  const tws = formatSpeedWithUnit(m.twsMps, speedUnit, 1, locale);
+  const sog = formatSpeedWithUnit(m.sogMps, speedUnit, 1, locale);
+  const twaDeg = Math.round(m.absTwaRad * RAD_TO_DEG);
+  const heelDeg = Math.round(m.absHeelRad * RAD_TO_DEG);
+  const noGoDeg = Math.round(m.noGoRad * RAD_TO_DEG);
+  switch (narrative.detailCode) {
+    case "calm":
       return t("story.detail.calm", { tws });
-    case "story.detail.irons":
-      return t("story.detail.irons", { noGoDeg: p.noGoDeg });
-    case "story.detail.heavyHeel":
-      return t("story.detail.heavyHeel", { heelDeg: p.heelDeg, sog });
-    case "story.detail.peak":
+    case "irons":
+      return t("story.detail.irons", { noGoDeg });
+    case "heavy-heel":
+      return t("story.detail.heavyHeel", { heelDeg, sog });
+    case "peak":
       return t("story.detail.peak", {
         sog,
         polarText,
-        twaDeg: p.twaDeg,
+        twaDeg,
       });
-    case "story.detail.good":
+    case "good":
       return t("story.detail.good", {
         sog,
         polarText,
-        twaDeg: p.twaDeg,
-        heelDeg: p.heelDeg,
+        twaDeg,
+        heelDeg,
       });
-    case "story.detail.moderate":
+    case "moderate":
       return t("story.detail.moderate", {
         sog,
         polarText,
-        twaDeg: p.twaDeg,
+        twaDeg,
       });
-    default:
+    case "stalled":
       return t("story.detail.stalled", { sog });
   }
 }
 
 function formatStoryHint(t: TFunction, narrative: SailingNarrative): string | null {
-  switch (narrative.actionHintKey) {
-    case "story.hint.bearAway":
+  switch (narrative.actionHintCode) {
+    case "bear-away":
       return t("story.hint.bearAway");
-    case "story.hint.easeOrReef":
+    case "ease-or-reef":
       return t("story.hint.easeOrReef");
-    case "story.hint.trimAndBuildSpeed":
+    case "trim-and-build-speed":
       return t("story.hint.trimAndBuildSpeed");
-    case "story.hint.optimizeTrim":
-      return t("story.hint.optimizeTrim", { targetUpwindDeg: narrative.params.targetUpwindDeg });
+    case "optimize-trim":
+      return t("story.hint.optimizeTrim", {
+        targetUpwindDeg: Math.round(narrative.metrics.targetUpwindRad * RAD_TO_DEG),
+      });
     default:
       return null;
   }

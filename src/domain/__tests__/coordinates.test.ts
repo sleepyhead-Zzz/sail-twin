@@ -8,14 +8,14 @@ import {
 } from "../coordinates";
 
 it("uses the same Three.js component names and fixed order in both directions", () => {
-  type Rotation = ReturnType<AttitudeConverter["toThreeEulerYXZ"]>;
+  type Rotation = ReturnType<AttitudeConverter["toEulerYXZ"]>;
   expectTypeOf<Rotation>().toEqualTypeOf<{
     readonly x: number;
     readonly y: number;
     readonly z: number;
     readonly order: "YXZ";
   }>();
-  expectTypeOf<AttitudeConverter["fromThreeEulerYXZ"]>().parameter(0).toEqualTypeOf<Rotation>();
+  expectTypeOf<AttitudeConverter["fromEulerYXZ"]>().parameter(0).toEqualTypeOf<Rotation>();
 });
 
 it("defaults to wind coming from northeast", () => {

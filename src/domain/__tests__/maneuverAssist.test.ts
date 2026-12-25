@@ -60,11 +60,11 @@ describe("maneuverAssist", () => {
     expect(shortestAngleDelta(wrapped, 170 * DEG_TO_RAD)).toBeCloseTo(-optDownwind, 10);
   });
 
-  it("clamps or falls back cleanly when optimal TWA input is zero or non-finite", () => {
+  it("clamps or falls back cleanly when optimal TWA input is zero or out of bounds", () => {
     const fallbackTack = computeTackTargetHeading(315 * DEG_TO_RAD, 0, 0);
     expect(fallbackTack).toBeCloseTo(42 * DEG_TO_RAD, 10);
 
-    const fallbackGybe = computeGybeTargetHeading(215 * DEG_TO_RAD, 0, Number.NaN);
+    const fallbackGybe = computeGybeTargetHeading(215 * DEG_TO_RAD, 0, 0);
     expect(fallbackGybe).toBeCloseTo(145 * DEG_TO_RAD, 10);
   });
 

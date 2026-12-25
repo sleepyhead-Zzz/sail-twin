@@ -1,4 +1,5 @@
 import type { CollisionKind, CoursePresetId } from "./course";
+import type { MissionObjectiveKey, ScorecardDimensionKey } from "./i18n";
 import type {
   SailboatPoseSnapshot,
   SeaStateParams,
@@ -38,8 +39,12 @@ export interface CoachingCue {
   readonly id: string;
   readonly severity: CoachingCueSeverity;
   readonly code: CoachingCueCode;
-  /** Optional scalar readout accompanying the cue (e.g. heel deg, deviation deg, speed m/s). */
-  readonly value?: number;
+  /** Optional SI angle readout in radians (e.g. heel angle or upwind angle deviation). */
+  readonly angleRad?: number;
+  /** Optional SI distance readout in metres (e.g. boundary margin). */
+  readonly distanceM?: number;
+  /** Optional SI speed readout in m/s (e.g. harbor approach speed). */
+  readonly speedMps?: number;
 }
 
 export type PenaltyKind = CollisionKind | "irons-stall";
@@ -57,13 +62,13 @@ export type MissionGrade = "S" | "A" | "B" | "C" | "D" | "Incomplete";
 
 export interface MissionObjectiveSpec {
   readonly id: string;
-  readonly labelKey: string;
+  readonly labelKey: MissionObjectiveKey;
   readonly required: boolean;
 }
 
 export interface MissionObjectiveProgress {
   readonly id: string;
-  readonly labelKey: string;
+  readonly labelKey: MissionObjectiveKey;
   readonly required: boolean;
   readonly completed: boolean;
   readonly currentValue?: number;
@@ -72,7 +77,7 @@ export interface MissionObjectiveProgress {
 
 export interface MissionScoreDimension {
   readonly id: string;
-  readonly labelKey: string;
+  readonly labelKey: ScorecardDimensionKey;
   readonly weightPct: number;
   /** Raw dimension score in [0, 100]. */
   readonly score: number;

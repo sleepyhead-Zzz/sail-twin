@@ -1,6 +1,5 @@
 import {
-  MPS_TO_KNOTS,
-  RAD_TO_DEG,
+  DEG_TO_RAD,
   type AppMode,
   type CanonicalTelemetryFrame,
   type CourseSpec,
@@ -16,17 +15,38 @@ export type EfficiencyTier = "peak" | "good" | "moderate" | "stalled";
 
 export type HeelStatus = "flat" | "balanced" | "heavy";
 
-export interface SailingNarrativeParams {
-  readonly twaDeg: number;
+export type NarrativeHeadlineCode =
+  | "calm"
+  | "irons"
+  | "close-hauled"
+  | "beam-reach"
+  | "broad-reach"
+  | "running";
+
+export type NarrativeDetailCode =
+  | "calm"
+  | "irons"
+  | "heavy-heel"
+  | "peak"
+  | "good"
+  | "moderate"
+  | "stalled";
+
+export type NarrativeActionHintCode =
+  | "bear-away"
+  | "ease-or-reef"
+  | "trim-and-build-speed"
+  | "optimize-trim";
+
+export interface SailingNarrativeMetrics {
+  readonly absTwaRad: number;
   readonly sogMps: number;
-  readonly sogKt: number;
   readonly polarPct: number | null;
-  readonly heelDeg: number;
-  readonly vmgKt: number;
+  readonly absHeelRad: number;
+  readonly vmgMps: number;
   readonly twsMps: number;
-  readonly twsKt: number;
-  readonly noGoDeg: number;
-  readonly targetUpwindDeg: number;
+  readonly noGoRad: number;
+  readonly targetUpwindRad: number;
   readonly courseName: string;
 }
 
@@ -35,92 +55,92 @@ export interface SailingNarrative {
   readonly tackSide: NarrativeTackSide;
   readonly efficiencyTier: EfficiencyTier;
   readonly heelStatus: HeelStatus;
-  readonly headlineKey: string;
-  readonly detailKey: string;
-  readonly actionHintKey: string | null;
-  readonly params: SailingNarrativeParams;
+  readonly headlineCode: NarrativeHeadlineCode;
+  readonly detailCode: NarrativeDetailCode;
+  readonly actionHintCode: NarrativeActionHintCode | null;
+  readonly metrics: SailingNarrativeMetrics;
 }
 
-export const NARRATIVE_CLOSE_HAULED_MAX_DEG = 60;
-export const NARRATIVE_BEAM_REACH_MAX_DEG = 110;
-export const NARRATIVE_BROAD_REACH_MAX_DEG = 155;
-export const NARRATIVE_CENTER_BAND_DEG = 5;
-export const NARRATIVE_FLAT_HEEL_MAX_DEG = 8;
-export const NARRATIVE_BALANCED_HEEL_MAX_DEG = 22;
-export const NARRATIVE_CALM_WIND_MPS = 0.6;
-export const NARRATIVE_STALL_SPEED_MPS = 0.35;
+const CLOSE_HAULED_MAX_RAD = 60 * DEG_TO_RAD;
+const BEAM_REACH_MAX_RAD = 110 * DEG_TO_RAD;
+const BROAD_REACH_MAX_RAD = 155 * DEG_TO_RAD;
+const CENTER_BAND_RAD = 5 * DEG_TO_RAD;
+const FLAT_HEEL_MAX_RAD = 8 * DEG_TO_RAD;
+const BALANCED_HEEL_MAX_RAD = 22 * DEG_TO_RAD;
+const CALM_WIND_MPS = 0.6;
+const STALL_SPEED_MPS = 0.35;
 
-const POS_HYSTERESIS_DEG = 3;
-const HEEL_HYSTERESIS_DEG = 2;
+const POS_HYSTERESIS_RAD = 3 * DEG_TO_RAD;
+const HEEL_HYSTERESIS_RAD = 2 * DEG_TO_RAD;
 const EFF_HYSTERESIS_PCT = 3;
 
 function classifyPointOfSail(
-  absTwaDeg: number,
-  noGoDeg: number,
+  absTwaRad: number,
+  noGoRad: number,
   previous?: PointOfSail | null,
 ): PointOfSail {
   if (previous) {
-    if (previous === "irons" && absTwaDeg < noGoDeg + POS_HYSTERESIS_DEG) {
+    if (previous === "irons" && absTwaRad < noGoRad + POS_HYSTERESIS_RAD) {
       return "irons";
     }
     if (
       previous === "close-hauled" &&
-      absTwaDeg >= noGoDeg - POS_HYSTERESIS_DEG &&
-      absTwaDeg <= NARRATIVE_CLOSE_HAULED_MAX_DEG + POS_HYSTERESIS_DEG
+      absTwaRad >= noGoRad - POS_HYSTERESIS_RAD &&
+      absTwaRad <= CLOSE_HAULED_MAX_RAD + POS_HYSTERESIS_RAD
     ) {
       return "close-hauled";
     }
     if (
       previous === "beam-reach" &&
-      absTwaDeg > NARRATIVE_CLOSE_HAULED_MAX_DEG - POS_HYSTERESIS_DEG &&
-      absTwaDeg <= NARRATIVE_BEAM_REACH_MAX_DEG + POS_HYSTERESIS_DEG
+      absTwaRad > CLOSE_HAULED_MAX_RAD - POS_HYSTERESIS_RAD &&
+      absTwaRad <= BEAM_REACH_MAX_RAD + POS_HYSTERESIS_RAD
     ) {
       return "beam-reach";
     }
     if (
       previous === "broad-reach" &&
-      absTwaDeg > NARRATIVE_BEAM_REACH_MAX_DEG - POS_HYSTERESIS_DEG &&
-      absTwaDeg <= NARRATIVE_BROAD_REACH_MAX_DEG + POS_HYSTERESIS_DEG
+      absTwaRad > BEAM_REACH_MAX_RAD - POS_HYSTERESIS_RAD &&
+      absTwaRad <= BROAD_REACH_MAX_RAD + POS_HYSTERESIS_RAD
     ) {
       return "broad-reach";
     }
-    if (previous === "running" && absTwaDeg > NARRATIVE_BROAD_REACH_MAX_DEG - POS_HYSTERESIS_DEG) {
+    if (previous === "running" && absTwaRad > BROAD_REACH_MAX_RAD - POS_HYSTERESIS_RAD) {
       return "running";
     }
   }
 
-  if (absTwaDeg < noGoDeg) return "irons";
-  if (absTwaDeg <= NARRATIVE_CLOSE_HAULED_MAX_DEG) return "close-hauled";
-  if (absTwaDeg <= NARRATIVE_BEAM_REACH_MAX_DEG) return "beam-reach";
-  if (absTwaDeg <= NARRATIVE_BROAD_REACH_MAX_DEG) return "broad-reach";
+  if (absTwaRad < noGoRad) return "irons";
+  if (absTwaRad <= CLOSE_HAULED_MAX_RAD) return "close-hauled";
+  if (absTwaRad <= BEAM_REACH_MAX_RAD) return "beam-reach";
+  if (absTwaRad <= BROAD_REACH_MAX_RAD) return "broad-reach";
   return "running";
 }
 
 function classifyTackSide(twaRad: number): NarrativeTackSide {
-  const absTwaDeg = Math.abs(twaRad) * RAD_TO_DEG;
-  if (absTwaDeg < NARRATIVE_CENTER_BAND_DEG || absTwaDeg > 180 - NARRATIVE_CENTER_BAND_DEG) {
+  const absTwaRad = Math.abs(twaRad);
+  if (absTwaRad < CENTER_BAND_RAD || absTwaRad > Math.PI - CENTER_BAND_RAD) {
     return "center";
   }
   return twaRad > 0 ? "starboard" : "port";
 }
 
-function classifyHeelStatus(absHeelDeg: number, previous?: HeelStatus | null): HeelStatus {
-  if (previous === "flat" && absHeelDeg < NARRATIVE_FLAT_HEEL_MAX_DEG + HEEL_HYSTERESIS_DEG) {
+function classifyHeelStatus(absHeelRad: number, previous?: HeelStatus | null): HeelStatus {
+  if (previous === "flat" && absHeelRad < FLAT_HEEL_MAX_RAD + HEEL_HYSTERESIS_RAD) {
     return "flat";
   }
   if (
     previous === "balanced" &&
-    absHeelDeg >= NARRATIVE_FLAT_HEEL_MAX_DEG - HEEL_HYSTERESIS_DEG &&
-    absHeelDeg <= NARRATIVE_BALANCED_HEEL_MAX_DEG + HEEL_HYSTERESIS_DEG
+    absHeelRad >= FLAT_HEEL_MAX_RAD - HEEL_HYSTERESIS_RAD &&
+    absHeelRad <= BALANCED_HEEL_MAX_RAD + HEEL_HYSTERESIS_RAD
   ) {
     return "balanced";
   }
-  if (previous === "heavy" && absHeelDeg > NARRATIVE_BALANCED_HEEL_MAX_DEG - HEEL_HYSTERESIS_DEG) {
+  if (previous === "heavy" && absHeelRad > BALANCED_HEEL_MAX_RAD - HEEL_HYSTERESIS_RAD) {
     return "heavy";
   }
 
-  if (absHeelDeg < NARRATIVE_FLAT_HEEL_MAX_DEG) return "flat";
-  if (absHeelDeg <= NARRATIVE_BALANCED_HEEL_MAX_DEG) return "balanced";
+  if (absHeelRad < FLAT_HEEL_MAX_RAD) return "flat";
+  if (absHeelRad <= BALANCED_HEEL_MAX_RAD) return "balanced";
   return "heavy";
 }
 
@@ -130,7 +150,7 @@ function classifyEfficiencyTier(
   polarEfficiencyPct: number | null,
   previous?: EfficiencyTier | null,
 ): EfficiencyTier {
-  if (pointOfSail === "irons" || sogMps < NARRATIVE_STALL_SPEED_MPS) {
+  if (pointOfSail === "irons" || sogMps < STALL_SPEED_MPS) {
     return "stalled";
   }
   if (polarEfficiencyPct === null) {
@@ -161,65 +181,41 @@ function classifyEfficiencyTier(
   return "stalled";
 }
 
-function resolveHeadlineKey(pointOfSail: PointOfSail, isCalm: boolean): string {
-  if (isCalm) return "story.headline.calm";
-  switch (pointOfSail) {
-    case "irons":
-      return "story.headline.irons";
-    case "close-hauled":
-      return "story.headline.closeHauled";
-    case "beam-reach":
-      return "story.headline.beamReach";
-    case "broad-reach":
-      return "story.headline.broadReach";
-    case "running":
-      return "story.headline.running";
-  }
+function resolveHeadlineCode(pointOfSail: PointOfSail, isCalm: boolean): NarrativeHeadlineCode {
+  if (isCalm) return "calm";
+  return pointOfSail;
 }
 
-function resolveDetailKey(
+function resolveDetailCode(
   pointOfSail: PointOfSail,
   efficiencyTier: EfficiencyTier,
   heelStatus: HeelStatus,
   isCalm: boolean,
-): string {
-  if (isCalm) return "story.detail.calm";
-  if (pointOfSail === "irons") return "story.detail.irons";
-  if (heelStatus === "heavy") return "story.detail.heavyHeel";
-  switch (efficiencyTier) {
-    case "peak":
-      return "story.detail.peak";
-    case "good":
-      return "story.detail.good";
-    case "moderate":
-      return "story.detail.moderate";
-    case "stalled":
-      return "story.detail.stalled";
-  }
+): NarrativeDetailCode {
+  if (isCalm) return "calm";
+  if (pointOfSail === "irons") return "irons";
+  if (heelStatus === "heavy") return "heavy-heel";
+  return efficiencyTier;
 }
 
-function resolveActionHintKey(
+function resolveActionHintCode(
   pointOfSail: PointOfSail,
   efficiencyTier: EfficiencyTier,
   heelStatus: HeelStatus,
   isCalm: boolean,
   mode?: AppMode,
-): string | null {
+): NarrativeActionHintCode | null {
   const isInteractive = mode === "simulation" || mode === "training";
   if (!isInteractive || isCalm) return null;
-  if (pointOfSail === "irons") return "story.hint.bearAway";
-  if (heelStatus === "heavy") return "story.hint.easeOrReef";
-  if (efficiencyTier === "stalled") return "story.hint.trimAndBuildSpeed";
-  if (efficiencyTier === "moderate") return "story.hint.optimizeTrim";
+  if (pointOfSail === "irons") return "bear-away";
+  if (heelStatus === "heavy") return "ease-or-reef";
+  if (efficiencyTier === "stalled") return "trim-and-build-speed";
+  if (efficiencyTier === "moderate") return "optimize-trim";
   return null;
 }
 
-function round1(value: number): number {
-  return Math.round(value * 10) / 10;
-}
-
 /**
- * Pure, deterministic real-time sailing commentary classifier.
+ * Pure, deterministic SI-unit real-time sailing commentary classifier.
  * Pass `previous` to apply boundary hysteresis without any internal mutable state.
  */
 export function evaluateSailingNarrative(
@@ -233,14 +229,13 @@ export function evaluateSailingNarrative(
   mode?: AppMode,
   previous?: SailingNarrative | null,
 ): SailingNarrative {
-  const noGoDeg = vessel.noGoRad * RAD_TO_DEG;
-  const absTwaDeg = Math.abs(polarMetrics.twaRad) * RAD_TO_DEG;
-  const absHeelDeg = Math.abs(frame.rollRad) * RAD_TO_DEG;
-  const isCalm = frame.trueWindSpeedMps < NARRATIVE_CALM_WIND_MPS;
+  const absTwaRad = Math.abs(polarMetrics.twaRad);
+  const absHeelRad = Math.abs(frame.rollRad);
+  const isCalm = frame.trueWindSpeedMps < CALM_WIND_MPS;
 
-  const pointOfSail = classifyPointOfSail(absTwaDeg, noGoDeg, previous?.pointOfSail);
+  const pointOfSail = classifyPointOfSail(absTwaRad, vessel.noGoRad, previous?.pointOfSail);
   const tackSide = classifyTackSide(polarMetrics.twaRad);
-  const heelStatus = classifyHeelStatus(absHeelDeg, previous?.heelStatus);
+  const heelStatus = classifyHeelStatus(absHeelRad, previous?.heelStatus);
   const efficiencyTier = classifyEfficiencyTier(
     pointOfSail,
     frame.sogMps,
@@ -253,23 +248,21 @@ export function evaluateSailingNarrative(
     tackSide,
     efficiencyTier,
     heelStatus,
-    headlineKey: resolveHeadlineKey(pointOfSail, isCalm),
-    detailKey: resolveDetailKey(pointOfSail, efficiencyTier, heelStatus, isCalm),
-    actionHintKey: resolveActionHintKey(pointOfSail, efficiencyTier, heelStatus, isCalm, mode),
-    params: {
-      twaDeg: Math.round(absTwaDeg),
+    headlineCode: resolveHeadlineCode(pointOfSail, isCalm),
+    detailCode: resolveDetailCode(pointOfSail, efficiencyTier, heelStatus, isCalm),
+    actionHintCode: resolveActionHintCode(pointOfSail, efficiencyTier, heelStatus, isCalm, mode),
+    metrics: {
+      absTwaRad,
       sogMps: frame.sogMps,
-      sogKt: round1(frame.sogMps * MPS_TO_KNOTS),
       polarPct:
         polarMetrics.polarEfficiencyPct === null
           ? null
           : Math.round(polarMetrics.polarEfficiencyPct),
-      heelDeg: Math.round(absHeelDeg),
-      vmgKt: round1(polarMetrics.vmgMps * MPS_TO_KNOTS),
+      absHeelRad,
+      vmgMps: polarMetrics.vmgMps,
       twsMps: frame.trueWindSpeedMps,
-      twsKt: round1(frame.trueWindSpeedMps * MPS_TO_KNOTS),
-      noGoDeg: Math.round(noGoDeg),
-      targetUpwindDeg: Math.round(polarMetrics.optimalUpwindTwaRad * RAD_TO_DEG),
+      noGoRad: vessel.noGoRad,
+      targetUpwindRad: polarMetrics.optimalUpwindTwaRad,
       courseName: activeCourse?.name ?? "",
     },
   };

@@ -376,6 +376,9 @@ describe("complete mission runs, penalties, and coaching cues", () => {
     const cueCodes = runtime.coachingCues.map((c) => c.code);
     expect(cueCodes).toContain("in-irons");
     expect(cueCodes).toContain("excessive-heel");
+    const heelCue = runtime.coachingCues.find((c) => c.code === "excessive-heel");
+    expect(heelCue?.angleRad).toBeCloseTo(44 * DEG_TO_RAD, 10);
+    expect(runtime.objectives.every((o) => !o.labelKey.includes("."))).toBe(true);
   });
 
   it("preserves 2.5s collision deduplication when evaluateMissionRun merges raw collisions onto a live runtimeState", () => {

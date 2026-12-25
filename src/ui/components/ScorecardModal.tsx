@@ -9,6 +9,7 @@ import {
   type CourseSpec,
   type MissionGrade,
   type MissionScorecard,
+  type ScorecardDimensionKey,
   type SpeedUnit,
 } from "@/contracts";
 import { COURSE_PRESETS, computeVoyageAnalytics, getVesselProfile } from "@/domain";
@@ -29,12 +30,12 @@ type DimensionI18nKey =
   | "scorecard.dim.safetyTrim"
   | "scorecard.dim.maneuverQuality";
 
-const DIMENSION_KEY_MAP: Readonly<Record<string, DimensionI18nKey>> = {
-  "scorecard.dim.courseCompletion": "scorecard.dim.courseCompletion",
-  "scorecard.dim.polarEfficiency": "scorecard.dim.polarEfficiency",
-  "scorecard.dim.vmgTactics": "scorecard.dim.vmgTactics",
-  "scorecard.dim.safetyTrim": "scorecard.dim.safetyTrim",
-  "scorecard.dim.maneuverQuality": "scorecard.dim.maneuverQuality",
+const DIMENSION_KEY_MAP: Readonly<Record<ScorecardDimensionKey, DimensionI18nKey>> = {
+  courseCompletion: "scorecard.dim.courseCompletion",
+  polarEfficiency: "scorecard.dim.polarEfficiency",
+  vmgTactics: "scorecard.dim.vmgTactics",
+  safetyTrim: "scorecard.dim.safetyTrim",
+  maneuverQuality: "scorecard.dim.maneuverQuality",
 };
 
 function gradeBadgeClass(grade: MissionGrade): string {
@@ -259,30 +260,27 @@ export function ScorecardModal() {
               {t("scorecard.dimensions")}
             </h3>
             <div className="space-y-2">
-              {scorecard.dimensions.map((dim) => {
-                const key = DIMENSION_KEY_MAP[dim.labelKey];
-                return (
-                  <div key={dim.id} className="space-y-1">
-                    <div className="flex items-baseline justify-between text-xs">
-                      <span className="text-slate-200">
-                        {key ? t(key) : dim.labelKey}{" "}
-                        <span className="font-mono text-[10px] text-slate-400">
-                          ({dim.weightPct}%)
-                        </span>
+              {scorecard.dimensions.map((dim) => (
+                <div key={dim.id} className="space-y-1">
+                  <div className="flex items-baseline justify-between text-xs">
+                    <span className="text-slate-200">
+                      {t(DIMENSION_KEY_MAP[dim.labelKey])}{" "}
+                      <span className="font-mono text-[10px] text-slate-400">
+                        ({dim.weightPct}%)
                       </span>
-                      <span className="font-mono tabular-nums text-cyan-200">
-                        {dim.score.toFixed(1)}
-                      </span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
-                      <div
-                        className="h-full rounded-full bg-cyan-300"
-                        style={{ width: `${Math.max(0, Math.min(100, dim.score))}%` }}
-                      />
-                    </div>
+                    </span>
+                    <span className="font-mono tabular-nums text-cyan-200">
+                      {dim.score.toFixed(1)}
+                    </span>
                   </div>
-                );
-              })}
+                  <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full rounded-full bg-cyan-300"
+                      style={{ width: `${Math.max(0, Math.min(100, dim.score))}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
           </section>
 
@@ -292,22 +290,19 @@ export function ScorecardModal() {
                 {t("training.objectives")}
               </h3>
               <ul className="space-y-1.5 text-xs">
-                {scorecard.objectives.map((obj) => {
-                  const key = resolveObjectiveLabelKey(obj.labelKey);
-                  return (
-                    <li key={obj.id} className="flex items-center justify-between gap-2">
-                      <span className={obj.completed ? "text-emerald-200" : "text-slate-400"}>
-                        {obj.completed ? "✓ " : "○ "}
-                        {key ? t(key) : obj.labelKey}
+                {scorecard.objectives.map((obj) => (
+                  <li key={obj.id} className="flex items-center justify-between gap-2">
+                    <span className={obj.completed ? "text-emerald-200" : "text-slate-400"}>
+                      {obj.completed ? "✓ " : "○ "}
+                      {t(resolveObjectiveLabelKey(obj.labelKey))}
+                    </span>
+                    {obj.targetValue !== undefined && (
+                      <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                        {obj.currentValue ?? 0}/{obj.targetValue}
                       </span>
-                      {obj.targetValue !== undefined && (
-                        <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                          {obj.currentValue ?? 0}/{obj.targetValue}
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
+                    )}
+                  </li>
+                ))}
               </ul>
             </section>
 

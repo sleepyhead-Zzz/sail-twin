@@ -125,7 +125,7 @@ const CRUISER_13M_POLAR: PolarTable = {
 export const VESSEL_PROFILES: Readonly<Record<VesselProfileId, VesselProfile>> = {
   "trainer-7m": {
     id: "trainer-7m",
-    name: "7m Sport Trainer",
+    name: "7m Training Keelboat",
     dimensions: TRAINER_7M_DIMENSIONS,
     inertiaDiagonal: { x: 7_200, y: 8_200, z: 1_900 },
     mainSailAreaM2: 16.5,
@@ -150,7 +150,7 @@ export const VESSEL_PROFILES: Readonly<Record<VesselProfileId, VesselProfile>> =
   },
   "racer-11m": {
     id: "racer-11m",
-    name: "11m Performance Sloop",
+    name: "11m Racing Keelboat",
     dimensions: BOAT_RIG_DIMENSIONS,
     inertiaDiagonal: { x: 46_000, y: 51_000, z: 10_500 },
     mainSailAreaM2: 38,
@@ -232,7 +232,7 @@ export function samplePolarSpeedMps(
   twsMps: number,
   twaRad: number,
 ): number {
-  if (!Number.isFinite(twsMps) || !Number.isFinite(twaRad) || twsMps < 0.5) return 0;
+  if (twsMps < 0.5) return 0;
   const absTwa = Math.min(Math.PI, Math.abs(twaRad));
   const polar = isVesselProfile(vesselOrPolar) ? vesselOrPolar.polar : vesselOrPolar;
   if (isVesselProfile(vesselOrPolar) && absTwa < vesselOrPolar.noGoRad) return 0;
@@ -270,7 +270,7 @@ const DEFAULT_DOWNWIND_TWA_RAD = 145 * DEG_TO_RAD;
  * by scanning [noGoRad, π/2] and [π/2, π] at 1° resolution.
  */
 export function computeOptimalVmgAngles(vessel: VesselProfile, twsMps: number): OptimalVmgAngles {
-  if (!Number.isFinite(twsMps) || twsMps < 0.5) {
+  if (twsMps < 0.5) {
     return {
       upwindTwaRad: DEFAULT_UPWIND_TWA_RAD,
       upwindTargetSpeedMps: 0,

@@ -1,15 +1,16 @@
 import type { ControlInputs, ReefLevel, SailAerodynamicState, WindParams } from "@/contracts";
 import { normalizeAnglePi } from "./coordinates";
 import type { HullLoads } from "./hydrodynamics";
+import { clamp, smoothStep } from "./math";
 import { createWindModel } from "./wind";
 
-export interface ReefFactor {
+interface ReefFactor {
   readonly mainAreaScale: number;
   readonly jibAreaScale: number;
   readonly ceHeightScale: number;
 }
 
-export const REEF_FACTORS: Readonly<Record<ReefLevel, ReefFactor>> = {
+const REEF_FACTORS: Readonly<Record<ReefLevel, ReefFactor>> = {
   0: { mainAreaScale: 1.0, jibAreaScale: 1.0, ceHeightScale: 1.0 },
   1: { mainAreaScale: 0.72, jibAreaScale: 0.85, ceHeightScale: 0.86 },
   2: { mainAreaScale: 0.48, jibAreaScale: 0.65, ceHeightScale: 0.74 },
@@ -25,47 +26,6 @@ export interface MutableSailAerodynamicState {
 const windModel = createWindModel();
 const LUFF_ALPHA_ONSET_RAD = 0.32;
 const LUFF_ALPHA_FULL_RAD = 0.08;
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function smoothstep01(x: number): number {
-  const t = clamp(x, 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
-/**
- * Evaluates a single sail's leeward fill in [-1, 1] and luffing intensity in [0, 1]
- * from actual sail chord angle relative to apparent wind (not just AWA).
- */
-export function evaluateSingleSailAero(
-  apparentWindAngleRad: number,
-  apparentWindSpeedMps: number,
-  sailAngleRad: number,
-  noGoRad = 0.56,
-): { readonly fill: number; readonly luff: number } {
-  const windPressure = 1 - Math.exp(-Math.max(0, apparentWindSpeedMps) / 3);
-  if (windPressure === 0) return { fill: 0, luff: 0 };
-
-  const chord = clamp(sailAngleRad, -Math.PI / 2, Math.PI / 2);
-  const alpha = normalizeAnglePi(apparentWindAngleRad + chord);
-  const absAlpha = Math.abs(alpha);
-  const inWindZone = smoothstep01((Math.abs(apparentWindAngleRad) - noGoRad) / 0.14);
-
-  const alphaLuff = smoothstep01(
-    (LUFF_ALPHA_ONSET_RAD - absAlpha) / (LUFF_ALPHA_ONSET_RAD - LUFF_ALPHA_FULL_RAD),
-  );
-  const luff = windPressure * Math.max(alphaLuff, 1 - inWindZone);
-
-  const sinAlpha = Math.sin(absAlpha);
-  const alphaFill = Math.min(
-    1,
-    0.35 * (1 - Math.exp(-absAlpha / 0.18)) + 0.65 * Math.pow(Math.max(0, sinAlpha), 0.75),
-  );
-  const fill = -Math.sign(alpha) * windPressure * inWindZone * alphaFill * (1 - 0.85 * alphaLuff);
-  return { fill, luff };
-}
 
 /** Computes independent main and jib fill/luff state into a reusable target (zero alloc). */
 export function computeRigSailState(
@@ -85,15 +45,13 @@ export function computeRigSailState(
     return out;
   }
 
-  const inWindZone = smoothstep01((Math.abs(apparentWindAngleRad) - noGoRad) / 0.14);
+  const inWindZone = smoothStep(noGoRad, noGoRad + 0.14, Math.abs(apparentWindAngleRad));
   const noGoLuff = 1 - inWindZone;
 
   const mainChord = clamp(mainSailAngleRad, -Math.PI / 2, Math.PI / 2);
   const mainAlpha = normalizeAnglePi(apparentWindAngleRad + mainChord);
   const mainAbs = Math.abs(mainAlpha);
-  const mainAlphaLuff = smoothstep01(
-    (LUFF_ALPHA_ONSET_RAD - mainAbs) / (LUFF_ALPHA_ONSET_RAD - LUFF_ALPHA_FULL_RAD),
-  );
+  const mainAlphaLuff = smoothStep(LUFF_ALPHA_ONSET_RAD, LUFF_ALPHA_FULL_RAD, mainAbs);
   out.mainLuff = windPressure * Math.max(mainAlphaLuff, noGoLuff);
   const mainFillMag = Math.min(
     1,
@@ -105,9 +63,7 @@ export function computeRigSailState(
   const jibChord = clamp(jibSailAngleRad, -Math.PI / 2, Math.PI / 2);
   const jibAlpha = normalizeAnglePi(apparentWindAngleRad + jibChord);
   const jibAbs = Math.abs(jibAlpha);
-  const jibAlphaLuff = smoothstep01(
-    (LUFF_ALPHA_ONSET_RAD - jibAbs) / (LUFF_ALPHA_ONSET_RAD - LUFF_ALPHA_FULL_RAD),
-  );
+  const jibAlphaLuff = smoothStep(LUFF_ALPHA_ONSET_RAD, LUFF_ALPHA_FULL_RAD, jibAbs);
   out.jibLuff = windPressure * Math.max(jibAlphaLuff, noGoLuff);
   const jibFillMag = Math.min(
     1,
@@ -178,7 +134,7 @@ export function addSails(
   const heelProjection = cosRoll * cosRoll;
   const clampedSpeed = Math.min(speed, 45);
   const pressure = 0.5 * 1.225 * clampedSpeed * clampedSpeed * heelProjection;
-  const filled = smoothstep01((Math.abs(awa) - vessel.noGoRad) / 0.14);
+  const filled = smoothStep(vessel.noGoRad, vessel.noGoRad + 0.14, Math.abs(awa));
   const across = Math.sin(awa);
   const along = Math.cos(awa);
   const ceHeight = vessel.sailCeHeightM * reef.ceHeightScale;

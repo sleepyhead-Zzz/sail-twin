@@ -28,7 +28,6 @@ import {
   resolveCourseById,
   resolveCourseMarkPhysicsGeometry,
   resolveCourseResetPose,
-  resolveDatasetCourseId,
   resolveSafeVesselPose,
   shouldRenderHarborObstacles,
   stepMarkRounding,
@@ -259,31 +258,10 @@ describe("shouldRenderHarborObstacles", () => {
     const customHarbor: CourseSpec = { ...harbor, id: "custom-course-1", presetId: "custom" };
     expect(visible("replay", makeMeta({ courseId: customHarbor.id }), customHarbor)).toBe(true);
     expect(visible("replay", makeMeta({ courseId: harbor.id }), customHarbor)).toBe(false);
-  });
-
-  it("recognizes untagged harbor-approach voyages, but an explicit courseId always wins", () => {
+    // Untagged replays never show harbor obstacles via legacy heuristics.
     const autoName = { kind: "mission", missionId: "harbor-approach", stamp: "10:00:00" } as const;
-    expect(visible("replay", makeMeta({ autoName }))).toBe(true);
-    expect(visible("replay", makeMeta({ id: "coach-harbor-approach" }))).toBe(true);
-    expect(
-      visible("replay", makeMeta({ autoName: { ...autoName, missionId: "tack-drill" } })),
-    ).toBe(false);
-    expect(visible("replay", makeMeta({ autoName, courseId: DEFAULT_COURSE_SPEC.id }))).toBe(false);
-    expect(visible("replay", makeMeta({ autoName }), { ...harbor, presetId: "custom" })).toBe(
-      false,
-    );
-  });
-
-  it("recognizes a renamed harbor-approach voyage by its id", () => {
-    const renamed = makeMeta({ id: "mission-harbor-approach-1700000000000-1", name: "My run" });
-    expect(resolveDatasetCourseId(renamed)).toBe("course-nearshore-harbor");
-    expect(visible("replay", renamed)).toBe(true);
-
-    const otherMission = makeMeta({ id: "mission-tack-drill-1700000000000-1" });
-    expect(resolveDatasetCourseId(otherMission)).toBeNull();
-    expect(visible("replay", otherMission)).toBe(false);
-    const retagged = { ...renamed, courseId: DEFAULT_COURSE_SPEC.id };
-    expect(resolveDatasetCourseId(retagged)).toBe(DEFAULT_COURSE_SPEC.id);
+    expect(visible("replay", makeMeta({ autoName }))).toBe(false);
+    expect(visible("replay", makeMeta({ id: "coach-harbor-approach" }))).toBe(false);
   });
 });
 

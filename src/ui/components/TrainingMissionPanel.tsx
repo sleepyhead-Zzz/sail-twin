@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  RAD_TO_DEG,
   normalizeLocale,
   type AppLocale,
   type CoachingCue,
   type MissionDifficulty,
   type MissionId,
+  type MissionObjectiveKey,
   type MissionObjectiveProgress,
   type MissionScorecard,
   type SpeedUnit,
@@ -31,22 +33,22 @@ type ObjectiveI18nKey =
   | "training.obj.roundBasinMark"
   | "training.obj.approachBerthGate";
 
-const OBJECTIVE_KEY_MAP: Readonly<Record<string, ObjectiveI18nKey>> = {
-  "training.obj.completeTacks": "training.obj.completeTacks",
-  "training.obj.completeGybes": "training.obj.completeGybes",
-  "training.obj.maintainPace": "training.obj.maintainPace",
-  "training.obj.crossStartGate": "training.obj.crossStartGate",
-  "training.obj.roundWindward": "training.obj.roundWindward",
-  "training.obj.roundLeeward": "training.obj.roundLeeward",
-  "training.obj.crossFinishGate": "training.obj.crossFinishGate",
-  "training.obj.heavyWeatherControl": "training.obj.heavyWeatherControl",
-  "training.obj.enterHarborChannel": "training.obj.enterHarborChannel",
-  "training.obj.roundBasinMark": "training.obj.roundBasinMark",
-  "training.obj.approachBerthGate": "training.obj.approachBerthGate",
+const OBJECTIVE_KEY_MAP: Readonly<Record<MissionObjectiveKey, ObjectiveI18nKey>> = {
+  completeTacks: "training.obj.completeTacks",
+  completeGybes: "training.obj.completeGybes",
+  maintainPace: "training.obj.maintainPace",
+  crossStartGate: "training.obj.crossStartGate",
+  roundWindward: "training.obj.roundWindward",
+  roundLeeward: "training.obj.roundLeeward",
+  crossFinishGate: "training.obj.crossFinishGate",
+  heavyWeatherControl: "training.obj.heavyWeatherControl",
+  enterHarborChannel: "training.obj.enterHarborChannel",
+  roundBasinMark: "training.obj.roundBasinMark",
+  approachBerthGate: "training.obj.approachBerthGate",
 };
 
-export function resolveObjectiveLabelKey(raw: string): ObjectiveI18nKey | null {
-  return OBJECTIVE_KEY_MAP[raw] ?? null;
+export function resolveObjectiveLabelKey(raw: MissionObjectiveKey): ObjectiveI18nKey {
+  return OBJECTIVE_KEY_MAP[raw];
 }
 
 function difficultyBadgeClass(diff: MissionDifficulty): string {
@@ -76,19 +78,16 @@ function formatCoachingCueValue(
   speedUnit: SpeedUnit,
   locale: AppLocale,
 ): string | null {
-  if (cue.value === undefined) return null;
-  switch (cue.code) {
-    case "excessive-heel":
-    case "pinching-too-high":
-    case "sail-closer-to-wind":
-      return `${cue.value}°`;
-    case "boundary-warning":
-      return formatMeters(cue.value, locale);
-    case "harbor-slow-approach":
-      return formatSpeedWithUnit(cue.value, speedUnit, 1, locale);
-    default:
-      return String(cue.value);
+  if (cue.angleRad !== undefined) {
+    return `${Math.round(cue.angleRad * RAD_TO_DEG)}°`;
   }
+  if (cue.distanceM !== undefined) {
+    return formatMeters(Math.round(cue.distanceM), locale);
+  }
+  if (cue.speedMps !== undefined) {
+    return formatSpeedWithUnit(cue.speedMps, speedUnit, 1, locale);
+  }
+  return null;
 }
 
 function bestScoreForMission(

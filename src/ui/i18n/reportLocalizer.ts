@@ -16,21 +16,13 @@ import {
   resolveVesselName,
 } from "./sharedLabels";
 
-function formatLabelKeyFallback(key: string): string {
-  const leaf = key.includes(".") ? key.slice(key.lastIndexOf(".") + 1) : key;
-  return leaf
-    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
-    .replaceAll(/[-_]+/g, " ")
-    .replace(/^\w/, (c) => c.toUpperCase());
-}
-
 /** Builds a concrete `ReportLocalizer` for `exportScorecardHtml` backed by UI shared labels. */
 export function createReportLocalizer(locale?: string | null): ReportLocalizer {
   const loc = normalizeLocale(locale);
   const strings = SHARED_REPORT_STRINGS[loc];
   const units = SHARED_UNIT_LABELS[loc];
-  const dims = SHARED_DIMENSION_LABELS[loc] as Readonly<Record<string, string>>;
-  const objs = SHARED_OBJECTIVE_LABELS[loc] as Readonly<Record<string, string>>;
+  const dims = SHARED_DIMENSION_LABELS[loc];
+  const objs = SHARED_OBJECTIVE_LABELS[loc];
   const spacedUnit = loc === "zh-CN";
   const minuteUnit = SHARED_MINUTE_LABELS[loc];
 
@@ -44,14 +36,8 @@ export function createReportLocalizer(locale?: string | null): ReportLocalizer {
     resolveCourseNameById: (courseId, fallback) => resolveCourseNameById(courseId, loc, fallback),
     resolveDatasetDisplayName: (meta) => resolveDatasetDisplayName(meta, loc),
     resolveGradeLabel: (grade) => resolveGradeLabel(grade, loc),
-    resolveDimensionLabel: (key) => {
-      const leaf = key.includes(".") ? key.slice(key.lastIndexOf(".") + 1) : key;
-      return dims[leaf] ?? formatLabelKeyFallback(key);
-    },
-    resolveObjectiveLabel: (key) => {
-      const leaf = key.includes(".") ? key.slice(key.lastIndexOf(".") + 1) : key;
-      return objs[leaf] ?? formatLabelKeyFallback(key);
-    },
+    resolveDimensionLabel: (key) => dims[key],
+    resolveObjectiveLabel: (key) => objs[key],
     resolvePenaltyLabel: (kind) => SHARED_PENALTY_LABELS[loc][kind] ?? kind,
     resolveCollisionTargetLabel: (kind, targetId, course) =>
       resolveCollisionTargetLabel(kind, targetId, course, loc),

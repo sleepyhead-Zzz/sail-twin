@@ -1,3 +1,4 @@
+export * from "./math";
 export * from "./coordinates";
 export * from "./wind";
 export * from "./waves";

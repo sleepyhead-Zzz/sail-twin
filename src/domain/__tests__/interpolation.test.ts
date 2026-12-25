@@ -8,7 +8,6 @@ import {
 import {
   normalizeAngle2Pi,
   normalizeAnglePi,
-  sampleDatasetAtTime,
   shortestAngleDelta,
   trySampleDatasetAtTime,
 } from "../index";
@@ -43,11 +42,11 @@ describe("angle arithmetic", () => {
   });
 });
 
-describe("sampleDatasetAtTime", () => {
+describe("trySampleDatasetAtTime", () => {
   it("copies exact frames and clamps at either end into one reusable target", () => {
     const target = createNeutralTelemetryFrame();
     for (const time of [-1, 0, 1, 5, 7, 9]) {
-      expect(sampleDatasetAtTime(dataset, time, target)).toBe(target);
+      expect(trySampleDatasetAtTime(dataset, time, target)).toBe(true);
       expect(target).toStrictEqual(
         frames.find((f) => f.timestampSec === Math.min(7, Math.max(0, time))),
       );
@@ -57,12 +56,13 @@ describe("sampleDatasetAtTime", () => {
       frames: frames.slice(0, 1),
       meta: { ...dataset.meta, frameCount: 1, durationSec: 0 },
     };
-    expect(sampleDatasetAtTime(single, 1, target)).toStrictEqual(frames[0]);
+    expect(trySampleDatasetAtTime(single, 1, target)).toBe(true);
+    expect(target).toStrictEqual(frames[0]);
   });
 
   it("interpolates every field using elapsed time between irregular samples", () => {
     const target = createNeutralTelemetryFrame();
-    expect(sampleDatasetAtTime(dataset, 2, target)).toBe(target);
+    expect(trySampleDatasetAtTime(dataset, 2, target)).toBe(true);
     for (const key of TELEMETRY_FIELD_KEYS) {
       expect(target[key]).toBeCloseTo(key === "timestampSec" ? 2 : 0.275, 12);
     }
@@ -91,14 +91,14 @@ describe("sampleDatasetAtTime", () => {
       ],
     };
     const target = createNeutralTelemetryFrame();
-    sampleDatasetAtTime(crossing, 4, target);
+    expect(trySampleDatasetAtTime(crossing, 4, target)).toBe(true);
     expect(target.headingRad).toBeCloseTo(0.1, 12);
     expect(target.cogRad).toBeCloseTo(tau - 0.1, 12);
     expect(target.trueWindDirRad).toBeCloseTo(0.1, 12);
     expect(target.apparentWindAngleRad).toBeCloseTo(-Math.PI + 0.1, 12);
   });
 
-  it("guards empty datasets cleanly without indexing frames[0] or throwing", () => {
+  it("guards empty datasets cleanly without indexing frames[0] or mutating target", () => {
     const emptyDataset: TelemetryDataset = {
       meta: {
         id: "empty",
@@ -114,13 +114,8 @@ describe("sampleDatasetAtTime", () => {
     const target = createNeutralTelemetryFrame({ x: 42, sogMps: 3.5 });
     expect(trySampleDatasetAtTime(emptyDataset, 0, target)).toBe(false);
     expect(trySampleDatasetAtTime(emptyDataset, 12, target)).toBe(false);
-    // trySampleDatasetAtTime leaves target untouched when empty.
     expect(target.x).toBe(42);
     expect(target.sogMps).toBe(3.5);
-
-    // sampleDatasetAtTime resets target to neutral safely without throwing.
-    expect(sampleDatasetAtTime(emptyDataset, 5, target)).toBe(target);
-    expect(target).toStrictEqual(createNeutralTelemetryFrame());
   });
 
   it("returns true for nonempty datasets and handles tied timestamps without NaN", () => {

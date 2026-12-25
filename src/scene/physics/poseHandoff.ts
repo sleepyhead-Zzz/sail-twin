@@ -20,7 +20,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 export function handoffPose(pose: SailboatPoseSnapshot) {
-  const { x, y, z, order } = attitude.toThreeEulerYXZ(pose);
+  const { x, y, z, order } = attitude.toEulerYXZ(pose);
   const ang = pose.angularVelocityWorld;
   return {
     translation: { x: pose.x, y: pose.y, z: pose.z },
@@ -50,8 +50,8 @@ export function estimateAngularVelocityFromHistory(channel: TelemetryChannel): V
     return ZERO_VEC;
   }
 
-  const prevEuler = attitude.toThreeEulerYXZ(prevFrame);
-  const currEuler = attitude.toThreeEulerYXZ(currFrame);
+  const prevEuler = attitude.toEulerYXZ(prevFrame);
+  const currEuler = attitude.toEulerYXZ(currFrame);
   const qPrev = new Quaternion().setFromEuler(
     new Euler(prevEuler.x, prevEuler.y, prevEuler.z, prevEuler.order),
   );
@@ -81,7 +81,7 @@ export function createPoseReader() {
   const euler = Object.assign(new Euler(), { order: "YXZ" as const });
   return (out: MutableTelemetryFrame, position: Vec3, rotation: QuaternionLike, velocity: Vec3) => {
     euler.setFromQuaternion(quaternion.copy(rotation), "YXZ");
-    const angles = attitude.fromThreeEulerYXZ(euler);
+    const angles = attitude.fromEulerYXZ(euler);
     out.x = position.x;
     out.y = position.y;
     out.z = position.z;

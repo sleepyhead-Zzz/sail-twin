@@ -1,13 +1,10 @@
 import {
   TELEMETRY_FIELD_KEYS,
   copyTelemetryFrame,
-  createNeutralTelemetryFrame,
   type MutableTelemetryFrame,
   type TelemetryDataset,
 } from "@/contracts";
 import { normalizeAngle2Pi, normalizeAnglePi, shortestAngleDelta } from "./coordinates";
-
-const NEUTRAL_FRAME = createNeutralTelemetryFrame();
 
 /**
  * Sample a time-ordered dataset directly into the caller's frame.
@@ -60,19 +57,4 @@ export function trySampleDatasetAtTime(
     }
   }
   return true;
-}
-
-/**
- * Sample a time-ordered dataset directly into the caller's frame.
- * For empty datasets, safely writes a neutral frame into `target` without throwing.
- */
-export function sampleDatasetAtTime(
-  dataset: TelemetryDataset,
-  timeSec: number,
-  target: MutableTelemetryFrame,
-): MutableTelemetryFrame {
-  if (!trySampleDatasetAtTime(dataset, timeSec, target)) {
-    copyTelemetryFrame(target, NEUTRAL_FRAME);
-  }
-  return target;
 }

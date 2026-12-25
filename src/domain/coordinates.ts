@@ -23,10 +23,7 @@ export type Attitude = Pick<SailboatPoseSnapshot, "headingRad" | "pitchRad" | "r
 export type MutableEulerYXZ = { -readonly [Key in keyof EulerYXZ]: EulerYXZ[Key] };
 
 export interface AttitudeConverter {
-  /** Signed components for Three.js Euler(x, y, z, order), ready to use directly. */
-  toThreeEulerYXZ(attitude: Attitude): EulerYXZ;
-  fromThreeEulerYXZ(euler: EulerYXZ): Attitude;
-  /** Pass a target to reuse it, as per-frame callers must. */
+  /** Signed components for Three.js Euler(x, y, z, order). Pass a target to reuse it per-frame. */
   toEulerYXZ(attitude: Attitude, out?: MutableEulerYXZ): EulerYXZ;
   fromEulerYXZ(euler: EulerYXZ): Attitude;
 }
@@ -55,8 +52,6 @@ export function createAttitudeConverter(): AttitudeConverter {
   return {
     toEulerYXZ,
     fromEulerYXZ,
-    toThreeEulerYXZ: (attitude) => toEulerYXZ(attitude),
-    fromThreeEulerYXZ: fromEulerYXZ,
   };
 }
 

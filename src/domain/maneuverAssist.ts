@@ -1,5 +1,6 @@
 import { DEG_TO_RAD } from "@/contracts";
 import { normalizeAngle2Pi, shortestAngleDelta } from "./coordinates";
+import { clamp } from "./math";
 
 export const MANEUVER_ASSIST_TOLERANCE_RAD = 4 * DEG_TO_RAD;
 export const MANEUVER_ASSIST_MAX_YAW_RATE_RAD_S = 12 * DEG_TO_RAD;
@@ -14,19 +15,15 @@ const DEFAULT_DOWNWIND_TWA_RAD = 145 * DEG_TO_RAD;
 const MIN_DOWNWIND_TWA_RAD = 95 * DEG_TO_RAD;
 const MAX_DOWNWIND_TWA_RAD = 170 * DEG_TO_RAD;
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
 function sanitizeUpwindTwa(optimalUpwindTwaRad: number): number {
-  if (!Number.isFinite(optimalUpwindTwaRad) || Math.abs(optimalUpwindTwaRad) < 1e-3) {
+  if (Math.abs(optimalUpwindTwaRad) < 1e-3) {
     return DEFAULT_UPWIND_TWA_RAD;
   }
   return clamp(Math.abs(optimalUpwindTwaRad), MIN_UPWIND_TWA_RAD, MAX_UPWIND_TWA_RAD);
 }
 
 function sanitizeDownwindTwa(optimalDownwindTwaRad: number): number {
-  if (!Number.isFinite(optimalDownwindTwaRad) || Math.abs(optimalDownwindTwaRad) < 1e-3) {
+  if (Math.abs(optimalDownwindTwaRad) < 1e-3) {
     return DEFAULT_DOWNWIND_TWA_RAD;
   }
   return clamp(Math.abs(optimalDownwindTwaRad), MIN_DOWNWIND_TWA_RAD, MAX_DOWNWIND_TWA_RAD);

@@ -566,7 +566,7 @@ describe("Harbor course lifecycle across modes", () => {
     expect(activeCourseId()).toBe(DEFAULT_COURSE_SPEC.id);
   });
 
-  it("restores custom harbors, recognizes untagged missions, and drops unknown courses", () => {
+  it("restores tagged custom and built-in harbors, and drops untagged or unknown courses", () => {
     const custom = finalizeCustomCourse({ ...harbor, name: "My Harbor" });
     useAppStore.getState().saveCustomCourse(custom);
     const open = (meta: Partial<TelemetryDataset["meta"]>) => {
@@ -578,7 +578,8 @@ describe("Harbor course lifecycle across modes", () => {
     expect(open({ courseId: "custom-course-deleted" })).toBe(DEFAULT_COURSE_SPEC.id);
     expect(
       open({ autoName: { kind: "mission", missionId: "harbor-approach", stamp: "10:00:00" } }),
-    ).toBe(harbor.id);
+    ).toBe(DEFAULT_COURSE_SPEC.id);
+    expect(open({ courseId: harbor.id })).toBe(harbor.id);
     expect(obstaclesVisible()).toBe(true);
   });
 
