@@ -42,4 +42,4 @@ pnpm build
 
 - `docs/architecture.md` — 四模状态机与切换语义、六层依赖矩阵、Store 八通道与五 Slice、锁定坐标系与物理管线、船体层级、四天气/三画质、五视角相机、五层音效与 UI 分层/懒加载架构。
 - `docs/data-contract.md` — 六种 `DatasetSourceKind`、CSV/JSON/NMEA/GPX/Live WS 与 Web Worker 管线、`CanonicalTelemetryFrame` 20 字段表、`FieldProvenance`、共享降级公式与存储/流/本地化端口契约。
-- `docs/assets-spec.md` — 唯一 3D/贴图/HDRI 美术规范 SSOT（对齐 `src/scene/assets.ts` 与全部 26 个 `public/` 资产）、四天气视觉锚点、`BOAT_NODE_NAMES` 节点树与 Blender 导出验收清单。
+- `docs/assets-spec.md` — 唯一 3D/贴图/HDRI 美术规范 SSOT（对齐 `src/scene/assets.ts` 与全部 34 个 `public/` 资产）、四天气视觉锚点、`BOAT_NODE_NAMES` 节点树与 Blender 导出验收清单。

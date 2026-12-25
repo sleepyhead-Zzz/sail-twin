@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="./public/favicon.svg" width="96" height="96" alt="Vela-Sim 标志" />
+
 # Vela-Sim (`sail-twin`)
 
 **基于 WebGL / WebAssembly 的 3D 帆船数字孪生 — 物理仿真、遥测回放、实训考核与实时流四模应用**
@@ -20,13 +22,23 @@
 
 **Vela-Sim** 是一个纯前端运行的 3D 帆船数字孪生 Web 应用，基于 React 19、TypeScript、Vite 8、React Three Fiber 与 Rapier 3D (WASM) 构建。应用面向浏览器交互演示与工程验证，在不依赖实船硬件传感器的前提下，以高质感 3D 渲染与强解耦遥测契约，在单页内闭环打通 6 自由度帆船物理仿真、离线与实时遥测复现、2D 战术海图与极线（Polar）复盘分析以及近岸实训考核，零后端依赖。
 
-![Vela-Sim 专家复盘分析与 Polar 极线工作台](./docs/assets/workbench-view.jpg)
+![Vela-Sim 专家复盘分析与 Polar 极线工作台](./docs/assets/workbench-view.zh-CN.jpg)
 
-### 场景与细节亮点
+### 三种船型
 
-|                             近岸港暮夜航行与旋转灯塔                              |                              第一人称驾驶舱与 3Di 碳纤帆                              |                              赛事起航线与裁判艇 / 充气绕标                              |
-| :-------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------: |
-| ![近岸训练港暮夜灯塔光束与花岗岩防波堤](./docs/assets/harbor-dusk-lighthouse.jpg) | ![驾驶舱 6 辐皮革舵轮、磁罗经座、绞盘与 3Di 碳纤帆布](./docs/assets/cockpit-helm.jpg) | ![迎顺风赛起航线起航裁判艇与亮橙柱形充气赛标](./docs/assets/regatta-committee-boat.jpg) |
+![7 米运动艇、11 米碳纤赛船与 13 米巡航艇](./docs/assets/fleet.jpg)
+
+### 天气与视角
+
+|                             正午 · 7 m 运动艇                             |                           阵雨 · 13 m 巡航艇                            |
+| :-----------------------------------------------------------------------: | :---------------------------------------------------------------------: |
+|       ![正午晴空下的 7 米运动艇](./docs/assets/midday-trainer.jpg)        |      ![阵雨阴云下的 13 米巡航艇](./docs/assets/squall-cruiser.jpg)      |
+|                           **暮夜 · 近岸训练港**                           |                        **落日 · 驾驶舱第一视角**                        |
+| ![暮夜近岸港的灯塔光束与防波堤](./docs/assets/harbor-dusk-lighthouse.jpg) | ![上风舷驾驶舱里的舵轮、海图仪与碳纤帆](./docs/assets/cockpit-helm.jpg) |
+
+![赛事起航线与裁判艇](./docs/assets/regatta-committee-boat.jpg)
+
+以上均为应用内实时渲染画面。
 
 ## 核心特性
 
@@ -35,18 +47,19 @@
   - **多源遥测回放与实时接入**：内置确定性 60s 演示航迹，支持 **CSV / JSON / NMEA 0183 / GPX** 离线导入与自动列/逐列单位映射（Web Worker 后台零阻塞解析）、WebSocket 实时流客户端（`SignalK` / `JSON` / `NMEA-WS` 及离线模拟实船流）、IndexedDB 航次库以及 3D 幽灵船多船同场对比。
   - **实训考核与复盘工作台**：内置近岸训练港与赛事 5 项实训任务及 5 维度自动评分、懒加载 2D 战术海图与切风线、Polar 极线效率图、多通道同步时序回溯及可打印双语复盘报告。
 - **写实近岸海景、精细船体工艺与赛场 3D 资产**
-  - **AI 四天气全景云空与远景海岬**：正午 / 落日金光 / 阵雨 / 暮夜 4 档天气均配备 AI 无缝全景云穹顶、256 采样 IBL 环境光、远景山脊海岬与远岬灯塔，以及多层级海面 Shader、船头水花与船尾泡沫尾迹。
+  - **四天气光照与可倒影海面**：正午 / 落日 / 阵雨 / 暮夜各有全景云穹顶与预烘焙环境光；海面倒映船体、云层与落日光路，带 V 形尾迹、消散泡沫、船首飞沫与雨滴涟漪，远处有山脊海岬与远岬灯塔。
   - **近岸训练港 PBR 与夜航灯效**：花岗岩防波堤、风化柚木栈桥、混凝土码头 PBR 贴图，配红白旋转灯塔光束、IALA 航道浮标与船体红/绿/白夜航信号灯。
-  - **三船型工艺与驾驶舱微距**：7 m 运动艇、11 m 碳纤赛船与 13 m 巡航艇均支持 3Di 碳纤/涤纶动态帆面、水平吃水标线、双面正向帆号、桅顶 Windex/尾旗，以及 6 辐皮革舵轮、实时磁罗经座与不锈钢自尾绞盘。
-  - **赛事起航裁判艇与充气绕标**：内置 Blender 5.3.1 精建的 9 m 起航裁判艇（`committee-boat.glb`，独立长方体船壳碰撞与艏向稳锚）与亮橙柱形充气赛标（`race-mark.glb`），按航标角色自动分流，港口航道保留钢制浮标（`buoy.glb`）。
+  - **三船型专属船壳与驾驶舱**：7 m 运动艇、11 m 碳纤赛船与 13 m 巡航艇各有按真实尺寸建模的船体、甲板五金与动态缭绳，配 3Di 碳纤 / 涤纶动态帆面、气流线、双面正向帆号、桅顶 Windex 与尾旗；驾驶舱含舵轮、磁罗经、海图仪与绞盘，机位自动坐在上风舷。
+  - **赛事起航裁判艇与充气绕标**：内置 9 m 起航裁判艇（`committee-boat.glb`，独立长方体船壳碰撞与艏向稳锚）与亮橙柱形充气赛标（`race-mark.glb`），按航标角色自动分流，港口航道保留钢制浮标（`buoy.glb`）。
   - **纯 WebAudio 物理海洋音效**：5 层程序化海洋环境音（风啸、涌浪、船首破浪、帆布失风扑动、阵雨）与 5 类交互音效（起航气笛、绞盘棘轮、换舷甩帆、绕标提示铃、碰撞闷响），零外部音频体积。
-- **首屏提速、全端触控适配与首访轻引导**
-  - **零损画质首屏减负**：`TacticalChart2D`、`ProceduralSailboatModel`、`PhysicsWorld`（回放/实时流首屏零 Rapier WASM 下载）及全部工作台弹窗/抽屉按需 `React.lazy` 懒加载，首包 `index.js` 压缩至约 **`291 kB`（`~88 kB` gzip）**，并辅以 `<link rel="preload">` 并行预拉与非阻塞 3D 加载胶囊。
+- **流畅渲染、全端触控适配与首访轻引导**
+  - **不降画质的性能优化**：五金合批后，默认跟拍视角的 Draw Call 由 121 降至 67；切换天气不再编译新着色器。桌面默认原生高画质，仅在移动端或持续掉帧时平滑降载，手动选定画质后不再自动改动。
+  - **零损画质首屏减负**：`TacticalChart2D`、`ProceduralSailboatModel`、`PhysicsWorld`（回放/实时流首屏零 Rapier WASM 下载）及全部工作台弹窗/抽屉按需 `React.lazy` 懒加载，首包 `index.js` 约 **`320 kB`（`~98 kB` gzip）**，首屏只下载当前船型，并以品牌启动封面过渡到首帧画面。
   - **桌面 / 平板 / 手机竖屏全响应式**：`>= 1024px` 保持单行零换行广电顶栏，`< 1024px` 自适应紧凑顶栏与折叠抽屉，手机竖屏默认收拢 3 项核心读数胶囊并由 `activeMobilePanel` 强制抽屉互斥，触控操舵按键热区 `>= 44px` 且支持长按连转。
   - **非遮挡式首访引导轻卡**：首次访问展示玻璃拟态欢迎轻卡（直达 30s 沉浸展演 / 亲自掌舵试航 / 自由探索回放），`localStorage` 持久化记住并融入统一 `ModalDialog` 与单层 `Escape` 退出栈。
 - **60fps 零重渲染管道与机械强制六层架构**
   - 渲染帧循环（`useFrame`）零对象分配就地写入 `TelemetryChannel` / `ForceChannel` / `CollisionChannel` / `LiveBuffer` / `MultiVesselChannel`，杜绝每帧 React 重渲染；HUD 与分析面板通过 10–15Hz 节流订阅消费。
-  - 通过 `.oxlintrc.json` 严格锁定 `contracts → domain → adapters → store → scene / ui` 单向依赖与 `import/no-cycle` 门禁，内部物理全程采用 SI 国际单位制，全链路中英双语且通过 **`739` 项单元与 DOM 自动化测试（`59` 个测试文件）**。
+  - 通过 `.oxlintrc.json` 严格锁定 `contracts → domain → adapters → store → scene / ui` 单向依赖与 `import/no-cycle` 门禁，内部物理全程采用 SI 国际单位制，全链路中英双语且通过 **单元与 DOM 自动化测试**。
 
 ## 目录架构
 
@@ -71,7 +84,7 @@ pnpm install
 # 启动本地开发服务器
 pnpm dev
 
-# 运行全量工程门禁（格式检查 + lint + 类型检查 + 739 项单元与 DOM 测试）
+# 运行全量工程门禁（格式检查 + lint + 类型检查 + 单元与 DOM 测试）
 pnpm check
 
 # 构建生产静态产物（输出至 dist/）
@@ -98,15 +111,15 @@ pnpm build
 
 - [`docs/architecture.md`](docs/architecture.md) — 四模状态机与切换语义、六层依赖矩阵、Store 通道/Slice、锁定坐标系与物理管线、渲染/相机/音效与 UI 懒加载架构
 - [`docs/data-contract.md`](docs/data-contract.md) — CSV/JSON/NMEA 0183/GPX/实时流与 Web Worker 管线、`CanonicalTelemetryFrame` 20 字段契约、共享降级公式与存储/流/本地化端口
-- [`docs/assets-spec.md`](docs/assets-spec.md) — 唯一 3D/贴图/HDRI 美术规范 SSOT（对齐 `src/scene/assets.ts` 与全部 26 个 `public/` 资产）、四天气视觉锚点、`BOAT_NODE_NAMES` 节点树与 Blender 导出清单
+- [`docs/assets-spec.md`](docs/assets-spec.md) — 唯一 3D/贴图/HDRI 美术规范 SSOT（对齐 `src/scene/assets.ts` 与全部 34 个 `public/` 资产）、四天气视觉锚点、`BOAT_NODE_NAMES` 节点树与 Blender 导出清单
 
 ## 美术资产致谢与第三方声明
 
 - `public/env/ocean_golden.hdr`：1K 黄金时刻晴空环境贴图，来源 [Poly Haven](https://polyhaven.com/)（CC0）。
 - `public/textures/water_normal.webp`：由 Three.js 官方 `waternormals.jpg` 转换而来（[three.js](https://github.com/mrdoob/three.js)，MIT License）。
-- `public/models/sailboat.glb` 与 `public/models/buoy.glb`：面向 WebGL 实时 PBR 渲染校准的 3D 模型资产；缺失 `.glb` 时场景仍内置按需懒加载的程序化船模与浮标回退。
-- `public/models/committee-boat.glb` 与 `public/models/race-mark.glb`：使用本机 Blender 5.3.1 制作与校准的无 Draco/Meshopt 压缩赛场 PBR 3D 模型。
-- `public/textures/`（18 张无缝 `.webp` 贴图）：4 天气全景云穹顶（`sky_clouds_*.webp`）、3Di 碳纤帆布（`sail_carbon.webp`）、10 张近岸港花岗岩/柚木/混凝土/灯塔 PBR 贴图（`harbor_*`、`lighthouse_tower_*`），以及无缝 `water_normal.webp`、`foam_noise.webp` 与 `sail_weave.webp`。
+- `public/models/{trainer-7m,racer-11m,cruiser-13m}.glb`：由 [`scripts/blender`](scripts/blender) 在 Blender 5.3 中生成的三种船壳；缺失 `.glb` 时仍有按需懒加载的程序化船模回退。
+- `public/models/{committee-boat,race-mark,buoy}.glb`：Blender 制作的赛场与港口 PBR 模型。全部模型以高精度 Meshopt 压缩，不减面、不降贴图质量。
+- `public/textures/`（18 张无缝 `.webp` 贴图）：4 天气全景云穹顶（`sky_clouds_*.webp`）、3Di 碳纤帆布（`sail_carbon.webp`）、10 张近岸港花岗岩/柚木/混凝土/灯塔 PBR 贴图（`harbor_*`、`lighthouse_tower_*`），以及无缝 `water_normal.webp`、`sea_foam.webp` 与 `sail_weave.webp`。
 
 ## License
 
