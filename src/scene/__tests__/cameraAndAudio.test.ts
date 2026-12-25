@@ -5,11 +5,26 @@ import {
   createNeutralTelemetryFrame,
   type SeaStateParams,
 } from "@/contracts";
+import { getCoursePreset } from "@/domain";
 import { isOceanAudioActive, resolveAudioStatus } from "../audio/OceanAudio";
 import {
+  TACK_HYSTERESIS_RAD,
+  WINCH_CLICK_COOLDOWN_SEC,
+  WINCH_CLICK_THRESHOLD_RAD,
+  computeAirhornParams,
   computeCollisionThudParams,
+  computeMarkChimeParams,
   computeOceanAudioMix,
+  computeSailSnapParams,
+  computeWinchClickParams,
+  createEmptySfxTriggerOutput,
+  createSfxTrackerState,
   createSilentOceanAudioMix,
+  createTackSnapDetectorState,
+  detectTackSignCross,
+  resetTackSnapDetectorState,
+  shouldTriggerWinchClick,
+  stepSfxTriggers,
 } from "../audio/audioMix";
 import {
   CAMERA_WAVE_CLEARANCE_M,
@@ -455,5 +470,238 @@ describe("computeOceanAudioMix", () => {
         0,
       ),
     ).toBe(false);
+  });
+
+  it("enforces cooldown & delta thresholds for winch clicks and silences when muted", () => {
+    expect(shouldTriggerWinchClick(WINCH_CLICK_THRESHOLD_RAD * 0.5, 0, 1)).toBe(false);
+    expect(
+      shouldTriggerWinchClick(WINCH_CLICK_THRESHOLD_RAD, 0, WINCH_CLICK_COOLDOWN_SEC * 0.5),
+    ).toBe(false);
+    expect(shouldTriggerWinchClick(WINCH_CLICK_THRESHOLD_RAD, 0, WINCH_CLICK_COOLDOWN_SEC)).toBe(
+      true,
+    );
+    expect(shouldTriggerWinchClick(Number.NaN, 0, 1)).toBe(false);
+
+    const soft = computeWinchClickParams(0.04, 1);
+    const strong = computeWinchClickParams(0.25, 1);
+    const muted = computeWinchClickParams(0.25, 0);
+    expect(strong.gain).toBeGreaterThan(soft.gain);
+    expect(strong.freqHz).toBeGreaterThan(soft.freqHz);
+    expect(muted.gain).toBe(0);
+  });
+
+  it("triggers tack/gybe sail snap only on genuine cross-zero tack changes with wind & cooldown", () => {
+    const state = createTackSnapDetectorState();
+    // Establish starboard tack
+    expect(detectTackSignCross(state, 0.5, 8, 1)).toBe(false);
+    // Jitter inside head-to-wind deadband or back to same tack must NEVER false-trigger
+    expect(detectTackSignCross(state, 0.05, 8, 1.5)).toBe(false);
+    expect(detectTackSignCross(state, -TACK_HYSTERESIS_RAD * 0.5, 8, 1.8)).toBe(false);
+    expect(detectTackSignCross(state, 0.4, 8, 2.0)).toBe(false);
+    // Genuine cross to port tack with sufficient wind fires once
+    expect(detectTackSignCross(state, -0.45, 8, 3.0)).toBe(true);
+    // Immediate re-cross within cooldown is suppressed
+    expect(detectTackSignCross(state, 0.45, 8, 3.5)).toBe(false);
+    // Crossing in dead calm wind (< 2.5 m/s) does not fire
+    expect(detectTackSignCross(state, -0.45, 1.0, 6.0)).toBe(false);
+    // Resetting clears committed side
+    resetTackSnapDetectorState(state);
+    expect(detectTackSignCross(state, 0.5, 8, 10)).toBe(false);
+
+    const light = computeSailSnapParams(3, 1);
+    const heavy = computeSailSnapParams(14, 1);
+    expect(heavy.gain).toBeGreaterThan(light.gain);
+    expect(computeSailSnapParams(14, 0).gain).toBe(0);
+  });
+
+  it("computes finite bounded airhorn and mark-chime parameters scaled by volume", () => {
+    const horn = computeAirhornParams(0.8);
+    expect(horn.gain).toBeGreaterThan(0);
+    expect(horn.highFreqHz).toBeGreaterThan(horn.lowFreqHz);
+    expect(computeAirhornParams(0).gain).toBe(0);
+
+    const chime = computeMarkChimeParams(0.8);
+    expect(chime.gain).toBeGreaterThan(0);
+    expect(chime.secondFreqHz).toBeGreaterThan(chime.firstFreqHz);
+    expect(computeMarkChimeParams(0).gain).toBe(0);
+  });
+
+  it("prevents spawn false-chime at windward-leeward (16m), resets masks on course switch, suppresses seek snap, and accumulates 1 deg/frame manual trim", () => {
+    const wl = getCoursePreset("windward-leeward");
+    const tri = getCoursePreset("triangle-regatta");
+    const tracker = createSfxTrackerState();
+    const out = createEmptySfxTriggerOutput();
+
+    // 1. Spawn at windward-leeward (0, 52) is exactly 16m from wl-leeward (0, 68): must NOT false-chime or burn the mark.
+    stepSfxTriggers(
+      tracker,
+      {
+        mode: "training",
+        simResetVersion: 1,
+        courseId: wl.id,
+        marks: wl.marks,
+        seekGeneration: 0,
+        missionStatus: "running",
+        autoTrim: false,
+        mainSailAngleRad: 0,
+        jibSailAngleRad: 0,
+        frameX: 0,
+        frameZ: 52,
+        frameTimestampSec: 0,
+        apparentWindAngleRad: 0.6,
+        apparentWindSpeedMps: 8,
+        deltaSec: 1 / 60,
+      },
+      out,
+    );
+    expect(out.airhorn).toBe(true);
+    expect(out.markChime).toBe(false);
+
+    // Sail away (> 18m from wl-leeward) to arm the mark, then return inside <= 13m -> chimes once!
+    stepSfxTriggers(
+      tracker,
+      {
+        mode: "training",
+        simResetVersion: 1,
+        courseId: wl.id,
+        marks: wl.marks,
+        seekGeneration: 0,
+        missionStatus: "running",
+        autoTrim: false,
+        mainSailAngleRad: 0,
+        jibSailAngleRad: 0,
+        frameX: 0,
+        frameZ: 20,
+        frameTimestampSec: 5,
+        apparentWindAngleRad: 0.6,
+        apparentWindSpeedMps: 8,
+        deltaSec: 0.2,
+      },
+      out,
+    );
+    expect(out.airhorn).toBe(false);
+    expect(out.markChime).toBe(false);
+
+    stepSfxTriggers(
+      tracker,
+      {
+        mode: "training",
+        simResetVersion: 1,
+        courseId: wl.id,
+        marks: wl.marks,
+        seekGeneration: 0,
+        missionStatus: "running",
+        autoTrim: false,
+        mainSailAngleRad: 0,
+        jibSailAngleRad: 0,
+        frameX: 0,
+        frameZ: 60,
+        frameTimestampSec: 10,
+        apparentWindAngleRad: 0.6,
+        apparentWindSpeedMps: 8,
+        deltaSec: 0.2,
+      },
+      out,
+    );
+    expect(out.markChime).toBe(true);
+
+    // 2. Switching course without incrementing simResetVersion resets mark masks cleanly.
+    stepSfxTriggers(
+      tracker,
+      {
+        mode: "simulation",
+        simResetVersion: 1,
+        courseId: tri.id,
+        marks: tri.marks,
+        seekGeneration: 0,
+        missionStatus: "idle",
+        autoTrim: false,
+        mainSailAngleRad: 0,
+        jibSailAngleRad: 0,
+        frameX: 500,
+        frameZ: 500,
+        frameTimestampSec: 11,
+        apparentWindAngleRad: 0.6,
+        apparentWindSpeedMps: 8,
+        deltaSec: 0.2,
+      },
+      out,
+    );
+    expect(tracker.chimeMarkMask).toBe(0);
+
+    // 3. Smooth 1 deg/frame manual sail-trim slider drag accumulates past WINCH_CLICK_THRESHOLD_RAD.
+    let clickCount = 0;
+    let angle = 0;
+    for (let i = 0; i < 15; i++) {
+      angle += 1 * DEG_TO_RAD;
+      stepSfxTriggers(
+        tracker,
+        {
+          mode: "simulation",
+          simResetVersion: 1,
+          courseId: tri.id,
+          marks: tri.marks,
+          seekGeneration: 0,
+          missionStatus: "idle",
+          autoTrim: false,
+          mainSailAngleRad: angle,
+          jibSailAngleRad: 0,
+          frameX: 500,
+          frameZ: 500,
+          frameTimestampSec: 11.1 + i * (1 / 60),
+          apparentWindAngleRad: 0.6,
+          apparentWindSpeedMps: 8,
+          deltaSec: 1 / 60,
+        },
+        out,
+      );
+      if (out.winchDeltaRad > 0) clickCount++;
+    }
+    expect(clickCount).toBeGreaterThanOrEqual(2);
+
+    // 4. Replay seek across opposite tacks must NOT fire a spurious tack snap.
+    stepSfxTriggers(
+      tracker,
+      {
+        mode: "replay",
+        simResetVersion: 1,
+        courseId: wl.id,
+        marks: wl.marks,
+        seekGeneration: 1,
+        missionStatus: "idle",
+        autoTrim: true,
+        mainSailAngleRad: 0,
+        jibSailAngleRad: 0,
+        frameX: 0,
+        frameZ: 0,
+        frameTimestampSec: 10,
+        apparentWindAngleRad: 0.7,
+        apparentWindSpeedMps: 9,
+        deltaSec: 0.2,
+      },
+      out,
+    );
+    stepSfxTriggers(
+      tracker,
+      {
+        mode: "replay",
+        simResetVersion: 1,
+        courseId: wl.id,
+        marks: wl.marks,
+        seekGeneration: 2,
+        missionStatus: "idle",
+        autoTrim: true,
+        mainSailAngleRad: 0,
+        jibSailAngleRad: 0,
+        frameX: 0,
+        frameZ: 0,
+        frameTimestampSec: 40,
+        apparentWindAngleRad: -0.7,
+        apparentWindSpeedMps: 9,
+        deltaSec: 0.2,
+      },
+      out,
+    );
+    expect(out.sailSnapAwsMps).toBe(0);
   });
 });

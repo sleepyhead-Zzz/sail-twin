@@ -26,6 +26,7 @@ import { TacticalChart2D } from "../components/TacticalChart2D";
 import { TelemetryHud } from "../components/TelemetryHud";
 import { TimelineBar } from "../components/TimelineBar";
 import { TrainingMissionPanel } from "../components/TrainingMissionPanel";
+import { ViewportPopover } from "../components/ViewportPopover";
 import { VoyageChartsDrawer } from "../components/VoyageChartsDrawer";
 import { VoyageLibraryDrawer } from "../components/VoyageLibraryDrawer";
 import { i18next, setAppLocale } from "../i18n";
@@ -1316,6 +1317,63 @@ describe("i18n overhaul DOM regressions (punctuation, grades, autoName, units, m
     const enModal = screen.getByTestId("shortcut-help-modal");
     expect(enModal.textContent).toContain("Space");
     expect(enModal.textContent).not.toContain("空格");
+  });
+
+  it("opens Showcase Layers popover, obeys single-layer Escape during Showcase Tour, and resets cleanly across Showcase -> Pro -> Showcase", () => {
+    useAppStore.getState().setViewMode("showcase");
+    renderWithI18n(<HudRoot />);
+
+    // Open layers popover in Showcase mode
+    const trigger = screen.getByTestId("btn-layers-popover");
+    fireEvent.click(trigger);
+    expect(screen.getByTestId("layers-popover")).toBeDefined();
+    expect(screen.getByTestId("btn-toggle-airflow")).toBeDefined();
+
+    // Start 30s Showcase Tour while popover is open -> first Escape closes ONLY the popover, NOT the tour!
+    act(() => {
+      showcaseTourController.start();
+    });
+    expect(useAppStore.getState().showcaseTourActive).toBe(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("layers-popover")).toBeNull();
+    expect(useAppStore.getState().showcaseTourActive).toBe(true);
+
+    // Second Escape stops the Showcase Tour.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useAppStore.getState().showcaseTourActive).toBe(false);
+
+    // Re-open popover, switch viewMode showcase -> pro -> showcase: popover must stay closed (no stale leak).
+    fireEvent.click(screen.getByTestId("btn-layers-popover"));
+    expect(screen.getByTestId("layers-popover")).toBeDefined();
+    act(() => {
+      useAppStore.getState().setViewMode("pro");
+    });
+    expect(screen.queryByTestId("layers-popover")).toBeNull();
+    expect(screen.getByTestId("btn-toggle-airflow")).toBeDefined();
+    act(() => {
+      useAppStore.getState().setViewMode("showcase");
+    });
+    expect(screen.queryByTestId("layers-popover")).toBeNull();
+
+    // Passive hover tooltips (ViewportPopover without onClose) must NEVER block Escape from stopping Showcase Tour.
+    renderWithI18n(
+      <ViewportPopover
+        open
+        interactive={false}
+        role="tooltip"
+        data-testid="passive-hover-tooltip"
+        virtualRect={{ left: 120, top: 120, width: 20, height: 20 }}
+      >
+        <span>hover</span>
+      </ViewportPopover>,
+    );
+    expect(screen.getByTestId("passive-hover-tooltip")).toBeDefined();
+    act(() => {
+      showcaseTourController.start();
+    });
+    expect(useAppStore.getState().showcaseTourActive).toBe(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useAppStore.getState().showcaseTourActive).toBe(false);
   });
 
   it("renders localized LiveConnectModal error messages from liveStats.lastErrorDetail", async () => {

@@ -59,11 +59,11 @@ export const CINEMATIC_SHOTS: readonly CinematicShot[] = [
 ];
 
 const PRESET_VIEWS: Readonly<Record<CameraPreset, PresetView>> = {
-  // High and far enough back to keep the wind arrows above the masthead in view.
-  chase: { focus: new Vector3(0, 6.6, 0), offset: new Vector3(14, 4.4, 27.5) },
+  // Balanced hero framing: lifts the hull, waterline reflection, and V-wake cleanly above the bottom dock.
+  chase: { focus: new Vector3(0, 4.5, 0), offset: new Vector3(13.5, 4.8, 25.5) },
   stern: { focus: new Vector3(0, 2.7, -1), offset: new Vector3(1.3, 1.7, 11.5) },
-  // Starboard cockpit helm: eye at (0.55, 1.95, 4.15) sighting forward toward (0, 1.8, -8).
-  cockpit: { focus: new Vector3(0.42, 1.91, 1.25), offset: new Vector3(0.13, 0.04, 2.9) },
+  // Starboard cockpit helm: eye at (0.50, 1.98, 4.65) framing leather helm wheel, live binnacle compass, winches, and sails ahead.
+  cockpit: { focus: new Vector3(0.16, 1.52, 0.95), offset: new Vector3(0.34, 0.46, 3.7) },
   overview: { focus: new Vector3(0, 2, 0), offset: new Vector3(26, 36, 38) },
   cinematic: CINEMATIC_SHOTS[0]!,
 };

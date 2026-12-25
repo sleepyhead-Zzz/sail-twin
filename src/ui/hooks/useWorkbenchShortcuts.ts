@@ -56,7 +56,10 @@ function hasRenderedOpenDialog(): boolean {
 
 function hasOpenHeaderMenu(): boolean {
   if (typeof document !== "undefined" && typeof document.querySelector === "function") {
-    return document.querySelector('[data-header-menu-open="true"]') !== null;
+    return (
+      document.querySelector('[data-header-menu-open="true"]') !== null ||
+      document.querySelector('[data-viewport-popover-open="true"]') !== null
+    );
   }
   return false;
 }

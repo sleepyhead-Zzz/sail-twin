@@ -146,13 +146,13 @@ export function createShowcaseTourController() {
       return;
     }
 
-    // Act 4: Storm Training with Coach Ghost -> transitions to Dusk COLREGs Navigation Lights at 4s.
+    // Act 4: Storm Nearshore Harbor Approach -> transitions to Dusk Rotating Lighthouse & COLREGs at 4s.
     act4SwitchedToDusk = false;
     store.setViewMode("showcase");
     store.setAnalyticsDrawerOpen(false);
     store.setTacticalChartOpen(true);
     store.setLayers({ airflow: true, forceVectors: true, bowArc: true, courseOverlay: true });
-    trainingController.startMission("windward-leeward", { useCoachGhost: true });
+    trainingController.startMission("harbor-approach", { useCoachGhost: true });
     const next = useAppStore.getState();
     next.setWeatherPreset("squall");
     next.setCameraPreset("chase");

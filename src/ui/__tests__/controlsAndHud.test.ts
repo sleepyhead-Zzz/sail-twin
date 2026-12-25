@@ -347,18 +347,26 @@ describe("TelemetryHud VMG, wave marker and sea-state readout", () => {
 });
 
 describe("ViewportControls and HudRoot header toggles", () => {
-  it("exposes cockpit and cinematic camera presets plus 3D AR layer toggles in ViewportControls", () => {
+  it("collapses 3D AR layer toggles into a compact popover trigger in Showcase and shows all inline in Pro", () => {
     useAppStore.getState().setCameraPreset("cockpit");
-    const html = renderHtml(createElement(ViewportControls));
-    expect(html).toContain('data-testid="btn-cam-chase"');
-    expect(html).toContain('data-testid="btn-cam-stern"');
-    expect(html).toContain('data-testid="btn-cam-cockpit"');
-    expect(html).toContain('data-testid="btn-cam-overview"');
-    expect(html).toContain('data-testid="btn-cam-cinematic"');
-    expect(html).toContain('data-testid="btn-toggle-airflow"');
-    expect(html).toContain('data-testid="btn-toggle-force-vectors"');
-    expect(html).toContain('data-testid="btn-toggle-bow-arc"');
-    expect(html).toMatch(/data-testid="btn-cam-cockpit"[^>]*aria-pressed="true"/);
+    useAppStore.getState().setViewMode("showcase");
+    const showcaseHtml = renderHtml(createElement(ViewportControls));
+    expect(showcaseHtml).toContain('data-testid="btn-cam-chase"');
+    expect(showcaseHtml).toContain('data-testid="btn-cam-stern"');
+    expect(showcaseHtml).toContain('data-testid="btn-cam-cockpit"');
+    expect(showcaseHtml).toContain('data-testid="btn-cam-overview"');
+    expect(showcaseHtml).toContain('data-testid="btn-cam-cinematic"');
+    expect(showcaseHtml).toContain('data-testid="btn-layers-popover"');
+    expect(showcaseHtml).toMatch(/data-testid="btn-cam-cockpit"[^>]*aria-pressed="true"/);
+
+    useAppStore.getState().setViewMode("pro");
+    const proHtml = renderHtml(createElement(ViewportControls));
+    expect(proHtml).toContain('data-testid="btn-toggle-airflow"');
+    expect(proHtml).toContain('data-testid="btn-toggle-force-vectors"');
+    expect(proHtml).toContain('data-testid="btn-toggle-bow-arc"');
+    expect(proHtml).toContain('data-testid="btn-toggle-track"');
+    expect(proHtml).toContain('data-testid="btn-toggle-laylines"');
+    expect(proHtml).toContain('data-testid="btn-toggle-course"');
   });
 
   it("renders accessible header audio mute/unmute toggle reflecting store state", async () => {

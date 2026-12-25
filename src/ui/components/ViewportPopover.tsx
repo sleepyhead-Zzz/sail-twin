@@ -234,12 +234,13 @@ export function ViewportPopover({
   useEffect(() => {
     if (!open || !onClose || typeof window === "undefined") return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
+      if (event.key !== "Escape") return;
+      if (document.querySelector("dialog[open]") !== null) return;
+      event.stopPropagation();
+      onClose();
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [open, onClose]);
 
   if (!open || typeof document === "undefined") return null;
@@ -250,6 +251,7 @@ export function ViewportPopover({
       id={id}
       role={role}
       data-testid={testId}
+      data-viewport-popover-open={onClose ? "true" : undefined}
       data-popover-side={position.side}
       style={{ left: `${position.left}px`, top: `${position.top}px` }}
       className={`fixed ${Z_LAYER.PORTAL_POPOVER} ${interactive ? "pointer-events-auto" : "pointer-events-none"} ${className}`}

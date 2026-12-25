@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BufferGeometry, Float32BufferAttribute } from "three";
+import { VESSEL_PROFILE_IDS } from "@/domain";
+import { VESSEL_MODEL_URLS } from "../boat/GlbSailboatModel";
 import { HULL_FINISHES, groupHullByFinish } from "../boat/glbMaterials";
 
 type Triangle = readonly [number, number, number][];
@@ -52,5 +54,17 @@ describe("groupHullByFinish", () => {
     expect(partsOf("deck")).toEqual([COACHROOF, COCKPIT_SOLE, SIDE_DECK]);
     expect(index.count).toBe(source.getIndex()!.count);
     expect(source.groups).toEqual([]);
+  });
+});
+
+describe("VESSEL_MODEL_URLS zero-404 routing", () => {
+  it("maps every vessel profile to an existing .glb asset on disk", () => {
+    const modelFilesOnDisk = Object.keys(import.meta.glob("/public/models/*"));
+    for (const vesselId of VESSEL_PROFILE_IDS) {
+      const url = VESSEL_MODEL_URLS[vesselId];
+      expect(url.startsWith("/models/")).toBe(true);
+      expect(url.endsWith(".glb")).toBe(true);
+      expect(modelFilesOnDisk).toContain(`/public${url}`);
+    }
   });
 });

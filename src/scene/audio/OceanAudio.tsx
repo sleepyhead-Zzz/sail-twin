@@ -11,9 +11,16 @@ import type {
 import { collisionChannel, telemetryChannel, useAppStore } from "@/store";
 import { resolveEffectiveSeaState } from "../ocean/waveUniforms";
 import {
+  computeAirhornParams,
   computeCollisionThudParams,
+  computeMarkChimeParams,
   computeOceanAudioMix,
+  computeSailSnapParams,
+  computeWinchClickParams,
+  createEmptySfxTriggerOutput,
+  createSfxTrackerState,
   createSilentOceanAudioMix,
+  stepSfxTriggers,
 } from "./audioMix";
 
 const NOISE_DURATION_SEC = 4;
@@ -65,7 +72,9 @@ export function isOceanAudioActive(
 
 interface OceanAudioGraph {
   readonly context: AudioContext;
+  readonly noiseBuffer: AudioBuffer;
   readonly sources: readonly AudioBufferSourceNode[];
+  readonly activeOneShots: Set<AudioScheduledSourceNode>;
   readonly luffLfo: OscillatorNode;
   readonly luffLfoDepth: GainNode;
   readonly luffModGain: GainNode;
@@ -82,6 +91,7 @@ interface OceanAudioGraph {
   readonly luffGain: GainNode;
   readonly rainGain: GainNode;
   readonly masterGain: GainNode;
+  readonly sfxGain: GainNode;
 }
 
 /** Browser autoplay or teardown can reject Web Audio state transitions; treat as benign no-op. */
@@ -182,6 +192,12 @@ function createGraph(): OceanAudioGraph | null {
   masterGain.gain.value = 0;
   masterGain.connect(context.destination);
 
+  const sfxGain = context.createGain();
+  sfxGain.gain.value = 0;
+  sfxGain.connect(context.destination);
+
+  const activeOneShots = new Set<AudioScheduledSourceNode>();
+
   const makeSource = (offsetSec: number) => {
     const source = context.createBufferSource();
     source.buffer = noiseBuffer;
@@ -259,7 +275,9 @@ function createGraph(): OceanAudioGraph | null {
 
   return {
     context,
+    noiseBuffer,
     sources: [windSource, swellSource, wakeSource, luffSource, rainSource],
+    activeOneShots,
     luffLfo,
     luffLfoDepth,
     luffModGain,
@@ -276,7 +294,20 @@ function createGraph(): OceanAudioGraph | null {
     luffGain,
     rainGain,
     masterGain,
+    sfxGain,
   };
+}
+
+function stopActiveOneShots(graph: OceanAudioGraph): void {
+  for (const node of graph.activeOneShots) {
+    try {
+      node.stop();
+    } catch (error) {
+      if (!(error instanceof DOMException)) throw error;
+    }
+    node.disconnect();
+  }
+  graph.activeOneShots.clear();
 }
 
 /** Synthesizes a one-shot low-frequency hull/buoy/dock impact thud into the live audio graph. */
@@ -288,7 +319,7 @@ function triggerCollisionThud(
 ): void {
   const params = computeCollisionThudParams(kind, impactSpeedMps, volume);
   if (params.gain <= 0.005) return;
-  const { context } = graph;
+  const { context, sfxGain, activeOneShots } = graph;
   const now = context.currentTime;
   const osc = context.createOscillator();
   const env = context.createGain();
@@ -300,16 +331,163 @@ function triggerCollisionThud(
   );
   env.gain.setValueAtTime(params.gain, now);
   env.gain.exponentialRampToValueAtTime(0.0001, now + params.durationSec);
-  osc.connect(env).connect(context.destination);
+  osc.connect(env).connect(sfxGain);
+  activeOneShots.add(osc);
   osc.start(now);
   osc.stop(now + params.durationSec + 0.02);
   osc.onended = () => {
+    activeOneShots.delete(osc);
     osc.disconnect();
     env.disconnect();
   };
 }
 
+/** Synthesizes a crisp metallic ratchet click when manually trimming mainsail or jib. */
+function triggerWinchClick(graph: OceanAudioGraph, trimDeltaRad: number, volume: number): void {
+  const params = computeWinchClickParams(trimDeltaRad, volume);
+  if (params.gain <= 0.005) return;
+  const { context, sfxGain, activeOneShots } = graph;
+  const now = context.currentTime;
+  const osc = context.createOscillator();
+  const filter = context.createBiquadFilter();
+  const env = context.createGain();
+  osc.type = "square";
+  osc.frequency.setValueAtTime(params.freqHz, now);
+  osc.frequency.exponentialRampToValueAtTime(params.freqHz * 0.52, now + params.durationSec);
+  filter.type = "bandpass";
+  filter.frequency.setValueAtTime(params.freqHz * 1.1, now);
+  filter.Q.setValueAtTime(3.2, now);
+  env.gain.setValueAtTime(params.gain, now);
+  env.gain.exponentialRampToValueAtTime(0.0001, now + params.durationSec);
+  osc.connect(filter).connect(env).connect(sfxGain);
+  activeOneShots.add(osc);
+  osc.start(now);
+  osc.stop(now + params.durationSec + 0.015);
+  osc.onended = () => {
+    activeOneShots.delete(osc);
+    osc.disconnect();
+    filter.disconnect();
+    env.disconnect();
+  };
+}
+
+/** Synthesizes a brief cloth-snap + low thump as sails cross the wind during a tack or gybe. */
+function triggerSailSnap(graph: OceanAudioGraph, awsMps: number, volume: number): void {
+  const params = computeSailSnapParams(awsMps, volume);
+  if (params.gain <= 0.005) return;
+  const { context, noiseBuffer, sfxGain, activeOneShots } = graph;
+  const now = context.currentTime;
+
+  const thump = context.createOscillator();
+  const thumpEnv = context.createGain();
+  thump.type = "triangle";
+  thump.frequency.setValueAtTime(params.thumpFreqHz, now);
+  thump.frequency.exponentialRampToValueAtTime(42, now + params.durationSec);
+  thumpEnv.gain.setValueAtTime(params.gain * 0.85, now);
+  thumpEnv.gain.exponentialRampToValueAtTime(0.0001, now + params.durationSec);
+  thump.connect(thumpEnv).connect(sfxGain);
+  activeOneShots.add(thump);
+  thump.start(now);
+  thump.stop(now + params.durationSec + 0.02);
+  thump.onended = () => {
+    activeOneShots.delete(thump);
+    thump.disconnect();
+    thumpEnv.disconnect();
+  };
+
+  const burst = context.createBufferSource();
+  burst.buffer = noiseBuffer;
+  const bandpass = context.createBiquadFilter();
+  bandpass.type = "bandpass";
+  bandpass.frequency.setValueAtTime(params.snapFreqHz, now);
+  bandpass.Q.setValueAtTime(1.4, now);
+  const burstEnv = context.createGain();
+  burstEnv.gain.setValueAtTime(params.gain * 1.15, now);
+  burstEnv.gain.exponentialRampToValueAtTime(0.0001, now + params.durationSec * 0.8);
+  burst.connect(bandpass).connect(burstEnv).connect(sfxGain);
+  activeOneShots.add(burst);
+  burst.start(now, 0.2, params.durationSec);
+  burst.onended = () => {
+    activeOneShots.delete(burst);
+    burst.disconnect();
+    bandpass.disconnect();
+    burstEnv.disconnect();
+  };
+}
+
+/** Synthesizes a dual-detuned race start airhorn blast when a training mission begins. */
+function triggerRaceAirhorn(graph: OceanAudioGraph, volume: number): void {
+  const params = computeAirhornParams(volume);
+  if (params.gain <= 0.005) return;
+  const { context, sfxGain, activeOneShots } = graph;
+  const now = context.currentTime;
+  const oscA = context.createOscillator();
+  const oscB = context.createOscillator();
+  const lp = context.createBiquadFilter();
+  const env = context.createGain();
+  oscA.type = "sawtooth";
+  oscB.type = "sawtooth";
+  oscA.frequency.setValueAtTime(params.lowFreqHz, now);
+  oscB.frequency.setValueAtTime(params.highFreqHz, now);
+  lp.type = "lowpass";
+  lp.frequency.setValueAtTime(params.cutoffHz, now);
+  lp.Q.setValueAtTime(1.2, now);
+  env.gain.setValueAtTime(0.001, now);
+  env.gain.linearRampToValueAtTime(params.gain, now + 0.055);
+  env.gain.setValueAtTime(params.gain * 0.92, now + params.durationSec - 0.14);
+  env.gain.exponentialRampToValueAtTime(0.0001, now + params.durationSec);
+  oscA.connect(lp);
+  oscB.connect(lp);
+  lp.connect(env).connect(sfxGain);
+  activeOneShots.add(oscA);
+  activeOneShots.add(oscB);
+  oscA.start(now);
+  oscB.start(now);
+  oscA.stop(now + params.durationSec + 0.02);
+  oscB.stop(now + params.durationSec + 0.02);
+  oscA.onended = () => {
+    activeOneShots.delete(oscA);
+    activeOneShots.delete(oscB);
+    oscA.disconnect();
+    oscB.disconnect();
+    lp.disconnect();
+    env.disconnect();
+  };
+}
+
+/** Synthesizes a crisp two-tone nautical confirmation chime for mark pass & completion. */
+function triggerMarkChime(graph: OceanAudioGraph, volume: number): void {
+  const params = computeMarkChimeParams(volume);
+  if (params.gain <= 0.005) return;
+  const { context, sfxGain, activeOneShots } = graph;
+  const now = context.currentTime;
+  const notes: readonly [number, number][] = [
+    [params.firstFreqHz, 0],
+    [params.secondFreqHz, params.secondDelaySec],
+  ];
+  for (const [freq, delay] of notes) {
+    const start = now + delay;
+    const osc = context.createOscillator();
+    const env = context.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freq, start);
+    env.gain.setValueAtTime(0.0001, start);
+    env.gain.linearRampToValueAtTime(params.gain, start + 0.015);
+    env.gain.exponentialRampToValueAtTime(0.0001, start + params.durationSec);
+    osc.connect(env).connect(sfxGain);
+    activeOneShots.add(osc);
+    osc.start(start);
+    osc.stop(start + params.durationSec + 0.02);
+    osc.onended = () => {
+      activeOneShots.delete(osc);
+      osc.disconnect();
+      env.disconnect();
+    };
+  }
+}
+
 function disposeGraph(graph: OceanAudioGraph) {
+  stopActiveOneShots(graph);
   for (const source of graph.sources) {
     source.stop();
     source.disconnect();
@@ -331,6 +509,7 @@ function disposeGraph(graph: OceanAudioGraph) {
   graph.luffGain.disconnect();
   graph.rainGain.disconnect();
   graph.masterGain.disconnect();
+  graph.sfxGain.disconnect();
   if (graph.context.state !== "closed") {
     ignoreRejectedAudioOp(graph.context.close());
   }
@@ -347,6 +526,25 @@ export function OceanAudio() {
   });
   const lastCollisionRevRef = useRef(collisionChannel.revision);
   const suspendTimerRef = useRef<number | null>(null);
+  const sfxTrackerRef = useRef(createSfxTrackerState());
+  const sfxOutRef = useRef(createEmptySfxTriggerOutput());
+  const sfxInputRef = useRef({
+    mode: "",
+    simResetVersion: 0,
+    courseId: "",
+    marks: [] as readonly { readonly anchorX: number; readonly anchorZ: number }[],
+    seekGeneration: 0,
+    missionStatus: "",
+    autoTrim: true,
+    mainSailAngleRad: 0,
+    jibSailAngleRad: 0,
+    frameX: 0,
+    frameZ: 0,
+    frameTimestampSec: 0,
+    apparentWindAngleRad: 0,
+    apparentWindSpeedMps: 0,
+    deltaSec: 0,
+  });
 
   useEffect(() => {
     if (suspendTimerRef.current !== null) {
@@ -365,6 +563,7 @@ export function OceanAudio() {
       const graph = graphRef.current;
       if (!graph || graph.context.state !== "running") return;
       graph.masterGain.gain.setTargetAtTime(0, graph.context.currentTime, RAMP_TIME_SEC);
+      graph.sfxGain.gain.setTargetAtTime(0, graph.context.currentTime, RAMP_TIME_SEC * 0.5);
       suspendTimerRef.current = window.setTimeout(() => {
         suspendTimerRef.current = null;
         if (
@@ -372,6 +571,7 @@ export function OceanAudio() {
           !useAppStore.getState().audioEnabled &&
           graph.context.state === "running"
         ) {
+          stopActiveOneShots(graph);
           ignoreRejectedAudioOp(graph.context.suspend());
         }
       }, SUSPEND_DELAY_MS);
@@ -432,18 +632,37 @@ export function OceanAudio() {
     };
   }, []);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     const graph = graphRef.current;
     const state = useAppStore.getState();
+    const live = telemetryChannel.getLiveFrame();
 
-    // Advance collision cursor even when muted so enabling audio later doesn't replay stale hits.
+    // Advance collision & SFX state machine even while muted so unmuting never replays stale triggers.
     const collRev = collisionChannel.revision;
     const hasNewCollision = collRev !== lastCollisionRevRef.current;
     lastCollisionRevRef.current = collRev;
 
+    const sfxIn = sfxInputRef.current;
+    sfxIn.mode = state.mode;
+    sfxIn.simResetVersion = state.simResetVersion;
+    sfxIn.courseId = state.activeCourse.id;
+    sfxIn.marks = state.activeCourse.marks;
+    sfxIn.seekGeneration = state.playback.seekGeneration;
+    sfxIn.missionStatus = state.missionStatus;
+    sfxIn.autoTrim = state.controls.autoTrim;
+    sfxIn.mainSailAngleRad = state.controls.mainSailAngleRad;
+    sfxIn.jibSailAngleRad = state.controls.jibSailAngleRad;
+    sfxIn.frameX = live.x;
+    sfxIn.frameZ = live.z;
+    sfxIn.frameTimestampSec = live.timestampSec;
+    sfxIn.apparentWindAngleRad = live.apparentWindAngleRad;
+    sfxIn.apparentWindSpeedMps = live.apparentWindSpeedMps;
+    sfxIn.deltaSec = delta;
+
+    const triggers = stepSfxTriggers(sfxTrackerRef.current, sfxIn, sfxOutRef.current);
+
     if (!graph || graph.context.state !== "running") return;
 
-    const live = telemetryChannel.getLiveFrame();
     const active = isOceanAudioActive(
       state.audioEnabled,
       state.mode,
@@ -464,6 +683,11 @@ export function OceanAudio() {
     );
     const now = graph.context.currentTime;
     graph.masterGain.gain.setTargetAtTime(mix.masterGain, now, RAMP_TIME_SEC);
+    graph.sfxGain.gain.setTargetAtTime(
+      active && state.audioVolume > 0 ? 1 : 0,
+      now,
+      RAMP_TIME_SEC * 0.5,
+    );
     graph.windGain.gain.setTargetAtTime(mix.windGain, now, RAMP_TIME_SEC);
     graph.windFilter.frequency.setTargetAtTime(mix.windFreqHz, now, RAMP_TIME_SEC);
     graph.swellGain.gain.setTargetAtTime(mix.swellGain, now, RAMP_TIME_SEC);
@@ -476,10 +700,24 @@ export function OceanAudio() {
     graph.rainGain.gain.setTargetAtTime(mix.rainGain, now, RAMP_TIME_SEC);
     graph.rainFilter.frequency.setTargetAtTime(mix.rainFreqHz, now, RAMP_TIME_SEC);
 
-    if (hasNewCollision && active && state.audioVolume > 0) {
-      const latest = collisionChannel.getLatest();
-      if (latest) {
-        triggerCollisionThud(graph, latest.kind, latest.impactSpeedMps, state.audioVolume);
+    if (active && state.audioVolume > 0) {
+      if (triggers.airhorn) {
+        triggerRaceAirhorn(graph, state.audioVolume);
+      }
+      if (triggers.winchDeltaRad > 0) {
+        triggerWinchClick(graph, triggers.winchDeltaRad, state.audioVolume);
+      }
+      if (triggers.sailSnapAwsMps > 0) {
+        triggerSailSnap(graph, triggers.sailSnapAwsMps, state.audioVolume);
+      }
+      if (triggers.markChime) {
+        triggerMarkChime(graph, state.audioVolume);
+      }
+      if (hasNewCollision) {
+        const latest = collisionChannel.getLatest();
+        if (latest) {
+          triggerCollisionThud(graph, latest.kind, latest.impactSpeedMps, state.audioVolume);
+        }
       }
     }
   });

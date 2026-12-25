@@ -291,9 +291,9 @@ export const en = {
     act3Title: "Real-Time Vessel Digital Twin Stream",
     act3Desc:
       "Offline 5 Hz vessel feed runs the exact Signal K / NMEA WebSocket pipeline with live 2D tactical plotting and zero hardware required.",
-    act4Title: "Storm Training & Dusk Navigation Lights",
+    act4Title: "Storm Harbor Approach · Rotating Lighthouse & Dusk COLREGs",
     act4Desc:
-      "Tackle gusts with Coach Ghost guidance, tactile helm steering, 1-click tack/gybe assist, and COLREGs dusk navigation lighting.",
+      "Enter the granite breakwater channel through rain squalls with Coach Ghost guidance, then transition to dusk with sweeping lighthouse beams and COLREGs lights.",
   },
   story: {
     region: "Live sailing commentary",
@@ -342,6 +342,8 @@ export const en = {
     overview: "Overview",
     cinematic: "Cinematic",
     layers: "Layers",
+    layersMenu: "3D AR Layers",
+    layersActiveCount: "{{active}}/{{total}}",
     airflow: "Airflow",
     forceVectors: "Forces",
     bowArc: "No-Go Arc",

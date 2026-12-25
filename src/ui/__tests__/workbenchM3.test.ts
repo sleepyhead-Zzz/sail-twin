@@ -364,9 +364,13 @@ describe("Ghost Boat, Multi-Vessel Comparison UI, Viewport layers, and M3 Demo P
     expect(libraryHtml).toContain(`data-testid="btn-voyage-compare-${rival.meta.id}"`);
     expect(libraryHtml).toContain(`data-testid="btn-voyage-ghost-${rival.meta.id}"`);
 
-    const controlsHtml = renderHtml(createElement(ViewportControls));
-    expect(controlsHtml).toContain('data-testid="btn-toggle-laylines"');
-    expect(controlsHtml).toContain('data-testid="btn-toggle-course"');
+    const showcaseControlsHtml = renderHtml(createElement(ViewportControls));
+    expect(showcaseControlsHtml).toContain('data-testid="btn-layers-popover"');
+
+    useAppStore.getState().setViewMode("pro");
+    const proControlsHtml = renderHtml(createElement(ViewportControls));
+    expect(proControlsHtml).toContain('data-testid="btn-toggle-laylines"');
+    expect(proControlsHtml).toContain('data-testid="btn-toggle-course"');
 
     // Demo Pack #1 overlays Demo Comparison Track with Built-in.
     useAppStore.setState(useAppStore.getInitialState(), true);

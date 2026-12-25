@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useFrame } from "@react-three/fiber";
 import { BoxGeometry, MeshBasicMaterial, Quaternion, type Group, type Mesh } from "three";
 import { BOAT_NODE_NAMES } from "@/contracts";
@@ -7,14 +7,18 @@ import { telemetryChannel, useAppStore } from "@/store";
 import { TextureUniform, tileColorTexture } from "../TextureUniform";
 import { useDisposable } from "../useDisposable";
 import { NavigationLights } from "./NavigationLights";
+import { MastheadWindex, SternEnsign } from "./VesselDetails";
 import { applyBoatPose } from "./boatPose";
-import { createSailGeometry, type RigLayout, type SailPlan } from "./sailGeometry";
+import { createSailInsigniaTexture } from "./sailCanvasTextures";
+import { createSailGeometry, type Point, type RigLayout, type SailPlan } from "./sailGeometry";
 import {
+  applyVesselSailStyle,
   createIndependentRigSailMotion,
   createSailDepthMaterial,
   createSailMaterial,
   createSailUniforms,
   getReefHoistScale,
+  getVesselSailStyle,
   updateRigSailUniforms,
   type SailUniforms,
 } from "./sailShader";
@@ -28,6 +32,7 @@ interface Props {
 }
 
 const TELLTALE_LEVELS = [0.28, 0.54, 0.78] as const;
+const STERN_ENSIGN_POS: Point = [0.92, 1.24, 5.12];
 
 function createSail(plan: SailPlan, uniforms: SailUniforms, battens: boolean) {
   return {
@@ -68,6 +73,9 @@ function createSails({ mainSail, jibSail }: RigLayout) {
     jibUniforms,
     main,
     jib,
+    bindInsignia(texture: typeof mainUniforms.uInsignia.value) {
+      mainUniforms.uInsignia.value = texture;
+    },
     dispose() {
       for (const resource of [...Object.values(main), ...Object.values(jib)]) resource.dispose();
     },
@@ -103,8 +111,11 @@ function computeLuffTellTalePoint(plan: SailPlan, v: number): readonly [number, 
   return [0, lerp(luffY, leechY, 0.24), lerp(luffZ, leechZ, 0.24)];
 }
 
-/** The boat's moving hierarchy, flying independent shader-driven sails, reefing, tell-tales, and nav lights. */
+/** The boat's moving hierarchy, flying independent shader-driven sails, reefing, tell-tales, windex, ensign, and nav lights. */
 export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
+  const vesselProfileId = useAppStore((state) => state.vesselProfileId);
+  const sailStyle = getVesselSailStyle(vesselProfileId);
+
   const boatRootRef = useRef<Group>(null);
   const rudderPivotRef = useRef<Group>(null);
   const boomPivotRef = useRef<Group>(null);
@@ -116,6 +127,18 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
   const motionRef = useRef(createMotion());
   const sails = useDisposable(() => createSails(layout), [layout]);
   const tellTales = useDisposable(createTellTaleAssets);
+  const insigniaTexture = useDisposable(
+    () => createSailInsigniaTexture(vesselProfileId),
+    [vesselProfileId],
+  );
+
+  useEffect(() => {
+    applyVesselSailStyle(vesselProfileId, true, sails.mainUniforms);
+    applyVesselSailStyle(vesselProfileId, false, sails.jibUniforms);
+    sails.bindInsignia(insigniaTexture);
+  }, [vesselProfileId, sails, insigniaTexture]);
+
+  const windexPos: Point = [0, layout.boomPivot[1] + layout.mainSail.head[1] + 0.35, 0.06];
 
   useFrame((_, delta) => {
     const boatRoot = boatRootRef.current;
@@ -126,8 +149,8 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
     if (!boatRoot || !rudderPivot || !boomPivot || !forestayPivot || !jibAligned) return;
 
     const frame = telemetryChannel.getLiveFrame();
-    const { vesselProfileId, reefLevel } = useAppStore.getState();
-    const vessel = getVesselProfile(vesselProfileId);
+    const { vesselProfileId: liveVesselId, reefLevel } = useAppStore.getState();
+    const vessel = getVesselProfile(liveVesselId);
     const motion = motionRef.current;
 
     applyBoatPose(boatRoot, frame);
@@ -201,6 +224,7 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
   return (
     <group ref={boatRootRef} name={BOAT_NODE_NAMES.BoatRoot}>
       <group name={BOAT_NODE_NAMES.HullSlot}>{hull}</group>
+      <SternEnsign position={STERN_ENSIGN_POS} />
       <NavigationLights />
       <group
         ref={rudderPivotRef}
@@ -211,6 +235,7 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
       </group>
       <group name={BOAT_NODE_NAMES.MastGroup} position={[...layout.mastGroup]}>
         {spars}
+        <MastheadWindex position={windexPos} />
         <group ref={boomPivotRef} name={BOAT_NODE_NAMES.BoomPivot} position={[...layout.boomPivot]}>
           {boom}
           <group ref={mainSailGroupRef}>
@@ -265,12 +290,14 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
         </group>
       </group>
       <TextureUniform
-        url="/textures/sail_weave.webp"
+        key={`main-${sailStyle.textureUrl}`}
+        url={sailStyle.textureUrl}
         uniform={sails.mainUniforms.uWeave}
         onLoad={tileColorTexture}
       />
       <TextureUniform
-        url="/textures/sail_weave.webp"
+        key={`jib-${sailStyle.textureUrl}`}
+        url={sailStyle.textureUrl}
         uniform={sails.jibUniforms.uWeave}
         onLoad={tileColorTexture}
       />

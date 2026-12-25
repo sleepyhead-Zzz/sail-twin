@@ -290,9 +290,9 @@ export const zhCN: Dictionary = {
     act3Title: "实船 5 Hz 实时数字孪生数据接入",
     act3Desc:
       "离线模拟实船直通 Signal K / NMEA 0183 实时流管线，零外部硬件即可呈现 2D 海图动态标绘与实时入库。",
-    act4Title: "风暴绕标实训与暮色航行灯",
+    act4Title: "风暴进港实训 · 旋转灯塔光束与暮色航行灯",
     act4Desc:
-      "跟随教练幽灵船应对阵雨强风，体验拟真舵轮与一键换舷辅助，随后切入暮色星空与国际标准航行灯。",
+      "跟随教练幽灵船冒雨穿越花岗岩防波堤航道，随后无缝切入暮色星空，点亮红白海港灯塔旋转扫光束与国际标准航行灯。",
   },
   story: {
     region: "实时航行解说",
@@ -342,6 +342,8 @@ export const zhCN: Dictionary = {
     overview: "俯瞰",
     cinematic: "电影",
     layers: "图层",
+    layersMenu: "3D 视觉图层",
+    layersActiveCount: "{{active}}/{{total}}",
     airflow: "气流",
     forceVectors: "受力",
     bowArc: "禁风弧",

@@ -1,17 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { Vector3 } from "three";
 import { DEG_TO_RAD, createNeutralTelemetryFrame } from "@/contracts";
-import { createWindModel } from "@/domain";
+import { VESSEL_PROFILE_IDS, createWindModel } from "@/domain";
+import { computeEnsignTargetYawRad, computeWindexTargetYawRad } from "../boat/VesselDetails";
 import { getVesselLivery } from "../boat/glbMaterials";
+import {
+  createCompassCardTexture,
+  createSailInsigniaTexture,
+  getVesselSailNumber,
+} from "../boat/sailCanvasTextures";
 import { PROCEDURAL_RIG, createGlbRig, createSailGeometry } from "../boat/sailGeometry";
 import {
   LUFF_ONSET_RAD,
+  SAIL_FRAGMENT_GLSL,
   SAIL_SHAPE_GLSL,
+  VESSEL_SAIL_STYLES,
+  applyVesselSailStyle,
   assembleSailUniforms,
   computeSailVisualState,
   createIndependentRigSailMotion,
   createSailUniforms,
   getReefHoistScale,
+  getVesselSailStyle,
   updateRigSailUniforms,
 } from "../boat/sailShader";
 
@@ -349,5 +359,81 @@ describe("independent main/jib trim, reefing, and vessel liveries", () => {
       ]).size,
     ).toBe(3);
     expect(new Set([trainer.gelcoatTint, racer.gelcoatTint, cruiser.gelcoatTint]).size).toBe(3);
+  });
+
+  it("assigns distinct photorealistic sail styles, existing textures, draft stripes, and sail numbers to every vessel class", () => {
+    const textureFilesOnDisk = Object.keys(import.meta.glob("/public/textures/*"));
+    const stripeColors = new Set<string>();
+    const sailNumbers = new Set<string>();
+
+    for (const id of VESSEL_PROFILE_IDS) {
+      const style = getVesselSailStyle(id);
+      expect(VESSEL_SAIL_STYLES[id]).toBe(style);
+      expect(textureFilesOnDisk).toContain(`/public${style.textureUrl}`);
+      expect(style.weaveScaleM).toBeGreaterThan(0);
+      expect(style.translucency).toBeGreaterThan(0);
+      expect(style.translucency).toBeLessThanOrEqual(1.2);
+      stripeColors.add(style.draftStripeColor);
+
+      const num = getVesselSailNumber(id);
+      expect(num.length).toBeGreaterThan(0);
+      sailNumbers.add(num);
+
+      const mainUniforms = createSailUniforms();
+      const jibUniforms = createSailUniforms();
+      applyVesselSailStyle(id, true, mainUniforms);
+      applyVesselSailStyle(id, false, jibUniforms);
+      expect(mainUniforms.uHasInsignia.value).toBe(1);
+      expect(jibUniforms.uHasInsignia.value).toBe(0);
+      expect(Number.isFinite(mainUniforms.uWeaveScale.value)).toBe(true);
+      expect(Number.isFinite(mainUniforms.uTranslucency.value)).toBe(true);
+
+      const insignia = createSailInsigniaTexture(id);
+      expect(insignia).toBeDefined();
+      insignia.dispose();
+    }
+
+    expect(VESSEL_SAIL_STYLES["racer-11m"].textureUrl).toBe("/textures/sail_carbon.webp");
+    expect(VESSEL_SAIL_STYLES["trainer-7m"].headAccentMix).toBeGreaterThan(0.5);
+    expect(stripeColors.size).toBe(VESSEL_PROFILE_IDS.length);
+    expect(sailNumbers).toEqual(new Set(["07", "11", "13"]));
+
+    // Shader includes horizontal Draft Stripes and projects sail numbers left-to-right on BOTH sides.
+    expect(SAIL_FRAGMENT_GLSL).toContain("draftBand(vUv.y, 0.28");
+    const readUMatch = /float readU = gl_FrontFacing \? ([^:]+) : ([^;]+);/.exec(
+      SAIL_FRAGMENT_GLSL,
+    );
+    expect(readUMatch).not.toBeNull();
+    const evalReadU = (frontFacing: boolean, localU: number): number => {
+      const expr = (frontFacing ? readUMatch![1]! : readUMatch![2]!).trim();
+      return expr.includes("1.0 - localUv.x") ? 1 - localU : localU;
+    };
+    // Verify against real createSailGeometry winding: front normal points +X (starboard).
+    const sampleGeom = createSailGeometry(PROCEDURAL_RIG.mainSail);
+    const pos = sampleGeom.getAttribute("position");
+    const idx = sampleGeom.getIndex()!;
+    const a = new Vector3().fromBufferAttribute(pos, idx.getX(0));
+    const b = new Vector3().fromBufferAttribute(pos, idx.getX(1));
+    const c = new Vector3().fromBufferAttribute(pos, idx.getX(2));
+    const frontNormal = new Vector3().subVectors(b, a).cross(new Vector3().subVectors(c, a));
+    expect(frontNormal.x).toBeGreaterThan(0);
+    // From starboard (+X looking -X, up=+Y): screenRight = (-1,0,0)x(0,1,0) = (0,0,-1), so localU decreases along screenRight -> readU must invert on front face.
+    // From port (-X looking +X, up=+Y): screenRight = (1,0,0)x(0,1,0) = (0,0,+1), so localU increases along screenRight -> readU must stay direct on back face.
+    expect(evalReadU(true, 0.8) - evalReadU(true, 0.2)).toBeLessThan(0);
+    expect(evalReadU(false, 0.8) - evalReadU(false, 0.2)).toBeGreaterThan(0);
+    sampleGeom.dispose();
+
+    const compassTex = createCompassCardTexture();
+    expect(compassTex).toBeDefined();
+    compassTex.dispose();
+  });
+
+  it("keeps masthead Windex and stern ensign yaw finite and sign-consistent with AWA", () => {
+    // Wind from starboard (+90 deg) -> vane points into starboard (+X -> yaw -90 deg), ensign flies to port (-X -> yaw -90 deg).
+    expect(computeWindexTargetYawRad(Math.PI / 2)).toBeCloseTo(-Math.PI / 2, 10);
+    expect(computeWindexTargetYawRad(-Math.PI / 4)).toBeCloseTo(Math.PI / 4, 10);
+    expect(computeEnsignTargetYawRad(Math.PI / 3)).toBeCloseTo(-Math.PI / 3, 10);
+    expect(computeWindexTargetYawRad(Number.NaN)).toBe(0);
+    expect(computeEnsignTargetYawRad(Number.POSITIVE_INFINITY)).toBe(0);
   });
 });

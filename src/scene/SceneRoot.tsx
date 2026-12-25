@@ -30,6 +30,7 @@ import { useKeyboardHelm } from "./physics/useKeyboardHelm";
 import { SkyDome } from "./sky/SkyDome";
 import { SunLight } from "./sky/SunLight";
 import { HDRI_YAW_RAD, getWeatherAtmosphere } from "./sky/atmosphere";
+import { DistantCoastline } from "./world/DistantCoastline";
 import { NearshoreHarbor } from "./world/NearshoreHarbor";
 
 export interface GraphicsQualityProfile {
@@ -128,15 +129,20 @@ function WebGLContextRecoveryOverlay({ onRetry }: { readonly onRetry: () => void
 /** Image-based light from the golden-hour HDRI in golden mode, or from the live procedural sky. */
 function SkyLight() {
   const weather = useAppStore((state) => state.weatherPreset);
+  const graphicsQuality = useAppStore((state) => state.graphicsQuality);
+  const resolution = graphicsQuality === "low" ? 128 : 256;
+  // The sky is baked once per mount, so a cloud photograph that arrives later needs a fresh one.
+  const [lateCloudCount, setLateCloudCount] = useState(0);
+  const handleCloudTextureReady = useCallback(() => setLateCloudCount((n) => n + 1), []);
   const spec = getWeatherAtmosphere(weather);
   const proceduralSky = (
     <Environment
-      key={weather}
+      key={`${weather}-${resolution}-${lateCloudCount}`}
       frames={1}
-      resolution={128}
+      resolution={resolution}
       environmentIntensity={spec.environmentIntensity}
     >
-      <SkyDome staticPreset={weather} />
+      <SkyDome staticPreset={weather} onCloudTextureReady={handleCloudTextureReady} />
     </Environment>
   );
   if (weather !== "golden") return proceduralSky;
@@ -202,6 +208,7 @@ export function SceneRoot() {
             <LiveDriver />
             <PhysicsRig />
             <OceanSurface />
+            <DistantCoastline />
             <NearshoreHarbor />
             <SailboatRig />
             <GhostSailboat />
