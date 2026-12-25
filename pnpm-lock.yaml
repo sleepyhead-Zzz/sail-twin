@@ -187,6 +187,9 @@ importers:
       '@react-three/rapier':
         specifier: ^2.2.0
         version: 2.2.0(@react-three/fiber@9.8.2(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.188.0))(react@19.3.1)(three@0.188.0)
+      i18next:
+        specifier: ^27.2.16
+        version: 27.2.16(typescript@7.1.2)
       postprocessing:
         specifier: ^6.39.6
         version: 6.39.6(three@0.188.0)
@@ -196,6 +199,9 @@ importers:
       react-dom:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
+      react-i18next:
+        specifier: ^18.0.4
+        version: 18.0.4(@types/react@19.3.4)(i18next@27.2.16(typescript@7.1.2))(react@19.3.1)(typescript@7.1.2)
       three:
         specifier: ^0.188.0
         version: 0.188.0
@@ -1066,6 +1072,18 @@ packages:
   hls.js@1.7.5:
     resolution: {integrity: sha512-QeE7+eC4fQ5LoeUbfg86tf6M5Nr9LMPMtRCRN42SsKM7AAKGjNULFFlWfKlNZDtBbFBmwQ8VM/pKIcx7TvNE5g==}
 
+  html-parse-stringify@4.0.1:
+    resolution: {integrity: sha512-0zHsZJrK7S3K2aucXWL6ycoYJ/iNtIcFHC/nYQgFklPtrv5LpJctIiSCroWZWeuoXvuyFdzp6KzjJQ+OT5MfFw==}
+
+  i18next@27.2.16:
+    resolution: {integrity: sha512-eSnnyDZknNWxoqasLCZxf6VsDFwIjLKgLExelNWn74t6rR/EgSE1IJB+KulmXCp2x9AGjGhCBEGUXVfg2HkJYw==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      typescript: ^5 || ^6 || ^7
+    peerDependenciesMeta:
+      typescript:
+        optional: true
+
   ieee754@1.2.1:
     resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
 
@@ -1261,6 +1279,20 @@ packages:
     resolution: {integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==}
     peerDependencies:
       react: ^19.3.1
+
+  react-i18next@18.0.4:
+    resolution: {integrity: sha512-RxdUjIJJXFtPy1V431Nq3C8kyZ00X19QUDMrKio8BvsvzNS+D6AyIe2RdY3QVABf9r56yacqz5rTZq9uxW+dXw==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@types/react': '*'
+      i18next: '>= 27.0.1'
+      react: '>= 18.0.0'
+      typescript: ^5 || ^6 || ^7
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+      typescript:
+        optional: true
 
   react-use-measure@2.1.7:
     resolution: {integrity: sha512-KrvcAo13I/60HpwGO5jpW7E9DfusKyLPLvuHlUyP5zqnmAPhNc6qTRjUQrdTADl0lpPpDVU2/Gg51UlOGHXbdg==}
@@ -2060,6 +2092,12 @@ snapshots:
 
   hls.js@1.7.5: {}
 
+  html-parse-stringify@4.0.1: {}
+
+  i18next@27.2.16(typescript@7.1.2):
+    optionalDependencies:
+      typescript: 7.1.2
+
   ieee754@1.2.1: {}
 
   immediate@3.0.6: {}
@@ -2230,6 +2268,15 @@ snapshots:
     dependencies:
       react: 19.3.1
       scheduler: 0.28.0
+
+  react-i18next@18.0.4(@types/react@19.3.4)(i18next@27.2.16(typescript@7.1.2))(react@19.3.1)(typescript@7.1.2):
+    dependencies:
+      html-parse-stringify: 4.0.1
+      i18next: 27.2.16(typescript@7.1.2)
+      react: 19.3.1
+    optionalDependencies:
+      '@types/react': 19.3.4
+      typescript: 7.1.2
 
   react-use-measure@2.1.7(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:

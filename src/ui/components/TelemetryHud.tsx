@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { RAD_TO_DEG, type CanonicalTelemetryFrame } from "@/contracts";
+import { useTranslation } from "react-i18next";
+import { RAD_TO_DEG, type CanonicalTelemetryFrame, type TelemetryFieldKey } from "@/contracts";
 import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import {
   formatBearing,
@@ -7,11 +8,9 @@ import {
   formatKnots,
   formatSidedDeg,
   formatSignedDeg,
-  type BoatSide,
 } from "../format";
-
-const HEEL_LABEL: Record<BoatSide, string> = { port: "PORT", starboard: "STBD", center: "LEVEL" };
-const SIDE_LETTER: Record<BoatSide, string> = { port: "P", starboard: "S", center: "" };
+import { DerivedBadge } from "./DerivedBadge";
+import { Sparklines } from "./Sparklines";
 
 const COMPASS_TICKS = Array.from({ length: 36 }, (_, i) => i * 10);
 const CARDINALS = [
@@ -113,15 +112,40 @@ function Clinometer({ rollRad }: { rollRad: number }) {
   );
 }
 
+/** Magnitude and side of a boat-frame angle, such as 32° P. */
+function SidedAngle({ rad, fractionDigits }: { rad: number; fractionDigits?: number }) {
+  const { t } = useTranslation();
+  const { magnitude, side } = formatSidedDeg(rad, fractionDigits);
+  return (
+    <>
+      {magnitude}°<Unit>{side === "center" ? "" : t(`side.${side}Short`)}</Unit>
+    </>
+  );
+}
+
+/** A small field name with its provenance beside it. */
+function FieldLabel({ label, field }: { label: string; field: TelemetryFieldKey }) {
+  return (
+    <dt className="flex items-baseline gap-1.5 text-xs text-slate-300">
+      {label}
+      <DerivedBadge field={field} />
+    </dt>
+  );
+}
+
 function WindRow({
   label,
   swatchClass,
   speedMps,
+  speedField,
+  directionField,
   children,
 }: {
   label: string;
   swatchClass: string;
   speedMps: number;
+  speedField: TelemetryFieldKey;
+  directionField: TelemetryFieldKey;
   children: ReactNode;
 }) {
   return (
@@ -130,54 +154,70 @@ function WindRow({
         <span className={`size-2 rounded-full ${swatchClass}`} />
         {label}
       </dt>
-      <dd className="font-mono text-base">
-        {formatKnots(speedMps)}
-        <Unit>kn</Unit>
+      <dd className="flex flex-col items-end font-mono text-base leading-5">
+        <span>
+          {formatKnots(speedMps)}
+          <Unit>kn</Unit>
+        </span>
+        <DerivedBadge field={speedField} />
       </dd>
-      <dd className="text-right font-mono text-base">{children}</dd>
+      <dd className="flex flex-col items-end font-mono text-base leading-5">
+        <span>{children}</span>
+        <DerivedBadge field={directionField} />
+      </dd>
     </div>
   );
 }
 
-function RigReadout({ label, angleRad }: { label: string; angleRad: number }) {
-  const { magnitude, side } = formatSidedDeg(angleRad);
+function RigReadout({
+  label,
+  angleRad,
+  field,
+}: {
+  label: string;
+  angleRad: number;
+  field: TelemetryFieldKey;
+}) {
   return (
     <div>
       <dt className="text-xs text-slate-300">{label}</dt>
-      <dd className="font-mono text-base whitespace-nowrap">
-        {magnitude}°<Unit>{SIDE_LETTER[side]}</Unit>
+      <dd className="flex flex-col items-start font-mono text-base leading-5 whitespace-nowrap">
+        <span>
+          <SidedAngle rad={angleRad} />
+        </span>
+        <DerivedBadge field={field} />
       </dd>
     </div>
   );
 }
 
 export function TelemetryHud() {
+  const { t } = useTranslation();
   const visible = useAppStore((state) => state.layers.hud);
   const frame = useThrottledTelemetry(telemetryChannel, 12);
   const heel = formatSidedDeg(frame.rollRad);
-  const awa = formatSidedDeg(frame.apparentWindAngleRad, 0);
 
   return (
     <aside
       data-testid="hud-panel"
-      aria-label="Telemetry"
+      aria-label={t("hud.title")}
       inert={!visible}
-      className={`w-72 rounded-xl border border-white/10 bg-slate-950/72 text-slate-100 shadow-2xl backdrop-blur-md transition-[opacity,translate,visibility] duration-200 ease-out motion-reduce:transition-none ${
+      className={`pointer-events-auto max-h-full w-72 overflow-y-auto rounded-xl border border-white/10 bg-slate-950/72 text-slate-100 shadow-2xl backdrop-blur-md transition-[opacity,translate,visibility] duration-200 ease-out motion-reduce:transition-none ${
         visible ? "" : "invisible -translate-x-3 opacity-0"
       }`}
     >
       <header className="flex items-baseline justify-between px-4 py-2.5">
-        <span className="text-xs font-medium text-slate-300">Telemetry</span>
+        <span className="text-xs font-medium text-slate-300">{t("hud.title")}</span>
         <span data-testid="hud-time" className="font-mono text-xs text-slate-300">
           {formatClock(frame.timestampSec)}
         </span>
       </header>
 
-      <Section title="Navigation">
+      <Section title={t("hud.navigation")}>
         <div className="flex items-center justify-between">
           <dl className="space-y-2">
             <div data-testid="hud-speed">
-              <dt className="text-xs text-slate-300">Speed (SOG)</dt>
+              <FieldLabel label={t("hud.speed")} field="sogMps" />
               <dd className="font-mono text-3xl leading-tight font-medium">
                 {formatKnots(frame.sogMps)}
                 <Unit>kn</Unit>
@@ -185,7 +225,7 @@ export function TelemetryHud() {
               <dd className="font-mono text-xs text-slate-400">{frame.sogMps.toFixed(2)} m/s</dd>
             </div>
             <div data-testid="hud-heading">
-              <dt className="text-xs text-slate-300">Heading</dt>
+              <FieldLabel label={t("hud.heading")} field="headingRad" />
               <dd className="font-mono text-2xl leading-tight font-medium">
                 {formatBearing(frame.headingRad)}°
               </dd>
@@ -195,16 +235,16 @@ export function TelemetryHud() {
         </div>
       </Section>
 
-      <Section title="Attitude">
+      <Section title={t("hud.attitude")}>
         <div className="flex items-center justify-between">
           <dl className="flex gap-5">
             <div data-testid="hud-roll">
-              <dt className="text-xs text-slate-300">Heel</dt>
+              <FieldLabel label={t("hud.heel")} field="rollRad" />
               <dd className="font-mono text-xl leading-tight">{heel.magnitude}°</dd>
-              <dd className="font-mono text-xs text-slate-400">{HEEL_LABEL[heel.side]}</dd>
+              <dd className="font-mono text-xs text-slate-400">{t(`side.${heel.side}`)}</dd>
             </div>
             <div data-testid="hud-pitch">
-              <dt className="text-xs text-slate-300">Pitch</dt>
+              <FieldLabel label={t("hud.pitch")} field="pitchRad" />
               <dd className="font-mono text-xl leading-tight">
                 {formatSignedDeg(frame.pitchRad)}°
               </dd>
@@ -214,23 +254,51 @@ export function TelemetryHud() {
         </div>
       </Section>
 
-      <Section title="Wind">
+      <Section title={t("hud.wind")}>
         <dl className="space-y-1" data-testid="hud-wind">
-          <WindRow label="True" swatchClass="bg-amber-500" speedMps={frame.trueWindSpeedMps}>
+          <WindRow
+            label={t("hud.trueWind")}
+            speedField="trueWindSpeedMps"
+            directionField="trueWindDirRad"
+            swatchClass="bg-amber-500"
+            speedMps={frame.trueWindSpeedMps}
+          >
             {formatBearing(frame.trueWindDirRad)}°
           </WindRow>
-          <WindRow label="Apparent" swatchClass="bg-sky-400" speedMps={frame.apparentWindSpeedMps}>
-            {awa.magnitude}°<Unit>{SIDE_LETTER[awa.side]}</Unit>
+          <WindRow
+            label={t("hud.apparentWind")}
+            speedField="apparentWindSpeedMps"
+            directionField="apparentWindAngleRad"
+            swatchClass="bg-sky-400"
+            speedMps={frame.apparentWindSpeedMps}
+          >
+            <SidedAngle rad={frame.apparentWindAngleRad} fractionDigits={0} />
           </WindRow>
         </dl>
       </Section>
 
-      <Section title="Rig and helm">
+      <Section title={t("hud.rig")}>
         <dl className="grid grid-cols-3 gap-2" data-testid="hud-rig">
-          <RigReadout label="Main" angleRad={frame.mainSailAngleRad} />
-          <RigReadout label="Jib" angleRad={frame.jibSailAngleRad} />
-          <RigReadout label="Rudder" angleRad={frame.rudderAngleRad} />
+          <RigReadout
+            label={t("hud.main")}
+            field="mainSailAngleRad"
+            angleRad={frame.mainSailAngleRad}
+          />
+          <RigReadout
+            label={t("hud.jib")}
+            field="jibSailAngleRad"
+            angleRad={frame.jibSailAngleRad}
+          />
+          <RigReadout
+            label={t("hud.rudder")}
+            field="rudderAngleRad"
+            angleRad={frame.rudderAngleRad}
+          />
         </dl>
+      </Section>
+
+      <Section title={t("hud.trends")}>
+        <Sparklines frame={frame} />
       </Section>
     </aside>
   );

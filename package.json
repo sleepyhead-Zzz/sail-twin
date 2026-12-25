@@ -19,9 +19,11 @@
     "@react-three/fiber": "^9.8.2",
     "@react-three/postprocessing": "^3.2.2",
     "@react-three/rapier": "^2.2.0",
+    "i18next": "^27.2.16",
     "postprocessing": "^6.39.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-i18next": "^18.0.4",
     "three": "^0.188.0",
     "zustand": "^5.1.1"
   },

@@ -3,6 +3,7 @@ import { Environment } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
 import { Bloom, EffectComposer, ToneMapping } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
+import { useTranslation } from "react-i18next";
 import { NoToneMapping } from "three";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { SailboatRig } from "./boat/SailboatRig";
@@ -20,6 +21,7 @@ import { SunLight } from "./sky/SunLight";
 import { ENVIRONMENT_INTENSITY, FOG_DENSITY, HDRI_YAW_RAD, HORIZON_COLOR } from "./sky/atmosphere";
 
 function SceneUnavailable() {
+  const { t } = useTranslation();
   return (
     <div className="grid size-full place-items-center bg-slate-950 p-6">
       <div
@@ -27,12 +29,8 @@ function SceneUnavailable() {
         data-testid="scene-unavailable"
         className="max-w-sm rounded-xl border border-white/10 bg-slate-900/72 px-6 py-5 text-center shadow-2xl backdrop-blur-md"
       >
-        <p className="text-sm font-semibold text-slate-100">3D view unavailable</p>
-        <p className="mt-2 text-xs leading-relaxed text-slate-300">
-          The scene could not start, most often because WebGL 2 is off. Turn on hardware
-          acceleration, or open the page in a current version of Chrome, Edge, Firefox or Safari.
-          Telemetry still works.
-        </p>
+        <p className="text-sm font-semibold text-slate-100">{t("scene.unavailableTitle")}</p>
+        <p className="mt-2 text-xs leading-relaxed text-slate-300">{t("scene.unavailableBody")}</p>
       </div>
     </div>
   );

@@ -1,21 +1,20 @@
+import { useTranslation } from "react-i18next";
 import { recordingBuffer, telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { formatDuration } from "../format";
 import { downloadRecording, finishRecording, replayRecording, startRecording } from "../recording";
 import { FOCUS_RING, ViewportControls } from "./controls";
 
-function formatTake(durationSec: number, frameCount: number): string {
-  return `${formatDuration(durationSec)} (${frameCount} frames)`;
-}
-
 function LiveTake() {
+  const { t } = useTranslation();
   // The buffer is not reactive; the throttled telemetry tick re-reads it.
   useThrottledTelemetry(telemetryChannel, 12);
-  const full = !recordingBuffer.isRecording();
   return (
     <>
       <span className="size-2 shrink-0 rounded-full bg-red-500" />
-      {full ? "Recording full" : "Recording"} ·{" "}
-      {formatTake(recordingBuffer.getDurationSec(), recordingBuffer.getCount())}
+      {t(recordingBuffer.isRecording() ? "record.recording" : "record.full", {
+        duration: formatDuration(recordingBuffer.getDurationSec()),
+        frames: recordingBuffer.getCount(),
+      })}
     </>
   );
 }
@@ -23,13 +22,14 @@ function LiveTake() {
 const ACTION_BUTTON = `h-8 cursor-pointer rounded-lg px-3 text-xs font-medium whitespace-nowrap transition-colors ${FOCUS_RING}`;
 
 export function RecordBar() {
+  const { t } = useTranslation();
   const isRecording = useAppStore((state) => state.isRecording);
   const recorded = useAppStore((state) => state.recordedDataset);
 
   return (
     <div
       role="region"
-      aria-label="Recording controls"
+      aria-label={t("record.region")}
       data-testid="record-bar"
       className="pointer-events-auto w-full max-w-3xl rounded-xl border border-white/10 bg-slate-950/72 px-4 py-3 text-slate-100 shadow-2xl backdrop-blur-md"
     >
@@ -37,7 +37,7 @@ export function RecordBar() {
         <button
           type="button"
           data-testid="btn-record-toggle"
-          aria-label={isRecording ? "Stop recording" : "Start recording"}
+          aria-label={t(isRecording ? "record.stop" : "record.start")}
           onClick={isRecording ? finishRecording : startRecording}
           className={`grid size-9 shrink-0 cursor-pointer place-items-center rounded-full bg-slate-100 text-red-600 transition-colors hover:bg-white ${FOCUS_RING}`}
         >
@@ -56,9 +56,12 @@ export function RecordBar() {
           {isRecording ? (
             <LiveTake />
           ) : recorded ? (
-            `Recorded · ${formatTake(recorded.meta.durationSec, recorded.meta.frameCount)}`
+            t("record.recorded", {
+              duration: formatDuration(recorded.meta.durationSec),
+              frames: recorded.meta.frameCount,
+            })
           ) : (
-            "Ready to record"
+            t("record.ready")
           )}
         </span>
         {recorded && !isRecording && (
@@ -69,7 +72,7 @@ export function RecordBar() {
               onClick={() => downloadRecording(recorded)}
               className={`${ACTION_BUTTON} text-slate-300 hover:bg-white/5 hover:text-slate-50`}
             >
-              Export JSON
+              {t("record.exportJson")}
             </button>
             <button
               type="button"
@@ -77,7 +80,7 @@ export function RecordBar() {
               onClick={() => replayRecording(recorded)}
               className={`${ACTION_BUTTON} bg-white/15 text-slate-50 hover:bg-white/20`}
             >
-              View in Replay
+              {t("record.viewInReplay")}
             </button>
           </div>
         )}

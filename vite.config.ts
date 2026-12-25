@@ -6,4 +6,24 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+  build: {
+    // Rapier's compat build inlines its WebAssembly, so that one vendor chunk cannot be split.
+    chunkSizeWarningLimit: 2300,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "rapier", test: /node_modules[\\/]@dimforge[\\/]/, priority: 4 },
+            { name: "three", test: /node_modules[\\/]three[\\/]/, priority: 3 },
+            {
+              name: "react",
+              test: /node_modules[\\/](react|react-dom|scheduler|zustand|i18next|react-i18next)[\\/]/,
+              priority: 2,
+            },
+            { name: "r3f", test: /node_modules[\\/]/, priority: 1 },
+          ],
+        },
+      },
+    },
+  },
 });

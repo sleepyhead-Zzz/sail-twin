@@ -1,4 +1,5 @@
 import { useState, type CSSProperties } from "react";
+import { useTranslation } from "react-i18next";
 import type { CanonicalTelemetryFrame, PlaybackSpeed } from "@/contracts";
 import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { formatClock } from "../format";
@@ -18,6 +19,7 @@ interface Scrub {
 }
 
 export function TimelineBar() {
+  const { t } = useTranslation();
   const playback = useAppStore((state) => state.playback);
   const setPlayback = useAppStore((state) => state.setPlayback);
   const frame = useThrottledTelemetry(telemetryChannel, 12);
@@ -60,7 +62,7 @@ export function TimelineBar() {
   return (
     <div
       role="region"
-      aria-label="Playback controls"
+      aria-label={t("timeline.region")}
       data-testid="timeline-bar"
       className="pointer-events-auto w-full max-w-3xl rounded-xl border border-white/10 bg-slate-950/72 px-4 py-3 text-slate-100 shadow-2xl backdrop-blur-md"
     >
@@ -68,7 +70,7 @@ export function TimelineBar() {
         <button
           type="button"
           data-testid="btn-play-pause"
-          aria-label={isPlaying ? "Pause" : "Play"}
+          aria-label={t(isPlaying ? "timeline.pause" : "timeline.play")}
           disabled={durationSec === 0}
           onClick={togglePlayback}
           className={`grid size-9 shrink-0 cursor-pointer place-items-center rounded-full bg-slate-100 text-slate-950 transition-colors hover:bg-white disabled:cursor-default disabled:opacity-40 ${FOCUS_RING}`}
@@ -80,8 +82,11 @@ export function TimelineBar() {
         <input
           type="range"
           data-testid="timeline-scrubber"
-          aria-label="Playback position"
-          aria-valuetext={`${formatClock(timeSec)} of ${formatClock(durationSec)}`}
+          aria-label={t("timeline.position")}
+          aria-valuetext={t("timeline.positionValue", {
+            time: formatClock(timeSec),
+            duration: formatClock(durationSec),
+          })}
           min={0}
           max={durationSec}
           step="any"
@@ -107,7 +112,7 @@ export function TimelineBar() {
 
       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <SegmentedControl
-          label="Playback speed"
+          label={t("timeline.speed")}
           testIdPrefix="btn-speed"
           options={SPEEDS}
           value={speed}

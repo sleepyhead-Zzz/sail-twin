@@ -4,6 +4,7 @@ import { createNeutralTelemetryFrame } from "@/contracts";
 import { recordingBuffer, telemetryChannel, useAppStore } from "@/store";
 import {
   finishRecording,
+  loadImported,
   replayRecording,
   resetSimulation,
   startRecording,
@@ -85,6 +86,24 @@ describe("recording", () => {
       activeDataset: recorded,
       playback: { isPlaying: false, durationSec: 0 },
     });
+  });
+});
+
+describe("loadImported", () => {
+  it("saves a running take, then plays the import from its first frame", () => {
+    const imported = { ...builtin, meta: { ...builtin.meta, source: "imported-csv" as const } };
+    switchMode("simulation");
+    startRecording();
+    sail(3, 4);
+    loadImported(imported);
+
+    const state = useAppStore.getState();
+    expect(recordingBuffer.isRecording()).toBe(false);
+    expect(state.recordedDataset?.meta.frameCount).toBe(4);
+    expect(state).toMatchObject({ mode: "replay", isRecording: false });
+    expect(state.activeDataset).toBe(imported);
+    expect(state.playback).toMatchObject({ isPlaying: true, timeSec: 0, durationSec: 60 });
+    expect(telemetryChannel.getLiveFrame()).toEqual(imported.frames[0]);
   });
 });
 

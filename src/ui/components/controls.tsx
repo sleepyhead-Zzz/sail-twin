@@ -1,14 +1,11 @@
+import { useTranslation } from "react-i18next";
 import type { CameraPreset } from "@/contracts";
 import { useAppStore } from "@/store";
 
 export const FOCUS_RING =
   "outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 focus-visible:ring-offset-0";
 
-const CAMERAS: readonly { value: CameraPreset; label: string }[] = [
-  { value: "chase", label: "Chase" },
-  { value: "stern", label: "Stern" },
-  { value: "overview", label: "Overview" },
-];
+const CAMERAS: readonly CameraPreset[] = ["chase", "stern", "overview"];
 
 export function SegmentedControl<T extends string | number>({
   label,
@@ -78,6 +75,7 @@ function LayerToggle({
 
 /** Camera presets and layer toggles, shared by the bottom bars of both modes. */
 export function ViewportControls() {
+  const { t } = useTranslation();
   const cameraPreset = useAppStore((state) => state.cameraPreset);
   const setCameraPreset = useAppStore((state) => state.setCameraPreset);
   const layers = useAppStore((state) => state.layers);
@@ -86,27 +84,27 @@ export function ViewportControls() {
   return (
     <>
       <SegmentedControl
-        label="Camera"
+        label={t("controls.camera")}
         testIdPrefix="btn-cam"
-        options={CAMERAS}
+        options={CAMERAS.map((value) => ({ value, label: t(`controls.${value}`) }))}
         value={cameraPreset}
         onChange={setCameraPreset}
       />
-      <div role="group" aria-label="Layers" className="flex gap-1">
+      <div role="group" aria-label={t("controls.layers")} className="flex gap-1">
         <LayerToggle
-          label="Track"
+          label={t("controls.track")}
           testId="btn-toggle-track"
           pressed={layers.track}
           onToggle={() => setLayers({ track: !layers.track })}
         />
         <LayerToggle
-          label="Wind"
+          label={t("controls.wind")}
           testId="btn-toggle-wind"
           pressed={layers.windVectors}
           onToggle={() => setLayers({ windVectors: !layers.windVectors })}
         />
         <LayerToggle
-          label="HUD"
+          label={t("controls.hud")}
           testId="btn-toggle-hud"
           pressed={layers.hud}
           onToggle={() => setLayers({ hud: !layers.hud })}

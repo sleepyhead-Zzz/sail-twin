@@ -1,20 +1,14 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { DEG_TO_RAD, RAD_TO_DEG } from "@/contracts";
 import { telemetryChannel, useAppStore } from "@/store";
-import { formatBearing, formatKnots, formatSidedDeg, type BoatSide } from "../format";
+import { formatBearing, formatKnots, formatSidedDeg } from "../format";
 import { resetSimulation } from "../recording";
 import { FOCUS_RING } from "./controls";
 
 const MAX_RUDDER_DEG = 35;
 const MAX_MAIN_DEG = 80;
 const MAX_JIB_DEG = 75;
-
-const SIDE_LETTER: Record<BoatSide, string> = { port: " P", starboard: " S", center: "" };
-
-function sidedLabel(rad: number): string {
-  const { magnitude, side } = formatSidedDeg(rad, 0);
-  return `${magnitude}°${SIDE_LETTER[side]}`;
-}
 
 function clampRad(rad: number, limitDeg: number): number {
   const limitRad = limitDeg * DEG_TO_RAD;
@@ -98,6 +92,8 @@ function AngleSlider({
   onChange: (angleRad: number) => void;
   children?: ReactNode;
 }) {
+  const { t } = useTranslation();
+  const { magnitude, side } = formatSidedDeg(angleRad, 0);
   return (
     <SliderRow
       label={label}
@@ -107,7 +103,7 @@ function AngleSlider({
       max={limitDeg}
       step={1}
       fillFrom={0}
-      valueText={sidedLabel(angleRad)}
+      valueText={side === "center" ? `${magnitude}°` : `${magnitude}° ${t(`side.${side}Short`)}`}
       onChange={(deg) => onChange(deg * DEG_TO_RAD)}
     >
       {children}
@@ -118,6 +114,7 @@ function AngleSlider({
 const SECONDARY_BUTTON = `cursor-pointer rounded-lg bg-white/5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white ${FOCUS_RING}`;
 
 export function SimControlPanel() {
+  const { t } = useTranslation();
   const wind = useAppStore((state) => state.wind);
   const setWind = useAppStore((state) => state.setWind);
   const waveHeightM = useAppStore((state) => state.seaState.waveHeightM);
@@ -143,7 +140,7 @@ export function SimControlPanel() {
   return (
     <aside
       data-testid="sim-control-panel"
-      aria-label="Simulation controls"
+      aria-label={t("sim.title")}
       className="pointer-events-auto flex max-h-full w-72 flex-col rounded-xl border border-white/10 bg-slate-950/72 text-slate-100 shadow-2xl backdrop-blur-md"
     >
       <button
@@ -153,7 +150,7 @@ export function SimControlPanel() {
         onClick={() => setExpanded(!expanded)}
         className={`flex shrink-0 cursor-pointer items-center justify-between rounded-xl px-4 py-2.5 text-xs font-medium text-slate-300 transition-colors hover:text-slate-50 ${FOCUS_RING}`}
       >
-        Simulation controls
+        {t("sim.title")}
         <svg
           viewBox="0 0 16 16"
           className={`size-4 fill-none stroke-current transition-transform motion-reduce:transition-none ${
@@ -172,7 +169,7 @@ export function SimControlPanel() {
         <div className="min-h-0 overflow-y-auto">
           <section className="space-y-1.5 border-t border-white/10 px-4 py-3">
             <SliderRow
-              label="Wind speed"
+              label={t("sim.windSpeed")}
               testId="slider-wind-speed"
               value={wind.trueWindSpeedMps}
               min={0}
@@ -183,7 +180,7 @@ export function SimControlPanel() {
               onChange={(trueWindSpeedMps) => setWind({ trueWindSpeedMps })}
             />
             <SliderRow
-              label="Wind from"
+              label={t("sim.windFrom")}
               testId="slider-wind-dir"
               value={Math.round(wind.trueWindDirRad * RAD_TO_DEG)}
               min={0}
@@ -194,7 +191,7 @@ export function SimControlPanel() {
               onChange={(deg) => setWind({ trueWindDirRad: (deg % 360) * DEG_TO_RAD })}
             />
             <SliderRow
-              label="Wave height"
+              label={t("sim.waveHeight")}
               testId="slider-wave-height"
               value={waveHeightM}
               min={0}
@@ -208,21 +205,21 @@ export function SimControlPanel() {
 
           <section className="space-y-1.5 border-t border-white/10 px-4 py-3">
             <AngleSlider
-              label="Rudder"
+              label={t("sim.rudder")}
               testId="slider-rudder"
               angleRad={controls.rudderAngleRad}
               limitDeg={MAX_RUDDER_DEG}
               onChange={(rudderAngleRad) => setControls({ rudderAngleRad })}
             >
               <div className="flex items-center justify-between">
-                <span className="font-mono text-[11px] text-slate-400">A / D · Space</span>
+                <span className="font-mono text-[11px] text-slate-400">{t("sim.helmKeys")}</span>
                 <button
                   type="button"
                   data-testid="btn-rudder-center"
                   onClick={() => setControls({ rudderAngleRad: 0 })}
                   className={`h-6 px-2.5 ${SECONDARY_BUTTON}`}
                 >
-                  Center
+                  {t("sim.center")}
                 </button>
               </div>
             </AngleSlider>
@@ -237,7 +234,7 @@ export function SimControlPanel() {
               onClick={toggleAutoTrim}
               className={`flex h-6 w-full cursor-pointer items-center justify-between rounded-md text-xs text-slate-300 ${FOCUS_RING}`}
             >
-              Auto-trim sails
+              {t("sim.autoTrim")}
               <span
                 className={`flex h-4.5 w-8 rounded-full p-0.5 transition-colors ${
                   controls.autoTrim ? "bg-cyan-300" : "bg-white/20"
@@ -253,14 +250,14 @@ export function SimControlPanel() {
             {!controls.autoTrim && (
               <>
                 <AngleSlider
-                  label="Main sail"
+                  label={t("sim.mainSail")}
                   testId="slider-main-sail"
                   angleRad={controls.mainSailAngleRad}
                   limitDeg={MAX_MAIN_DEG}
                   onChange={(mainSailAngleRad) => setControls({ mainSailAngleRad })}
                 />
                 <AngleSlider
-                  label="Jib sail"
+                  label={t("sim.jibSail")}
                   testId="slider-jib-sail"
                   angleRad={controls.jibSailAngleRad}
                   limitDeg={MAX_JIB_DEG}
@@ -277,7 +274,7 @@ export function SimControlPanel() {
               onClick={resetSimulation}
               className={`h-8 w-full ${SECONDARY_BUTTON}`}
             >
-              Reset origin
+              {t("sim.resetOrigin")}
             </button>
           </div>
         </div>

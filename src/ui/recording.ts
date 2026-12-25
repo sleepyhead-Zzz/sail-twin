@@ -44,6 +44,12 @@ export function replayRecording(dataset: TelemetryDataset): void {
   setPlayback({ isPlaying: dataset.meta.durationSec > 0, timeSec: 0, speed: 1 });
 }
 
+/** A running take is saved first, as on any other way out of the simulation. */
+export function loadImported(dataset: TelemetryDataset): void {
+  switchMode("replay");
+  replayRecording(dataset);
+}
+
 export function downloadRecording(dataset: TelemetryDataset): void {
   const json = createTelemetryExporter().exportJson(dataset);
   const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
