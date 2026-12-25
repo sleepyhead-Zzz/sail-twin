@@ -1,208 +1,196 @@
-# vela-sim 架构：双模数据流与锁定约定
+# vela-sim 架构规格：四模数据流、分层约束与渲染管线
 
-本文锁定三件事：双模切换语义、高低频状态桥、**零歧义的坐标/符号/单位约定**。
+本文为 `vela-sim`（`sail-twin`）的唯一实时技术架构说明，与 `src/contracts/`、`src/store/`、`src/domain/`、`src/scene/`、`src/ui/` 及 `.oxlintrc.json` **1:1 保持同步**。运行期与类型层的唯一 SSOT 归属 `src/contracts/`；文档与代码出现分歧时以源码核对并同轮修正，不允许单侧漂移。
 
-**SSOT 归属**：`src/contracts/` 是运行期与类型层的唯一 SSOT（类型 / 常量 / 单位）；`docs/architecture.md` 与 `docs/data-contract.md` 是与之**保持 1:1 同步的架构与契约规格说明**。两侧出现分歧即为缺陷：先改 `src/contracts/`，同一轮内同步本文与数据契约，不许任何一侧单独漂移。
+---
 
-## 1. 双模切换与数据流
+## 1. 四模式状态机与数据流
+
+应用支持 **`replay` / `simulation` / `training` / `live`** 4 种运行模式（`AppMode`，默认 `replay`），共享同一条 60fps 零分配遥测主通道 `telemetryChannel`，使 3D 船体、相机、海面、尾迹、音效与节流 HUD 在所有模式下零分支复用。
 
 ```mermaid
 flowchart TD
-  subgraph MA["Mode A: simulation（Rapier 驱动）"]
-    A1["src/store/useAppStore<br/>wind / seaState / windWaveCoupled<br/>controls / autopilot / audioEnabled"]
-    A2["src/domain 纯 TS<br/>8 分量 Gerstner 波场 + 2D Newton 求逆 + 轨道速度<br/>多点浮力/波面法向推力 + 相对水流龙骨/舵<br/>+ 帆升力/阻力 + 自动舵 PD"]
-    A3["src/scene/PhysicsRig<br/>Rapier RigidBody 6DOF<br/>addForce(N) / addTorque(N·m)"]
-    A1 --> A2
-    A2 -->|"ForceTorqueResult"| A3
-    A3 -->|"每帧就地采样 CanonicalTelemetryFrame"| A4["telemetryChannel.liveFrame + RingBuffer"]
-    A3 -.->|"isRecording = true"| A5["recorder buffer → TelemetryDataset"]
+  subgraph M1["simulation / training（懒加载 Rapier 物理驱动）"]
+    S1["useAppStore（5 Slices）<br/>wind / windVariation / current / seaState<br/>controls / reefLevel / autopilot / vesselProfileId"]
+    S2["src/domain 纯 TS 物理内核<br/>8 分量 Gerstner 波场 + 8 站浮力 + foils(龙骨/舵)<br/>主前帆气动 + 稳性曲线 + 自动舵 PD / 转向辅助"]
+    S3["PhysicsRig（React.lazy）→ PhysicsWorld + simulationStepper<br/>Rapier 6DOF addForce(N) / addTorque(N·m)"]
+    S1 --> S2 -->|"ForceTorqueResult"| S3
+    S3 -->|"就地写入"| TC["telemetryChannel（liveFrame + RingBuffer）"]
+    S3 -.->|"isRecording"| REC["recordingBuffer → TelemetryDataset"]
+    S3 -->|"碰撞 / 受力"| AUX["collisionChannel + forceChannel"]
   end
-  subgraph MB["Mode B: replay（Physics paused）"]
-    B1["TelemetryDataset.frames"]
-    B2["playbackDriver<br/>按 playback.timeSec 线性插值<br/>（headingRad 走最短弧）"]
-    B3["telemetryChannel.liveFrame"]
-    B4["BoatRoot / 分层 transform 直驱<br/>&lt;Physics paused={true}&gt;"]
-    B1 --> B2 -->|"写入"| B3 --> B4
+
+  subgraph M2["replay（无 Rapier WASM 加载）"]
+    R1["TelemetryDataset.frames"] --> R2["ReplayDriver<br/>按 playback.timeSec 最短弧插值"] --> TC
+    R2 -->|"多船对比 / 幽灵船"| MV["multiVesselChannel（最多 6 槽）"]
   end
-  A4 --> TH["useThrottledTelemetry 10–15Hz"]
-  B3 --> TH
-  A4 & B3 -.->|"60fps 只读零重渲染"| SC["BoatCameraRig / OceanAudio<br/>OceanSurface / WakeAndSpray"]
-  TH --> UI["src/ui：HUD / 轨迹线 / 实时曲线"]
-  A5 -.->|"simulation → replay：载入最新录制"| B1
-  B4 -.->|"replay → simulation：handoffPose + wind 交接"| A3
+
+  subgraph M3["live（无 Rapier WASM 加载）"]
+    L1["TelemetryStreamPort<br/>simulated / signalk / json / nmea-ws"] --> L2["liveBuffer（抖动缓冲 + 有界外推）"]
+    L2 --> L3["LiveDriver 60fps 插值采样"] --> TC
+  end
+
+  TC --> TH["useThrottledTelemetry（默认 12Hz）"] --> UI["src/ui（HUD / 2D 海图 / Polar / 复盘工作台）"]
+  TC -.->|"60fps 只读零重渲染"| SC["ArticulatedRig / BoatCameraRig / OceanSurface<br/>WakeAndSpray / OceanAudio / AR 覆盖层"]
 ```
 
-- **Mode A `simulation`**：`domain` 纯函数算出**世界系**合力与合力矩（`ForceTorqueResult`，见 §3.6），`scene` 原样喂给 Rapier 六自由度刚体的 `addForce` / `addTorque`（单位已是 `N` / `N·m`，零坐标系换算、零冲量换算）；物理步进后就地采样一帧 `CanonicalTelemetryFrame` 写入 `TelemetryChannel`，`isRecording` 时追加到录制缓冲。
-- **Mode B `replay`**：`<Physics paused={true}>` 冻结物理步进，保证时间轴拖拽与 `0.5x / 1x / 2x / 4x` 变速**零抖动**；回放驱动在 `TelemetryDataset.frames` 上插值，写入同一个 `TelemetryChannel`，再直驱分层船体 transform。两模共用同一条遥测通道，HUD 代码零分支。
+### 模式切换精确转换表（对齐 `src/store/useAppStore.ts`）
 
-### 模式切换语义
+| 入口 / 迁移                                       | 目标模式     | 核心状态语义（均会先执行 `forceChannel.clear()` 与 `trainingHudCollapsed: false`）                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `setMode("replay")` / `enterReplay()`             | `replay`     | 由 `resolveReplayDataset(state)` 选取目标数据集（优先 `preferredReplayDatasetId` / `recordedDataset` / `activeDataset` / `builtinDataset`），更新 `activeDataset` / `activeDatasetMeta` 与 `playback`（保留 `loop`，归零 `timeSec`，`isPlaying = false`）；置 `isRecording = false`、`handoffPose = null`、`autopilot = DEFAULT_AUTOPILOT_STATE`、`maneuverAssist = null` |
+| `setMode("simulation")` / `enterSimulation(opts)` | `simulation` | 暂停回放（`playback.isPlaying = false`，保留 `timeSec` / `speed`）；若未显式传入 `opts.handoffPose` 且 `telemetryChannel.size > 0`，从 `liveFrame` 快照交接 `handoffPose` 与 `wind`（否则 `handoffPose = null`、不伪造位姿）；可选覆写 `wind` / `seaState`；清空 `maneuverAssist`。重复 `setMode("simulation")` 仅压回残留 `isPlaying = true`，其余幂等                   |
+| `setMode("training")` / `enterTraining(opts)`     | `training`   | 走同一 `buildSimulationTransition(..., { mode: "training" })` 物理交接语义；通常由 `trainingController` 注入任务专属 `handoffPose` / `wind` / `seaState` / `activeCourse` / `vesselProfileId`                                                                                                                                                                             |
+| `setMode("live")` / `enterLive()`                 | `live`       | 清空 `multiVesselChannel.clearAll()`，暂停回放（`playback.isPlaying = false`），置 `isRecording = false`、`handoffPose = null`、`autopilot = DEFAULT_AUTOPILOT_STATE`、`maneuverAssist = null`                                                                                                                                                                            |
+| `requestSimReset()`（`simSlice`）                 | 保持当前模式 | 递增 `simResetVersion`，清空 `handoffPose` / `maneuverAssist`，将 `autopilot` 复位为 `DEFAULT_AUTOPILOT_STATE`；**唯一显式回原点动作**                                                                                                                                                                                                                                    |
 
-| 迁移 | 语义（以 `useAppStore.setMode` 实现为准） |
-|---|---|
-| `simulation → replay` | 载入 `recordedDataset ?? builtinDataset`（无录制则回落到内置 60s 确定性航迹）并同步 `activeDatasetMeta = dataset.meta`；`playback` 重置为 `{ ...DEFAULT_PLAYBACK_STATE, durationSec: dataset.meta.durationSec }`（`timeSec = 0`、`isPlaying = false`、`speed = 1`，时长取自新数据集），`isRecording` 置 `false`，`handoffPose` 清空，`autopilot` 复位为 `DEFAULT_AUTOPILOT_STATE` |
-| `replay → simulation` | **必定暂停回放**（`playback.isPlaying = false`，`timeSec` / `speed` 原样保留，不回零），同时自当前 `telemetryChannel.getLiveFrame()` 交接 `handoffPose`（`x, y, z, headingRad, pitchRad, rollRad, vx, vy, vz`）与 `wind`（`trueWindSpeedMps, trueWindDirRad`），物理从该状态续算；`telemetryChannel.size === 0`（尚无任何帧）时只切 `mode` 并暂停，**不伪造位姿**（`handoffPose = null`） |
-| Reset Origin | 唯一显式回原点动作（独立按钮 → `requestSimReset()`：`simResetVersion + 1`、清空 `handoffPose` 并复位 `autopilot = DEFAULT_AUTOPILOT_STATE`），不隐含在任何模式切换里 |
+### 懒加载 Rapier 物理壳（`PhysicsRig` → `PhysicsWorld` + `simulationStepper`）
 
-> 重复 `setMode('simulation')`（已在 `simulation`）仍会把残留的 `isPlaying = true` 压回 `false`，其余情况为幂等空操作，不触发数据集重载或位姿交接。
+- `src/scene/physics/PhysicsRig.tsx` **绝不静态导入 `@react-three/rapier`**；仅当 `mode === "simulation" || mode === "training"` 时通过 `React.lazy(() => import("./PhysicsWorld"))` 按需拉取 Rapier WASM 分包（`rapier-*.js`），确保首屏 `replay` 与 `live` 模式零 WASM 下载。
+- 状态机 `physicsEngineStatus`（`"idle" | "loading" | "ready" | "error"`）驱动顶栏下方非阻塞 `PhysicsEngineStatusPill`。
+- 纯 60Hz 固定步长仿真步进器抽离至 `src/scene/physics/simulationStepper.ts`（`STEP_SEC`、风浪耦合、多船步进与力矢量发布），`PhysicsWorld.tsx` 负责 Rapier `<Physics>`、船体/浮标（`TetheredBuoyBody`）/港口障碍刚体碰撞体装配与 `collisionChannel` 上报。
 
-## 2. 高低频状态桥（`src/store/`）
+---
 
-| 通道 | 文件 | 内容 | 频率 |
-|---|---|---|---|
-| 低频 UI / 控制 | `useAppStore.ts`（Zustand，零 `@/domain` 依赖） | `mode`、`playback`、`wind`、`seaState`、`windWaveCoupled`（默认 `true`）、`controls`、`autopilot`（`AutopilotState`，默认 `off`）、`cameraPreset`（`"chase" \| "stern" \| "cockpit" \| "overview"`）、`layers`、`audioEnabled`（默认 `false`）、`activeDatasetMeta`、`isRecording` | 用户事件驱动 |
-| 高频遥测 | `telemetryChannel.ts`（纯 TS，零 React） | 可变 `liveFrame`（就地改写，零分配）+ 定容 `RingBuffer`（轨迹线与近期图表历史）；供 `BoatCameraRig`、`OceanAudio`、`OceanSurface`、`WakeAndSpray` 60fps 只读消费 | 60fps |
-| 采样桥 | `useThrottledTelemetry.ts` | 轮询 `liveFrame` 快照供 HUD 渲染 | 10–15Hz |
+## 2. 六层单向依赖矩阵与机械门禁（`.oxlintrc.json`）
 
-红线：`useFrame` 内只许写 `telemetryChannel`，绝不碰 React / Zustand setter。`useAppStore` 仅存纯数据结构与 setter，不 import `domain`：风浪联动推导（`deriveSeaStateFromWind`）在 UI 事件处执行，自动舵 PD 伺服（`computeAutopilotRudder`）在 `PhysicsRig` 物理步前执行并经 `telemetryChannel` 发布实际舵角。
+`.oxlintrc.json` 开启全局 `import/no-cycle: "error"`，并对六层目录与双入口实施精确 `no-restricted-imports` 拦截：
 
-## 3. 锁定坐标系、欧拉序、符号约定与单位
+| 目录 / 文件        | 允许内部依赖                            | 允许外部框架                                                                              | 机械禁止                                                                                                     |
+| ------------------ | --------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `src/contracts/**` | 无                                      | 无                                                                                        | 一切内部层与 `react` / `three` / `zustand` / `i18next` / `postprocessing` / `@react-three/*` / `@dimforge/*` |
+| `src/domain/**`    | `contracts`                             | 无                                                                                        | `adapters` / `store` / `scene` / `ui` / `App` / `main` 及一切框架包                                          |
+| `src/adapters/**`  | `contracts` `domain`                    | 无                                                                                        | `store` / `scene` / `ui` / `App` / `main` 及一切框架包                                                       |
+| `src/store/**`     | `contracts`                             | `zustand`（`useThrottledTelemetry.ts` 额外允许 `react`）                                  | `domain` / `adapters` / `scene` / `ui` / `App` / `main`、`three`、`i18next`、`postprocessing`                |
+| `src/scene/**`     | `contracts` `domain` `store`            | `react` / `three` / `@react-three/*` / `@dimforge/*` / `postprocessing` / `react-i18next` | `adapters` / `ui` / `App` / `main`                                                                           |
+| `src/ui/**`        | `contracts` `domain` `adapters` `store` | `react` / `i18next` / `react-i18next`                                                     | `scene` / `App` / `main`、`three` / `three-stdlib` / `postprocessing` / `@react-three/*` / `@dimforge/*`     |
+| `src/App.tsx`      | `contracts` `scene` `ui`（薄组合根）    | `react`                                                                                   | `domain` / `adapters` / `store` / `three` / `zustand` / `i18next` / `postprocessing`                         |
+| `src/main.tsx`     | `@/App`、`@/ui/i18n`、`./index.css`     | `react` / `react-dom`                                                                     | `contracts` / `domain` / `adapters` / `store` / `scene` / 非 `ui/i18n` 的 `ui/*` 及框架越界                  |
 
-### 3.1 世界系（Three.js 与 Rapier 原生右手 Y-Up）
+**国际化分层净化**：`src/contracts/i18n.ts` 仅保留纯类型（`AppLocale`、内置 ID 联合、任务/评分键、`SharedUnitLabels`、`SharedReportStrings`、`ReportLocalizer` 端口）与 `normalizeLocale`，零自然语言文案；全部中英双语词典位于 `src/ui/i18n/`（`locales/{en,zh-CN}/{common,hud,workbench,training}.ts` + `sharedLabels*.ts`），通过 `createReportLocalizer(locale)` 将 `ReportLocalizer` 注入 `src/adapters/report/`。
 
-- `+X = 东(East)`，`+Y = 上(Up)`（平均海平面 `y = 0`），`-Z = 北(North)`。
-- 右手校验：`(+X) × (+Y) = (+Z)`，即 `East × Up = South`。
+---
 
-### 3.2 船体局部系（中立位姿 `heading=0, pitch=0, roll=0`，船头朝北）
+## 3. Store 架构：8 通道模块与 5 Zustand Slices（`src/store/`）
 
-| 部位 | 局部轴 |
-|---|---|
-| 船头 Bow | `-Z_local` |
-| 船尾 Stern | `+Z_local` |
-| 右舷 Starboard | `+X_local` |
-| 左舷 Port | `-X_local` |
-| 桅顶 Mast Up | `+Y_local` |
+### 8 个状态/数据通道模块（`src/store/index.ts`）
 
-### 3.3 单位
+| 模块                       | 职责                                                                       | 读写频率与约定                                                            |
+| -------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `useAppStore.ts`           | 低频控制态、模式切换协调与 UI 开关（组合 5 个 Slice）                      | 事件驱动；严禁在 `useFrame` 内写                                          |
+| `telemetryChannel.ts`      | 60fps 主遥测通道：就地写入 `liveFrame` + 600 帧定容 `RingBuffer`           | 60fps 写/读；暴露 `.version` / `.size` / `.capacity`                      |
+| `useThrottledTelemetry.ts` | React 节流采样 Hook（默认 `12Hz`），比对 `channel.version` 后浅拷贝快照    | 10–15Hz 驱动 HUD 与实时曲线                                               |
+| `forceChannel.ts`          | 60fps 零分配受力分解通道（帆推力、帆侧力、龙骨侧力、表观风）               | 60fps 写/读；暴露 `.version` / `.live`                                    |
+| `collisionChannel.ts`      | 64 槽定容物理碰撞事件环（`buoy` / `dock` / `breakwater` / `boundary`）     | 物理回调 `pushFields` 写入；暴露 `.version` / `.size` / `drain()`         |
+| `liveBuffer.ts`            | 32 槽实时流抖动插值缓冲（支持最短弧角插值与 `<= 1.5s` 有界航位外推）       | 实时流 `push()` + 60fps `sampleInterpolated()`；暴露 `.version` / `.size` |
+| `multiVesselChannel.ts`    | 最多 6 槽多船/幽灵船位姿通道（`MAX_COMPARISON_VESSELS = 6`）               | 60fps `updateSlotPose()`；暴露 `.version` / `forEachActive()`             |
+| `recordingBuffer.ts`       | 仿真录制缓冲（默认最小步进 `0.05s`，上限 `RECORDING_MAX_FRAMES = 12_000`） | 物理步进写入；满容通过 `queueMicrotask` 异步触发 `onAutoStop`             |
 
-`contracts` / `domain` / `store` / `scene` 内部**纯 SI**：米 `m`、`m/s`、弧度 `rad`、秒 `s`，力 `N`、力矩 `N·m`、角速度 `rad/s`。节（精确定义 `1 kn = 1852 / 3600 m/s ≈ 0.5144444444444445 m/s`，即 `KNOTS_TO_MPS`；**禁止写成截断的 `0.514444`**）、度（`DEG_TO_RAD = π/180`）、WGS84 `(latDeg, lonDeg)` **只允许**出现在 `adapters` 出入口与 `ui` 显示格式化。
+### 5 个 Zustand Slice（`src/store/slices/`）
 
-### 3.4 欧拉序：内旋 `YXZ`
+1. **`simSlice.ts`**：`wind`、`windVariation`、`current`、`seaState`、`windWaveCoupled`、`controls`、`reefLevel`（`0 | 1 | 2`）、`autopilot`、`vesselProfileId`、`weatherPreset`、`physicsEngineStatus`、`maneuverAssist`、`simResetVersion`。
+2. **`replaySlice.ts`**：`playback`（含单调 `seekGeneration`）、`datasetRegistry`、`activeDataset` / `activeDatasetMeta`、`builtinDataset`、`recordedDataset`、`preferredReplayDatasetId`、`comparisonTracks`、`ghostDatasetId`、`isRecording`。
+3. **`trainingSlice.ts`**：`activeCourse`、`customCourses`、`activeMissionId`、`missionStatus`、`activeScorecard`、`scorecardHistory`。
+4. **`liveSlice.ts`**：`liveStatus`、`liveConfig`、`liveStats`、`resetLiveSession`。
+5. **`uiSlice.ts`**：`viewMode`（`"showcase" | "pro"`）、`showcaseTour*`、`graphicsQuality`、`sceneReady`、`cameraPreset`、`layers`（8 个 3D/HUD 图层开关）、`audioEnabled` / `audioVolume` / `audioStatus`、`speedUnit`、`magneticVariationRad`（纯 SI 弧度，钳位 `[-π/6, π/6]`）、`presentationMode`、弹窗互斥（`closeAllModals`），以及**移动端单槽互斥 `activeMobilePanel`**（`"hud" | "chart" | "sim" | "voyages" | "analytics" | null`，经 `setActiveMobilePanel` / `toggleMobilePanel` 同步联动 `tacticalChartOpen` / `voyageLibraryOpen` / `analyticsDrawerOpen`）。
+
+---
+
+## 4. 锁定坐标系、欧拉序、符号约定与纯 TS 物理域（`src/domain/`）
+
+### 4.1 坐标系与单位制
+
+- **世界系（Three.js / Rapier 原生右手 Y-Up）**：`+X = 东(East)`，`+Y = 上(Up)`（平均海平面 MSL `y = 0`），`-Z = 北(North)`。右手校验：`(+X) × (+Y) = (+Z)`（南）。
+- **船体局部系（中立位姿船头朝北）**：船头 Bow = `-Z_local`，船尾 Stern = `+Z_local`，右舷 Starboard = `+X_local`，左舷 Port = `-X_local`，桅顶 = `+Y_local`。
+- **纯 SI 铁律**：`contracts` / `domain` / `store` / `scene` 内部全量 SI（`m`、`m/s`、`rad`、`s`、`N`、`N·m`、`rad/s`），含 `magneticVariationRad`、`sailingStory` 与 `CoachingCue`。`KNOTS_TO_MPS = 1852 / 3600 = 0.5144444444444445`、`METERS_PER_NM = 1852`、`MPS_TO_KMH = 3.6`、`DEG_TO_RAD = π/180` 唯一定义在 `src/contracts/coordinates.ts`（同时提供 `normalizeAngle2Pi` / `normalizeAnglePi` / `shortestAngleDelta`）。
+
+### 4.2 内旋 `YXZ` 欧拉序与唯一转换器
 
 ```
 R = R_y(-headingRad) · R_x(+pitchRad) · R_z(-rollRad)
+new THREE.Euler(euler.x, euler.y, euler.z, euler.order)  // x=+pitchRad, y=-headingRad, z=-rollRad, order="YXZ"
 ```
 
-对应 Three.js：`new THREE.Euler(+pitchRad, -headingRad, -rollRad, 'YXZ')`。
+唯一实现位于 `src/domain/coordinates.ts` 的 `AttitudeConverter`（`toEulerYXZ` / `fromEulerYXZ`），与 `forward_h = (sin h, 0, -cos h)`、`starboard_h = (cos h, 0, sin h)` 严格配套并通过 Vitest 往返断言。
 
-**`EulerYXZ` 类型锁定（`src/contracts/coordinates.ts`，逐字同步）**：
+### 4.3 风、帆、舵、浪物理符号一致性表
 
-```ts
-/** Three.js Euler components in radians, applied in intrinsic YXZ order. */
-export interface EulerYXZ {
-  readonly x: number; // = +pitchRad
-  readonly y: number; // = -headingRad
-  readonly z: number; // = -rollRad
-  readonly order: 'YXZ';
-}
-```
+| 量                                     | 取值域               | 锁定语义                                                                                               |
+| -------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------ |
+| `headingRad`                           | `[0, 2π)`            | 自北顺时针罗经角（`0 = 北 -Z`，`π/2 = 东 +X`），`rotation.y = -headingRad`                             |
+| `pitchRad` / `rollRad`                 | `[-π/2, +π/2]`       | `pitchRad > 0` 船头上仰（`rotation.x = +pitchRad`）；`rollRad > 0` 右舷横倾（`rotation.z = -rollRad`） |
+| `trueWindDirRad`                       | `[0, 2π)`            | 气象 **COMING FROM** 来风罗经角：`v_wind = (-V_tw · sin θ, 0, +V_tw · cos θ)`                          |
+| `apparentWindAngleRad`                 | `[-π, +π]`           | 相对船头来风角：`0` 正顶风，`+` 右舷来风（Starboard tack），`-` 左舷来风（Port tack）                  |
+| `mainSailAngleRad` / `jibSailAngleRad` | `[-π/2, +π/2]`       | 相对 `+Z_local` 偏转：`+` 摆向右舷，`boomPivot.rotation.y = +mainSailAngleRad`                         |
+| `rudderAngleRad`                       | `[-0.6109, +0.6109]` | `±35°`（`MAX_RUDDER_RAD`）；`+` 右转（`headingRad` 增大），`rudderPivot.rotation.y = +rudderAngleRad`  |
+| `SeaStateParams.waveDirRad`            | `[0, 2π)`            | 与真风同构的 **COMING FROM** 浪来向；传播方向 `(-sin θ, 0, +cos θ)`                                    |
+| `CurrentParams.setDirRad`              | `[0, 2π)`            | 海流流向 **TOWARD** 罗经方位（`0` 向北流）                                                             |
 
-**符号陷阱（故意用 `x / y / z` 而非 `pitch / heading / roll` 命名的原因）**：这三个分量是**已经取好符号的 Three.js 旋转分量**，不是遥测角本身 —— `z ≠ rollRad` 而是 `-rollRad`，`y = -headingRad`。字段名与 `THREE.Euler` 完全同构，因此装配是**零转换直喂**，中间不得再补负号、不得重排顺序：
+**核心物理不变量**：右舷来风（`AWA > 0`）⟹ 帆桁吹向左舷（`mainSailAngleRad < 0`）且船向左舷横倾（`rollRad < 0`）。
 
-```ts
-new THREE.Euler(euler.x, euler.y, euler.z, euler.order)
-// ≡ new THREE.Euler(+pitchRad, -headingRad, -rollRad, 'YXZ')
-```
+### 4.4 `src/domain/` 物理与业务模块图谱
 
-`order` 为字面量类型 `'YXZ'`，欧拉序被类型系统钉死，不可能传入 `'XYZ'` 等其它序。
+- **水动力与波场**：
+  - `waves.ts`：8 分量深水 Gerstner 频谱（全局陡度上限 `MAX_WAVE_STEEPNESS = 0.62` 保证 `det J > 0`）+ 3 步 2D Newton 零分配求逆（高程、坡度、3D 轨道速度、`crestFactor`）+ `deriveSeaStateFromWind`；与 GPU `src/scene/ocean/waveUniforms.ts` 同源。
+  - `buoyancy.ts`：8 水线浮力站采样、Froude-Krylov 波面法向坡度推力、吃水衰减轨道水流速度与稳性回复力矩（`GM` / `GZ_max` / `AVS`）。
+  - `foils.ts`：合并后的龙骨（`keel` 横向阻力与流体阻尼）与舵叶（`rudder` 舵效偏航力矩）模型，均基于相对水流速度 `v_boat - v_water` 计算。
+  - `sail.ts` & `wind.ts` & `environment.ts`：独立主帆/前帆升阻力与填满/失风（`SailAerodynamicState`）、缩帆系数（`reefLevel 0/1/2`）、确定性阵风与风向摆动（`WindVariationParams`）、海流叠加与 VMG 计算。
+  - `hydrodynamics.ts`：聚合输出世界系 `ForceTorqueResult`（`forceWorld` `N`、`torqueWorld` `N·m`、`submersionRatio`、`sailState`），直喂 Rapier `addForce` / `addTorque` 零换算。
+  - `autopilot.ts` & `maneuverAssist.ts`：PD 自动舵（`heading` / `awa` 模式）与一键换舷/顺风换舷辅助（`tack` / `gybe`）。
+- **多船型（`vessels.ts`）**：3 档船型轮廓（`trainer-7m` `7.0m / 1350kg`、`racer-11m` `11.0m / 5800kg`、`cruiser-13m` `13.0m / 10800kg`），各自配备独立尺度、惯量、稳性曲线、Polar 极速表与 `visualScale`。
+- **航线与碰撞（`course/`）**：`presets.ts`（`open-water-default` / `windward-leeward` / `triangle-regatta` / `nearshore-harbor`）、`geometry.ts`（起终点门穿越、绕标判定、边界距离与港口可见性）、`collision.ts`（2D 船体/障碍碰撞包络与安全出生点求解）。
+- **实训引擎（`training/`）**：`missions.ts`（5 个内置实训任务：`tack-drill` / `gybe-trim` / `windward-leeward` / `heavy-weather` / `harbor-approach`）、`runtime.ts`（实时任务状态机与纯 SI `CoachingCue`）、`scoring.ts`（5 维度加权评分与违章扣分）。
+- **航次分析（`analytics/`）**：`maneuvers.ts`（流式与批处理转向检测器，供 `analytics` 与 `training` 共享）、`polarMetrics.ts`（极速插值、Layline 切风线、航次 KPI 汇总）。
+- **纯 SI 实况解说（`sailingStory.ts`）**：带边界滞回的航向段/效率/横倾状态分类器，仅输出强类型枚举码（`headlineCode` / `detailCode` / `actionHintCode`）与纯 SI `SailingNarrativeMetrics`，由 UI 层 `LiveStoryBanner.tsx` 按用户所选语言与速度单位格式化。
 
-`AttitudeConverter.toThreeEulerYXZ / fromThreeEulerYXZ`（`src/domain/coordinates.ts`）是该映射的唯一实现入口，必须互为严格逆变换（Vitest 往返断言）。
+---
 
-| 角 | 取值域 | 符号含义 | Three.js 映射 |
-|---|---|---|---|
-| `headingRad` | `[0, 2π)` | 罗经角，自北顺时针（`0 = 北 -Z`，`π/2 = 东 +X`） | `rotation.y = -headingRad` |
-| `pitchRad` | `[-π/2, +π/2]` | 船头上仰 = `+`，船头下扎 = `-` | `rotation.x = +pitchRad` |
-| `rollRad` | `[-π/2, +π/2]` | 右舷横倾（右舷下沉、桅杆倒向 `+X`）= `+`，左舷横倾 = `-` | `rotation.z = -rollRad` |
+## 5. 船体层级、渲染管线、相机与音效（`src/scene/`）
 
-由 `headingRad` 导出的世界水平向量（实现与测试都用这两式）：
+### 5.1 分层船体与懒加载程序化回退
 
-```
-forward_h   = ( sin(headingRad), 0, -cos(headingRad) )   // 船头指向
-starboard_h = ( cos(headingRad), 0,  sin(headingRad) )   // 右舷指向
-```
+`src/scene/boat/ArticulatedRig.tsx` 严格按 `BOAT_NODE_NAMES`（`src/contracts/boat.ts`）装配可动节点（详见 [`docs/assets-spec.md`](./assets-spec.md)）：
 
-### 3.5 风、帆、舵物理一致性表
+- `SailboatRig.tsx` 默认加载 `GlbSailboatModel.tsx`（含 `CockpitHelmWheel.tsx` 驾驶舱 6 辐舵轮/磁罗经/绞盘），按 `VESSEL_MODEL_URLS` 路由 `.glb` 并应用船型涂装与 3Di 碳纤/涤纶动态帆 Shader。
+- `.glb` 加载失败或节点缺失时，由 `ErrorBoundary` 触发 `React.lazy(() => import("./ProceduralSailboatModel"))` 懒加载 `src/scene/boat/procedural/`，首屏零程序化放样开销。
+- 多船对比/幽灵船由 `SceneRoot.tsx` 内的 `GhostFleetGate` 在存在对比轨时 `React.lazy` 加载 `GhostSailboat.tsx`，由 `multiVesselStepper.ts` 驱动最多 6 艘船体。
 
-| 量 | 取值域 | 锁定语义 |
-|---|---|---|
-| `trueWindDirRad` | `[0, 2π)` | 气象惯例 **COMING FROM** 罗经方位（`0` = 北风，从 `-Z` 吹向 `+Z`）。世界 XZ 空气速度向量：`v_wind = (-V_tw · sin(trueWindDirRad), 0, +V_tw · cos(trueWindDirRad))` |
-| `apparentWindAngleRad` (AWA) | `[-π, +π]` | 相对船头的**来风**角：`0` = 正顶风，`+` = 右舷来风 / 右舷抢风（Starboard tack），`-` = 左舷来风 / 左舷抢风（Port tack） |
-| `mainSailAngleRad`、`jibSailAngleRad` | `[-π/2, +π/2]` | 帆桁/帆脚相对船尾中线 `+Z_local` 的偏转：`+` = 摆向右舷 `+X`，`-` = 摆向左舷 `-X`；Three.js `boomPivot.rotation.y = +mainSailAngleRad` |
-| `rudderAngleRad` | `[-0.6109, +0.6109]`（`±35°`，即 `MAX_RUDDER_RAD`） | `+` = 右转（`headingRad` 增大）。后缘摆向右舷（`rudderPivot.rotation.y = +rudderAngleRad`）→ 水流把船尾推向左舷 → 船头转向右舷 |
-| `SeaStateParams.waveDirRad` | `[0, 2π)` | 气象惯例 **COMING FROM** 罗经方位，**与 `trueWindDirRad` 完全同构**：`0` = 浪自北（`-Z`）来、向南（`+Z`）传播。波面传播方向向量 `(-sin(waveDirRad), 0, +cos(waveDirRad))`，与 `v_wind` 同式。**禁止**把它读成「浪涌去向」 |
+### 5.2 线性 HDR 管线、4 天气与 3 画质档位
 
-**物理定律（Vitest 必须断言的不变量）**：右舷来风（`AWA > 0`）把帆桁吹向左舷（`mainSailAngleRad < 0`），**并且**把船压向左舷横倾（`rollRad < 0`）。三者符号必须同时成立，缺一即为缺陷。
+- **单次 ToneMapping**：所有自定义 Shader（天空、海面、动态帆面、尾迹泡沫、近岸港）均输出线性 HDR 且复用 `src/scene/sky/atmosphere.ts` 的 `atmosphereUniforms` 与 `SKY_GLSL`（`skyRadiance` / `skyIrradiance` / `applyHaze`）；`<Canvas>` 固定 `NoToneMapping`，统一在 `<EffectComposer>` 末端执行唯一一次 `ToneMappingMode.ACES_FILMIC`。
+- **4 天气预设（`WeatherPresetId`）**：`midday`（正午晴空）、`golden`（黄金时刻，加载 `ocean_golden.hdr` IBL）、`squall`（阵雨阴云，启用 `WeatherRain` 粒子与航行灯 `0.45`）、`dusk`（暮夜，启用星空、旋转灯塔光束与航行灯 `1.0`）；全部大气参数与全景云层以 `τ = 0.45s` 平滑过渡。
+- **3 画质档位（`getGraphicsQualityProfile`）**：
+  - `low`：`dpr: 1`，关闭 `Bloom`，`composerMultisampling: 0`，程序化 SkyLight IBL 分辨率 `128`。
+  - `medium`：`dpr: [1, 1.5]`，开启 `Bloom`（`luminanceThreshold = 1.15`），`composerMultisampling: 0`，IBL 分辨率 `256`。
+  - `high`：`dpr: [1, 2]`，开启 `Bloom`，`composerMultisampling: 4`，IBL 分辨率 `256`。
 
-### 3.6 力 / 力矩 / 角速度接口锁定（`domain` ↔ Rapier 零换算）
+### 5.3 5 档相机预设与防穿水底（`src/scene/camera/BoatCameraRig.tsx`）
 
-```ts
-// src/contracts/simulation.ts
-export interface ForceTorqueResult {
-  /** World-frame force in N for Rapier addForce. */
-  readonly forceWorld: Vec3;
-  /** World-frame torque in N·m for Rapier addTorque. */
-  readonly torqueWorld: Vec3;
-}
+| 预设 (`CameraPreset`) | 视角特征                                                                                                                                                                         |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `chase`               | 经典右后侧跟拍视角，平衡船壳水线与船尾 V 字尾迹                                                                                                                                  |
+| `stern`               | 紧贴船尾的低视角，突出掌舵与帆形修整                                                                                                                                             |
+| `cockpit`             | 驾驶舱舵手第一人称视角；对 `camera.up` 施加 **35% 阻尼跟倾**（限幅 `±18°`），其余 4 档严格保持水平地平线                                                                         |
+| `overview`            | 高空战术俯瞰，纵览航道、切风线与航迹                                                                                                                                             |
+| `cinematic`           | 广电级自动导播（每 `9s` 循环切换 `bow-quarter` / `stern-chase` / `drone-overview` / `cockpit-trim` 4 机位并缓慢环绕；任意用户拖拽/滚轮立即 `yieldCinematicDirector` 交出控制权） |
 
-// src/domain/hydrodynamics.ts
-export interface HullState extends SailboatPoseSnapshot {
-  readonly timestampSec: number;
-  /** World-frame angular velocity in rad/s. */
-  readonly angularVelocityWorld: Vec3;
-}
-```
+全视角在 `useFrame` 内复用单实例 `WaveFieldSampler.sampleInto` 执行 `clampCameraAboveWave`（外景最小净空 `0.65m`，驾驶舱 `0.45m`），杜绝大浪穿入水下。
 
-- `forceWorld` / `torqueWorld` **两者都在世界系**（`+X` 东 / `+Y` 上 / `-Z` 北），单位已是 SI 的 `N` 与 `N·m`：直接对应 Rapier 的 `rigidBody.addForce(forceWorld, true)` / `addTorque(torqueWorld, true)`，**既不做船体系→世界系换算，也不做力→冲量换算**（冲量口径需 `N·s`，与本契约不符，禁止改用 `applyImpulse`）。`domain` 内若在船体系算出分量，必须在返回前转回世界系。
-- 字段名后缀 `World` 即坐标系断言；不存在 `forceLocal` / `torqueLocal` / `forceN` / `torqueNm` 等别名，需要船体系中间量时只作为 `domain` 内部局部变量，不得泄漏进契约。
-- `HullState.angularVelocityWorld` 同为**世界系 `rad/s`**，与 Rapier `rigidBody.angvel()` 同系同单位，直取直喂。
-- `HullState` 继承 `SailboatPoseSnapshot`（`x, y, z, headingRad, pitchRad, rollRad, vx, vy, vz`，全为 `CanonicalTelemetryFrame` 的同名子集），因此位姿语义与 §3.4 / §3.5 表格完全一致，不另立约定。
+### 5.4 纯 WebAudio 5 层海洋环境音 + 5 类交互音效（`src/scene/audio/`）
 
-### 3.7 8 分量 Gerstner 波场、水动力耦合、海况默认与自动舵
+无外部音频文件，全部由 WebAudio 实时合成（`noiseDsp.ts` + `audioGraph.ts` + `sfxSynthesizer.ts`），默认静音并在用户点击开启后懒建 `AudioContext`，`useFrame` 零分配只读遥测并经 `setTargetAtTime` 平滑更新：
 
-- **默认海况与预设（`src/contracts/simulation.ts`）**：
-  - `DEFAULT_SEA_STATE = { waveHeightM: 1.25, wavePeriodSec: 5.8, waveDirRad: Math.PI / 4 }`（黄金时刻中浪基准）；`DEFAULT_WIND_PARAMS = { trueWindSpeedMps: 6, trueWindDirRad: Math.PI / 4 }` 保持不变，确保 `docs/data-contract.md` 缺风降级语义兼容。
-  - `SEA_STATE_PRESETS` 定义 4 档海况预设：`calm`（`3.5 m/s / 0.45 m / 4.5 s`）、`moderate`（`7.5 m/s / 1.35 m / 5.8 s`）、`fresh`（`12.5 m/s / 2.30 m / 6.8 s`）、`storm`（`18.5 m/s / 3.30 m / 7.6 s`）。
-  - 风浪联动开启（`windWaveCoupled = true`）时，`deriveSeaStateFromWind(wind)`（`src/domain/waves.ts`）按单调平滑曲线映射出 `waveHeightM ∈ [0.15, 3.5]`、`wavePeriodSec ∈ [3.8, 8.2]` 与 `waveDirRad = normalizeAngle2Pi(wind.trueWindDirRad)`；关闭后允许独立调节浪高、浪周期与浪来向（支持风浪异向）。
-- **8 分量 Gerstner 波场与同源求逆（`src/domain/waves.ts` ↔ `src/scene/ocean/waveUniforms.ts`）**：
-  - `WAVE_SPECTRUM_WEIGHTS` 包含 8 个深水频散分量（`wavelengthRatio` 跨度 `1.0 → 0.08`，方向展宽 `[-0.72, +0.72] rad`，权重和严格为 `1.0`），每分量水平振幅 `horizAmpM` 施加全局陡度上限 `MAX_WAVE_STEEPNESS = 0.62`（$\sum k_i B_i \le 0.62$），在任意极端海况下保证二维雅可比 $\det J > 0$（无波面自交与 NaN）。
-  - 正向 Gerstner 参数化（给定未偏移平面点 $\mathbf{p}_0$）：$\theta_i = k_i(\mathbf{d}_i \cdot \mathbf{p}_0) - \omega_i t + \phi_{0,i}$，$\Delta\mathbf{p}_{\text{xz}} = +\sum B_i \mathbf{d}_i \cos\theta_i$，$y = \sum A_i \sin\theta_i$。
-  - CPU `createWaveFieldSampler().sampleInto` 通过 3 步二维 Newton 迭代求逆，在零分配下返回世界高程 `elevationM`、精确世界坡度 `(slopeX, slopeZ)`、三维水粒子轨道速度 `orbitalVelocity`（波峰顺向、波谷逆向、迎波面上升）与雅可比压缩度 `crestFactor = clamp(1 - det J, 0, 1)`；GPU 端以 8 分量 uniform + 同源 `WAVE_GLSL` 渲染多级加密海面与白帽/SSS/水线泡沫，并对航迹线与尾迹做波面求逆贴合。
-- **波浪-水动力耦合（`buoyancy.ts` / `keel.ts` / `rudder.ts`）**：
-  - `buoyancy.ts` 保持 8 个水线浮力站采样：垂向阻尼使用相对波面垂速 `verticalSpeed - wave.orbitalVelocity.y`；沿波面法向施加受吃水深度指数衰减的 Froude-Krylov 水平坡度分量（顺浪下滑加速 / 迎浪爬坡阻滞）；按浸水权重累计深度衰减后的水平轨道速度写入 `HullLoads.waterVelocity`。
-  - `keel.ts` 与 `rudder.ts` 均以相对水流速度 `velocity - waterVelocity` 计算水动力（平静海 `waterVelocity = 0` 时与静水公式等价）。
-- **自动舵与 VMG（`src/domain/autopilot.ts`、`src/domain/wind.ts`）**：
-  - `AutopilotState = { mode: "off" | "heading" | "awa", targetRad }`：`heading` 目标归入 `[0, 2π)`，`awa` 目标限幅于 `[-π, π]`；`computeAutopilotRudder` 使用 PD 控制（`yawRate = -angularVelocityWorld.y`，输出限幅 `±MAX_RUDDER_RAD`）。
-  - `PhysicsRig` 在物理步前执行自动舵伺服（仅平滑更新实舵角并经 `telemetryChannel` 发布，绝不在 `useFrame` 内写 Zustand）；任何手动舵操作（键盘 `A / D / ArrowLeft / ArrowRight / Space`、UI 舵角滑杆或回中按钮）均立即将 `autopilot.mode` 切回 `"off"`。
-  - `computeVmgMps(frame)` 计算船体水平速度在真风来向轴上的投影（正值 = 迎风推进，负值 = 顺风推进），供 HUD 实时显示 VMG。
+- **5 层环境音（`ambientMix.ts`）**：① 表观风啸（带通粉噪） ② 海浪涌声（低通布朗噪，随有效浪高调制） ③ 船首破浪水声（高通水花噪，响应 `sogMps` 与船头扎浪） ④ 顶风失风帆布扑动（LFO 调制共振噪） ⑤ 阵雨雨幕（`weatherPreset === "squall"` 激活）。
+- **5 类交互音效（`sfxTriggers.ts`）**：① 训练起航双频气笛（`airhorn`） ② 手动调帆金属绞盘棘轮声（`winchClick`） ③ 换舷/顺风换舷帆布甩响（`sailSnap`，滞回过零防误触） ④ 绕标/任务完成双音提示铃（`markChime`，18m 武装 → 13m 触发防出生误响） ⑤ 浮标/码头/防波堤/边界碰撞闷响（`collisionThud`）。
 
-## 4. 分层船体层级与 `.glb` 替换接口
+---
 
-```
-BoatRoot                      position = (x, y, z)，rotation = Euler(+pitch, -heading, -roll, 'YXZ')
-├─ HullMesh                   船体
-├─ DeckAndFittings            甲板与索具配件
-├─ KeelMesh                   龙骨（横向阻力作用体）
-├─ RudderPivot                rotation.y = +rudderAngleRad
-│  └─ RudderBladeMesh
-└─ MastGroup                  桅杆
-   ├─ BoomPivot               rotation.y = +mainSailAngleRad
-   │  └─ MainSailMesh
-   └─ ForestayPivot           rotation.y = +jibSailAngleRad
-      └─ JibSailMesh
-```
+## 6. UI 堆叠层级、弹窗底座与懒加载分包（`src/ui/`）
 
-**替换接口约定**：每个层级节点使用上表中的固定命名，并在挂载点（`RudderPivot`、`BoomPivot`、`ForestayPivot`、桅脚、帆脚索点）定义具名 anchor。Slice 1 的程序化网格与后续外部 `.glb` 节点通过**同名节点 + 同 anchor** 对接，因此换模型时**不改动物理参数、不改动遥测绑定、不改动 transform 写入代码**；物理与遥测只认节点名与局部轴，不认网格几何。
-
-**现行实现（Slice 3）**：`src/scene/boat/ArticulatedRig.tsx` 是上述层级的唯一装配点，程序化船模与 `public/models/sailboat.glb` 只负责往 `hull / rudder / spars / boom` 插槽里填网格；动态主帆与前帆始终由 `sailShader.ts` 生成。`.glb` 的枢轴位置直接读自同名节点，帆边尺寸在 `sailGeometry.ts` 按实测桅杆/横桁/前支索给出，`BOAT_RIG_DIMENSIONS` 仍只描述物理与程序化船模。`.glb` 加载中、缺失或节点改名时自动回退程序化船模。
-
-## 5. 线性 HDR 色彩管线
-
-场景内所有自定义 Shader（含多级加密海面的白帽泡沫、逆光次表面透绿 SSS 与船舷水线泡沫）输出**线性 HDR**（海面亮度严格控制在 Bloom 阈值以下防过曝）且不得 `#include <tonemapping_fragment>`；`<Canvas>` 固定 `NoToneMapping`，色调映射只在 `<EffectComposer>` 末端（Bloom 之后）以 `ACES_FILMIC` 做一次。天空、海面、帆面与泡沫共用 `src/scene/sky/atmosphere.ts` 的 `skyRadiance` / `applyHaze`，保证地平线无接缝。
-
-## 6. 视角预设、防穿水底与程序化海洋音效
-
-- **4 档相机预设（`CameraPreset = "chase" | "stern" | "cockpit" | "overview"`）与波面净空钳位**：
-  - `BoatCameraRig` 新增 `"cockpit"` 驾驶舱舵手位视角（位于船尾右舷望向甲板、主前帆与迎面波浪），对 `camera.up` 施加 **35% 阻尼跟倾**（限幅 `±18°` 防晕船）；`chase` / `stern` / `overview` 保持严格地平线水平（`up = (0, 1, 0)`）。
-  - 全视角在 `BoatCameraRig` 内复用单实例 `createWaveFieldSampler().sampleInto` 采样相机所在 `(x, z)` 的实时 Gerstner 波高，经纯函数 `clampCameraAboveWave` 强制相机高度维持在波面安全净空之上，杜绝大浪或低视角环绕穿入水下。
-- **Web Audio 程序化环境音（`src/scene/audio/OceanAudio.tsx` + `audioMix.ts`）**：
-  - 无渲染子树组件挂于 `<Canvas>` 内，默认静音（`audioEnabled = false`）；仅在用户点击顶栏声音按钮后延迟创建/恢复 `AudioContext`，组件卸载时释放全部音频节点。
-  - 严格遵守 `useFrame` 零重渲染红线：每帧只读 `telemetryChannel.getLiveFrame()` 与 `useAppStore.getState()`，经纯函数 `computeOceanAudioMix` 计算 4 路有界增益与滤波频率（风啸、海浪涌声、船首破浪水声、顶风失风帆布扑动），通过 `AudioParam.setTargetAtTime` 平滑更新；静音或回放暂停时全部增益平滑归零，绝不在 `useFrame` 内触发 React/Zustand 更新或分配对象。
+- **唯一堆叠层级常量（`src/ui/layers.ts` `Z_LAYER`）**：
+  `STAGE ("z-10")` < `BOTTOM_DOCK ("z-20")` < `FLOATING_ALERT ("z-25")` < `HEADER ("z-30")` < `HEADER_MENU ("z-40")` < `PORTAL_POPOVER ("z-50")` / `MODAL ("z-50")`；致命场景降级层（`SceneUnavailable` / `WebGLContextRecoveryOverlay`）在根上下文占 `z-40` 覆于 `HudRoot`。
+- **统一弹窗底座（`src/ui/components/ModalDialog.tsx`）**：全部工作台模态框共享原生 Top-Layer `<dialog>` 壳，集成 `useSafeDialogBackdrop`（防滑杆拖出误关）、`.glass-surface-3`、`Z_LAYER.MODAL`、统一焦点环（`FOCUS_RING`）与视口高度限制。
+- **按需懒加载分包（`LazySlot` + `LazyChunkBoundary`）**：
+  - `src/ui/HudRoot.tsx` 通过 `React.lazy` 拆出 12 个重型 UI 面板与弹窗：`TacticalChart2D`（含瓦片卸载保护）、`VoyageChartsDrawer`、`SimControlPanel`、`VoyageLibraryDrawer`、`ImportModal`、`LiveConnectModal`、`CourseEditorModal`、`ScorecardModal`、`SettingsModal`、`ShortcutHelpModal`、`TrainingMissionPanel`（选关大厅 + 实时任务 HUD）。
+  - 加载异常由 `LazyChunkBoundary` 呈现可重试提示条，不静默吞错。
+  - 结合 `scene` 侧 `PhysicsWorld`（Rapier WASM）、`GhostSailboat` 与 `ProceduralSailboatModel` 懒加载，首屏入口包压缩至 `index-*.js` ~`291 kB`（`~88 kB` gzip）。

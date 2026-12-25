@@ -2,7 +2,7 @@
 
 # Vela-Sim (`sail-twin`)
 
-**Browser-native 3D Sailing Digital Twin — Dual-Mode Rapier Physics Simulation & Multi-Source Telemetry Replay**
+**Browser-native 3D Sailing Digital Twin — Quad-Mode Rapier Physics Simulation, Telemetry Replay, Training & Live Stream**
 
 **English** | [简体中文](./README.zh-CN.md)
 
@@ -18,7 +18,7 @@
 
 ## Overview
 
-**Vela-Sim** is a pure client-side WebGL / WebAssembly sailing digital twin built with React 19, TypeScript, Vite 8, React Three Fiber, and Rapier 3D. It unifies real-time 6-DOF sailing physics simulation, offline/live telemetry replay, tactical 2D/Polar analytics, and interactive harbor training drills directly in the browser with zero backend dependencies.
+**Vela-Sim** is a pure client-side WebGL / WebAssembly sailing digital twin built with React 19, TypeScript, Vite 8, React Three Fiber, and Rapier 3D. Designed for interactive browser demonstration and engineering validation without requiring onboard hardware sensors, it unifies real-time 6-DOF sailing physics simulation, offline/live telemetry replay, tactical 2D/Polar analytics, and interactive harbor training drills in a single decoupled architecture with zero backend dependencies.
 
 ![Vela-Sim Pro Voyage Analytics & Polar Workbench](./docs/assets/workbench-view.jpg)
 
@@ -30,34 +30,34 @@
 
 ## Key Features
 
-- **Dual-Mode Closed Loop (Simulation + Replay / Training / Live)**
-  - **Physics Simulation**: Rapier 3D rigid-body hull driven by pure-TypeScript 8-component Gerstner wave buoyancy, hydrodynamic keel/rudder forces, aerodynamic mainsail/jib lift & drag, and PD autopilot. Supports keyboard, gamepad, and touch-friendly on-screen helm/sheet controls.
-  - **Replay & Live Telemetry**: Built-in deterministic 60s course track, offline CSV / JSON / GPX import with automatic column & unit mapping (parsed off-main-thread in a Web Worker), live WebSocket/NMEA stream client, IndexedDB voyage library, and 3D ghost-fleet multi-vessel comparison.
-  - **Training & Analytics Workbench**: Nearshore harbor training missions with automated scoring, 2D tactical chart with laylines, polar efficiency diagram, synchronized multi-channel time-series scrubbing, and printable debrief reports.
+- **Quad-Mode Closed Loop (Simulation / Replay / Training / Live)**
+  - **Physics Simulation**: Lazily loaded Rapier 3D rigid-body hull driven by pure-TypeScript 8-component Gerstner wave buoyancy, hydrodynamic keel/rudder foils, aerodynamic mainsail/jib lift & drag, PD autopilot, and tack/gybe assist. Supports keyboard, gamepad, and touch-friendly on-screen helm/sheet controls.
+  - **Replay & Live Telemetry**: Built-in deterministic 60s course track, offline **CSV / JSON / NMEA 0183 / GPX** file import with automatic column & per-field unit mapping (parsed off-main-thread in a Web Worker), live WebSocket stream client (`SignalK` / `JSON` / `NMEA-WS` plus offline simulated vessel feed), IndexedDB voyage library, and 3D ghost-fleet multi-vessel comparison.
+  - **Training & Analytics Workbench**: Nearshore harbor & regatta training missions with automated 5-dimension scoring, lazily loaded 2D tactical chart with laylines, polar efficiency diagram, synchronized multi-channel time-series scrubbing, and printable localized debrief reports.
 - **Photorealistic Coastal World, Vessel Craftsmanship & Regatta Assets**
   - **AI Panoramic Skies & Coastal Landmarks**: 4 weather/time-of-day presets (Midday / Golden / Squall / Dusk) with AI-synthesized panoramic cloud domes, 256-sample IBL, distant coastal headlands with a cape lighthouse, and multi-tier ocean shaders with bow spray & stern foam wakes.
   - **Nearshore Harbor PBR & Night Lighting**: Granite stone breakwaters, weathered teak jetties, concrete piers, IALA channel buoys, a rotating red-and-white breakwater lighthouse beam, and vessel night navigation lights.
   - **Three Vessel Classes & Cockpit Details**: 7 m trainer, 11 m carbon racer, and 13 m cruiser featuring 3Di carbon / Dacron sailcloth shaders with horizontal draft stripes, double-sided readable sail numbers, masthead Windex & stern ensign, plus a 6-spoke leather-wrapped helm wheel, live magnetic binnacle compass, and stainless self-tailing winches.
   - **Regatta Course 3D Assets**: Role-routed 9 m moored Race Committee launch (`committee-boat.glb`) with cuboid hull physics & yaw station-keeping, tall inflatable cylindrical racing marks (`race-mark.glb`), and steel harbor channel buoys (`buoy.glb`).
-  - **Pure WebAudio Maritime SFX**: Synthesized wind whistle, ocean surf, bow wave rush, sail luffing, and tactile winch/helm audio cues with zero external audio assets.
+  - **Pure WebAudio Maritime SFX**: 5-layer procedural ocean ambience (wind, swell, bow wake, sail luffing, squall rain) plus 5 interactive SFX cues (airhorn, winch ratchet, tack/gybe sail snap, mark chime, collision thud) with zero external audio assets.
 - **Fast First Load, Multi-Device Touch UX & First-Visit Guidance**
-  - **Zero-Loss Load Optimization**: Lazy-split overlays & analytics drawers cut the initial JS bundle by `~49%` (`index.js` `~320 kB` / `~96 kB` gzip) alongside `<link rel="preload">` critical asset fetching and a non-blocking 3D loading capsule.
-  - **Desktop, Tablet & Mobile Portrait Responsive**: Zero-wrap 6-zone desktop broadcast header, compact `< 1024px` header with collapsible menu drawer, expandable 3-metric mobile HUD pill with strict panel mutual exclusion, and `>= 44px` touch helm controls with press-and-hold rudder stepping.
-  - **Non-Blocking Onboarding**: Glassmorphic first-visit welcome card with 3 one-click launch paths (30s Immersive Showcase, Take the Helm, Explore Replay), `localStorage` persistence, and single-layer `Escape` stack integration.
+  - **Zero-Loss Load Optimization**: Lazily split `TacticalChart2D`, `ProceduralSailboatModel`, `PhysicsWorld` (zero Rapier WASM download on replay/live first paint), and workbench modals/drawers keep the initial entry chunk lean (`index.js` `~291 kB` / `~88 kB` gzip) alongside `<link rel="preload">` critical asset fetching and a non-blocking 3D loading capsule.
+  - **Desktop, Tablet & Mobile Portrait Responsive**: Zero-wrap desktop broadcast header, compact `< 1024px` header with collapsible menu drawer, expandable 3-metric mobile HUD pill with strict panel mutual exclusion (`activeMobilePanel`), and `>= 44px` touch helm controls with press-and-hold rudder stepping.
+  - **Non-Blocking Onboarding**: Glassmorphic first-visit welcome card with 3 one-click launch paths (30s Immersive Showcase, Take the Helm, Explore Replay), `localStorage` persistence, and unified top-layer `ModalDialog` + single-layer `Escape` stack integration.
 - **60fps Zero-Re-Render Pipeline & Mechanically Enforced Architecture**
-  - High-frequency physics/replay frames mutate a pre-allocated `liveFrame` and fixed-capacity `RingBuffer` in place inside `useFrame` (zero allocations, zero React `setState` per frame). HUD widgets consume throttled snapshots at 10–15 Hz.
-  - Strict six-layer unidirectional dependencies (`contracts → domain → adapters → store → scene / ui`) and `import/no-cycle` enforced by `.oxlintrc.json`, with all internal physics in SI units (`m`, `m/s`, `rad`, `s`), bilingual `zh-CN` / `en` localization, and `720+` unit & DOM tests.
+  - High-frequency physics/replay/live frames mutate pre-allocated channels (`TelemetryChannel`, `ForceChannel`, `CollisionChannel`, `LiveBuffer`, `MultiVesselChannel`) in place inside `useFrame` (zero allocations, zero React `setState` per frame). HUD widgets consume throttled snapshots at 10–15 Hz.
+  - Strict six-layer unidirectional dependencies (`contracts → domain → adapters → store → scene / ui`) and `import/no-cycle` enforced by `.oxlintrc.json`, with pure SI internals (`m`, `m/s`, `rad`, `s`), bilingual `zh-CN` / `en` localization, and **`736` tests across `59` test files**.
 
 ## Architecture
 
 ```text
 src/
-├── contracts/   # Single source of truth (types, constants, units, coordinates, i18n keys)
-├── domain/      # Pure TypeScript sailing aerodynamics, hydrodynamics, Gerstner waves & polars
-├── adapters/    # CSV / JSON / GPX / NMEA parsers, Web Worker, IndexedDB & report exporters
-├── store/       # Zustand low-frequency control state & 60fps RingBuffer telemetry channel
-├── scene/       # Three.js / R3F / Drei / Rapier 3D world, ocean/sail shaders & camera rig
-└── ui/          # Throttled HUD, Showcase/Pro controls, 2D tactical chart & Polar workbench
+├── contracts/   # Single source of truth (types, constants, SI units, coordinates, pure i18n ports)
+├── domain/      # Pure TypeScript sailing aero/hydrodynamics, foils, waves, course, training & polars
+├── adapters/    # CSV / JSON / NMEA 0183 / GPX / Live WS, Web Worker, IndexedDB & report exporters
+├── store/       # 5 Zustand slices & 60fps zero-allocation telemetry / force / collision / live channels
+├── scene/       # Three.js / R3F / Drei / lazy Rapier 3D world, ocean/sail shaders, 5 cameras & audio
+└── ui/          # Throttled HUD, Showcase/Pro controls, lazy 2D tactical chart, Polar & ModalDialog
 ```
 
 ## Quick Start
@@ -71,7 +71,7 @@ pnpm install
 # Start local development server
 pnpm dev
 
-# Run full verification gate (format + lint + typecheck + 720+ unit & DOM tests)
+# Run full verification gate (format + lint + typecheck + 736 unit & DOM tests)
 pnpm check
 
 # Build production static bundle (outputs to dist/)
@@ -80,7 +80,7 @@ pnpm build
 
 ## Deployment (Cloudflare Pages)
 
-Vela-Sim builds into a static SPA (`dist/`, ~9 MB including inlined Rapier WASM and 3D assets) and ships with [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) and [`public/_headers`](public/_headers) for zero-server deployment on Cloudflare Pages.
+Vela-Sim builds into a static SPA (`dist/`, ~9 MB including lazily loaded Rapier WASM and 3D assets) and ships with [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) and [`public/_headers`](public/_headers) for zero-server deployment on Cloudflare Pages.
 
 If you fork this repository and want automatic deployments on push to `main`:
 
@@ -96,19 +96,17 @@ If you fork this repository and want automatic deployments on push to `main`:
 
 ## Documentation
 
-- [`docs/project-brief.md`](docs/project-brief.md) — Project goals, visual anchor & `.glb` asset specification
-- [`docs/architecture.md`](docs/architecture.md) — Dual-mode data flow, coordinate systems, Euler conventions & model rig interface
-- [`docs/data-contract.md`](docs/data-contract.md) — `RawTelemetryRecord` → `CanonicalTelemetryFrame` contract & derivation rules
-- [`docs/roadmap.md`](docs/roadmap.md) — Iterative slices & verification criteria
-- [`docs/external-3d-assets-handoff.md`](docs/external-3d-assets-handoff.md) — Tier-1 completed & Tier-2 optional `.glb` asset specifications
+- [`docs/architecture.md`](docs/architecture.md) — Quad-mode state machine, 6-layer dependency matrix, Store channels/slices, locked coordinates & physics, rendering/camera/audio & UI lazy-loading architecture
+- [`docs/data-contract.md`](docs/data-contract.md) — Multi-source CSV/JSON/NMEA 0183/GPX/Live WS & Web Worker pipelines, `CanonicalTelemetryFrame` 20-field contract, shared derivation rules & storage/stream/localization ports
+- [`docs/assets-spec.md`](docs/assets-spec.md) — Single source of truth for all 26 `public/` assets (`src/scene/assets.ts`), 4 weather visual anchors, `BOAT_NODE_NAMES` rig hierarchy & Blender `.glb` export checklist
 
 ## Asset Credits & Third-Party Notices
 
 - `public/env/ocean_golden.hdr`: 1K golden-hour coastal sky HDRI from [Poly Haven](https://polyhaven.com/) (CC0).
 - `public/textures/water_normal.webp`: Normal map converted from Three.js `waternormals.jpg` ([three.js](https://github.com/mrdoob/three.js), MIT License).
-- `public/models/sailboat.glb` & `public/models/buoy.glb`: Calibrated real-time WebGL PBR 3D meshes; procedural geometry fallbacks remain built in if `.glb` files are absent.
+- `public/models/sailboat.glb` & `public/models/buoy.glb`: Calibrated real-time WebGL PBR 3D meshes; lazy procedural geometry fallbacks remain built in if `.glb` files are absent.
 - `public/models/committee-boat.glb` & `public/models/race-mark.glb`: Uncompressed PBR regatta 3D assets authored and calibrated in Blender 5.3.1 (zero Draco/Meshopt).
-- `public/textures/` (15 AI-synthesized seamless textures + 2 procedural maps): 4 panoramic weather cloud domes (`sky_clouds_*.webp`), 3Di carbon sailcloth (`sail_carbon.webp`), 10 nearshore harbor & lighthouse PBR maps (`harbor_stone_*`, `harbor_timber_*`, `harbor_concrete_*`, `lighthouse_tower_*`), plus tileable `foam_noise.webp` & `sail_weave.webp`.
+- `public/textures/` (18 seamless `.webp` textures): 4 panoramic weather cloud domes (`sky_clouds_*.webp`), 3Di carbon sailcloth (`sail_carbon.webp`), 10 nearshore harbor & lighthouse PBR maps (`harbor_stone_*`, `harbor_timber_*`, `harbor_concrete_*`, `lighthouse_tower_*`), plus tileable `water_normal.webp`, `foam_noise.webp`, and `sail_weave.webp`.
 
 ## License
 
