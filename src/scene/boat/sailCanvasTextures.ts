@@ -196,3 +196,66 @@ export function createCompassCardTexture(): Texture {
   texture.needsUpdate = true;
   return texture;
 }
+
+/** Night-palette chart plotter: depth contours, range rings and the boat. It shows no live figures. */
+export function createPlotterTexture(): Texture {
+  const canvas = typeof document === "undefined" ? null : document.createElement("canvas");
+  const ctx = canvas?.getContext("2d") ?? null;
+  if (!canvas || !ctx) {
+    const texel = new DataTexture(new Uint8Array([10, 46, 60, 255]), 1, 1, RGBAFormat);
+    texel.colorSpace = SRGBColorSpace;
+    texel.needsUpdate = true;
+    return texel;
+  }
+  canvas.width = 512;
+  canvas.height = 220;
+  const sea = ctx.createLinearGradient(0, 0, 512, 220);
+  sea.addColorStop(0, "#06222f");
+  sea.addColorStop(1, "#0b3a4b");
+  ctx.fillStyle = sea;
+  ctx.fillRect(0, 0, 512, 220);
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 7; i++) {
+    ctx.strokeStyle = `rgba(96, 190, 210, ${0.16 + 0.04 * i})`;
+    ctx.beginPath();
+    for (let x = 0; x <= 512; x += 8) {
+      const y = 208 - i * 17 - 26 * Math.sin(x / 95 + i * 0.35) - 10 * Math.sin(x / 38 + i);
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  ctx.strokeStyle = "rgba(210, 244, 250, 0.35)";
+  for (const radius of [38, 74, 110]) {
+    ctx.beginPath();
+    ctx.arc(300, 128, radius, 0, 2 * Math.PI);
+    ctx.stroke();
+  }
+  ctx.setLineDash([10, 8]);
+  ctx.strokeStyle = "#ffb454";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(300, 128);
+  ctx.lineTo(452, 24);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#eafcff";
+  ctx.beginPath();
+  ctx.moveTo(316, 116);
+  ctx.lineTo(303, 142);
+  ctx.lineTo(300, 128);
+  ctx.lineTo(287, 122);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "rgba(4, 16, 23, 0.82)";
+  ctx.fillRect(0, 0, 118, 220);
+  ctx.fillStyle = "rgba(96, 214, 236, 0.75)";
+  for (let i = 0; i < 4; i++) {
+    ctx.fillRect(18, 24 + i * 48, 52, 7);
+    ctx.fillRect(18, 38 + i * 48, 80, 16);
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}

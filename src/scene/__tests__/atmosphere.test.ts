@@ -1,5 +1,6 @@
-import { createElement, useCallback, useLayoutEffect, useState, type ReactNode } from "react";
-import { act, useThree } from "@react-three/fiber";
+import { createElement } from "react";
+import { useTexture } from "@react-three/drei";
+import { act } from "@react-three/fiber";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ClampToEdgeWrapping,
@@ -13,20 +14,20 @@ import {
   TextureLoader,
   Vector3,
   Vector4,
-  type ShaderMaterial,
+  type WebGLCubeRenderTarget,
 } from "three";
 import { DEFAULT_COURSE_SPEC, DEG_TO_RAD, RAD_TO_DEG, type WeatherPresetId } from "@/contracts";
 import { COURSE_PRESETS, headingToForwardXZ } from "@/domain";
 import { getGraphicsQualityProfile } from "../SceneRoot";
-import { rainCountForQuality } from "../effects/WeatherRain";
+import { rainCountForQuality, visibleRainCount } from "../effects/WeatherRain";
 import {
-  SKY_CLOUD_LOOKS,
   SKY_CLOUD_TEXTURE_URLS,
   SKY_FRAGMENT_GLSL,
   SkyDome,
   computeCloudBlendWeights,
   createSkyAssets,
 } from "../sky/SkyDome";
+import { createEnvironmentLibrary } from "../sky/SkyLight";
 import { shadowMapSizeForQuality } from "../sky/SunLight";
 import {
   FOG_DENSITY,
@@ -37,6 +38,7 @@ import {
   createAtmosphereUniforms,
   getWeatherAtmosphere,
 } from "../sky/atmosphere";
+import { CLOUD_GLSL, CLOUD_ORDER, SKY_CLOUD_LOOKS, skyClouds } from "../sky/clouds";
 import {
   DISTANT_LIGHTHOUSE_POS,
   buildDistantCoastlineGeometry,
@@ -55,8 +57,9 @@ afterEach(() => {
 describe("golden-hour sky", () => {
   it("keeps the sun low, and turns the HDRI glow to the same bearing", () => {
     const elevationDeg = Math.asin(SUN_DIRECTION.y) * RAD_TO_DEG;
-    expect(elevationDeg).toBeGreaterThanOrEqual(18);
-    expect(elevationDeg).toBeLessThanOrEqual(22);
+    // Low enough for a long glitter path, high enough to light the deck.
+    expect(elevationDeg).toBeGreaterThanOrEqual(9);
+    expect(elevationDeg).toBeLessThanOrEqual(12);
 
     // The brightest texel of ocean_golden.hdr lies at 130.6 degrees.
     const { x, z } = headingToForwardXZ(130.6 * DEG_TO_RAD);
@@ -158,6 +161,12 @@ describe("dynamic 4-weather presets & quality profiles", () => {
     expect(rainCountForQuality("low")).toBeLessThan(rainCountForQuality("medium"));
     expect(rainCountForQuality("medium")).toBeLessThan(rainCountForQuality("high"));
   });
+
+  it("draws no rain in dry weather and fills in as the squall arrives", () => {
+    expect(visibleRainCount("high", 0)).toBe(0);
+    expect(visibleRainCount("high", 0.5)).toBe(rainCountForQuality("high") / 2);
+    expect(visibleRainCount("high", 1)).toBe(rainCountForQuality("high"));
+  });
 });
 
 /** Runs the dome shader's own `float name = ...;` expression for one sky direction. */
@@ -229,8 +238,8 @@ describe("photographic cloud panoramas", () => {
     expect(evalSkyFloat("cloudFade", new Vector3(1, 0.05, 0))).toBeGreaterThan(0);
     expect(evalSkyFloat("cloudFade", new Vector3(1, 0.14, 0))).toBe(1);
     // The fade must scale every weather's cover, and a zero fade must leave the colour untouched.
-    expect(SKY_FRAGMENT_GLSL).toContain("vec4 weight = uCloudBlend * uCloudLoaded * cloudFade;");
-    expect(SKY_FRAGMENT_GLSL).toContain("if (cloudFade > 0.0) {");
+    expect(CLOUD_GLSL).toContain("vec4 weight = uCloudBlend * uCloudLoaded * cloudFade;");
+    expect(SKY_FRAGMENT_GLSL).toContain("if (weight.x + weight.y + weight.z + weight.w > 0.0) {");
   });
 
   it("keeps dusk wisps low, so the starfield overhead stays crisp", () => {
@@ -269,59 +278,96 @@ describe("photographic cloud panoramas", () => {
     expect(weights.w).toBeGreaterThan(0.5);
   });
 
-  it("asks for one re-bake when a panorama arrives late, and none when it is cached", async () => {
-    const requests: { readonly texture: Texture; readonly arrive: () => void }[] = [];
-    vi.spyOn(TextureLoader.prototype, "load").mockImplementation((_url, onLoad) => {
+  it("shows each panorama as it arrives, upright and seamless around the horizon", async () => {
+    const requests = new Map<string, () => Texture>();
+    vi.spyOn(TextureLoader.prototype, "load").mockImplementation((url, onLoad) => {
       const texture = new Texture<HTMLImageElement>();
-      requests.push({ texture, arrive: () => onLoad?.(texture) });
+      requests.set(url, () => {
+        onLoad?.(texture);
+        return texture;
+      });
       return texture;
     });
-
-    /** Like `<Environment frames={1}>`: captures the dome as it stands when it is committed. */
-    const baked: Vector4[] = [];
-    function Bake({ children }: { readonly children?: ReactNode }) {
-      const scene = useThree((state) => state.scene);
-      useLayoutEffect(() => {
-        const dome = scene.getObjectByProperty("isMesh", true) as Mesh<
-          SphereGeometry,
-          ShaderMaterial
-        >;
-        baked.push(dome.material.uniforms.uCloudLoaded!.value.clone());
-      }, [scene]);
-      return children;
-    }
-    function BakedSky({ weather }: { readonly weather: WeatherPresetId }) {
-      const [bakeCount, setBakeCount] = useState(0);
-      // Capped, so that an endless re-bake loop fails the assertions below instead of hanging.
-      const onCloudTextureReady = useCallback(() => setBakeCount((n) => Math.min(n + 1, 3)), []);
-      return createElement(
-        Bake,
-        { key: `${weather}-${bakeCount}` },
-        createElement(SkyDome, { staticPreset: weather, onCloudTextureReady }),
-      );
-    }
-
     const headless = await createHeadlessR3fRoot({ Mesh, SphereGeometry });
-
-    await headless.render(createElement(BakedSky, { weather: "dusk" }));
-    expect(baked).toEqual([new Vector4(0, 0, 0, 0)]);
-    await act(async () => requests[0]!.arrive());
-    expect(baked.slice(1)).toEqual([new Vector4(0, 0, 0, 1)]);
-    expect(requests[0]!.texture).toMatchObject({
-      colorSpace: SRGBColorSpace,
-      wrapS: RepeatWrapping,
-      wrapT: ClampToEdgeWrapping,
-      anisotropy: 4,
-      flipY: true,
-    });
-
-    await headless.render(createElement(BakedSky, { weather: "midday" }));
-    await act(async () => requests[1]!.arrive());
-    baked.length = 0;
-    await headless.render(createElement(BakedSky, { weather: "dusk" }));
-    expect(baked).toEqual([new Vector4(0, 0, 0, 1)]);
-    expect(requests).toHaveLength(2);
+    await headless.render(createElement(SkyDome));
+    expect(skyClouds.uCloudLoaded.value).toEqual(new Vector4(0, 0, 0, 0));
+    for (const [index, preset] of CLOUD_ORDER.entries()) {
+      let texture!: Texture;
+      await act(async () => {
+        texture = requests.get(SKY_CLOUD_TEXTURE_URLS[preset])!();
+      });
+      expect(skyClouds.uCloudLoaded.value.getComponent(index), preset).toBe(1);
+      expect(skyClouds.uCloudMaps.value[index]).toBe(texture);
+      expect(texture).toMatchObject({
+        colorSpace: SRGBColorSpace,
+        wrapS: RepeatWrapping,
+        wrapT: ClampToEdgeWrapping,
+        anisotropy: 4,
+        flipY: true,
+      });
+    }
     await headless.unmount();
+    expect(skyClouds.uCloudLoaded.value).toEqual(new Vector4(0, 0, 0, 0));
+    for (const url of Object.values(SKY_CLOUD_TEXTURE_URLS)) useTexture.clear(url);
+  });
+});
+
+describe("image-based light", () => {
+  function createLibrary() {
+    const live = new Set<object>();
+    let bakeCount = 0;
+    const bake = () => {
+      bakeCount++;
+      const target = { texture: new Texture(), dispose: () => live.delete(target) };
+      live.add(target);
+      return target as unknown as WebGLCubeRenderTarget;
+    };
+    const library = createEnvironmentLibrary({
+      fromScene: bake,
+      fromEquirectangular: bake,
+      dispose() {},
+    });
+    return { library, live, bakes: () => bakeCount };
+  }
+
+  afterEach(() => {
+    skyClouds.uCloudLoaded.value.set(0, 0, 0, 0);
+  });
+
+  it("bakes the current weather at once and the others one at a time while idle", () => {
+    const { library, live, bakes } = createLibrary();
+    library.advance("golden");
+    expect(bakes()).toBe(1);
+    let previous = 1;
+    for (let frame = 0; frame < 200; frame++) {
+      library.advance("golden");
+      expect(bakes() - previous).toBeLessThanOrEqual(1);
+      previous = bakes();
+    }
+    expect(bakes()).toBe(allPresets.length);
+    // Every weather is ready, so switching between them never bakes again.
+    for (const preset of allPresets) library.advance(preset);
+    expect(bakes()).toBe(allPresets.length);
+    library.dispose();
+    expect(live.size).toBe(0);
+  });
+
+  it("bakes again once when a panorama or the golden photograph arrives late", () => {
+    const { library, live, bakes } = createLibrary();
+    expect(library.advance("dusk").complete).toBe(false);
+    skyClouds.uCloudLoaded.value.setComponent(CLOUD_ORDER.indexOf("dusk"), 1);
+    expect(library.advance("dusk").complete).toBe(true);
+    library.advance("dusk");
+    expect(bakes()).toBe(2);
+    expect(live.size).toBe(1);
+
+    expect(library.advance("golden").isPhotograph).toBe(false);
+    library.setPhotograph(new Texture());
+    expect(library.advance("golden").isPhotograph).toBe(true);
+    library.advance("golden");
+    expect(bakes()).toBe(4);
+    library.dispose();
+    expect(live.size).toBe(0);
   });
 });
 

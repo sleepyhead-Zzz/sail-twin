@@ -24,7 +24,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_COURSE_SPEC, type WeatherPresetId } from "@/contracts";
 import { getCoursePreset, getObstacleCollisionPaddingM } from "@/domain";
 import { useAppStore } from "@/store";
-import { NavigationLights } from "../boat/NavigationLights";
+import { NavigationLights, computeNavLightLevel } from "../boat/NavigationLights";
+import { VESSEL_VISUALS } from "../boat/vesselVisuals";
+import { WEATHER_PRESETS, atmosphereUniforms } from "../sky/atmosphere";
 import {
   HARBOR_PBR_TEXTURE_URLS,
   NearshoreHarbor,
@@ -295,6 +297,7 @@ describe("NearshoreHarbor scene", () => {
     const beaconLight = scene
       .getObjectByName("harbor-beacon-post-entrance-port")!
       .getObjectByProperty("isPointLight", true) as PointLight;
+    const lightCount = scene.getObjectsByProperty("isPointLight", true).length;
     const levels: number[] = [];
     const turns: number[] = [];
     for (let frame = 1; frame <= 60; frame++) {
@@ -315,7 +318,10 @@ describe("NearshoreHarbor scene", () => {
     await act(async () => useAppStore.setState({ weatherPreset: "midday" }));
     for (let frame = 1; frame <= 60; frame++) advance(6 + frame / 10);
     expect(beam.visible).toBe(false);
-    expect(scene.getObjectByProperty("isPointLight", true)).toBeUndefined();
+    // Dark, but still there: a light that comes and goes makes every lit material recompile.
+    const resting = scene.getObjectsByProperty("isPointLight", true) as PointLight[];
+    expect(resting).toHaveLength(lightCount);
+    for (const light of resting) expect(light.intensity).toBe(0);
     await mounted.unmount();
   });
 
@@ -412,25 +418,25 @@ describe("NearshoreHarbor scene", () => {
     expect(disposeB).toHaveBeenCalledTimes(1);
   });
 
-  it("allocates zero harbor or navigation-light GPU resources while inactive", async () => {
+  it("allocates zero harbor GPU resources while inactive", async () => {
     const loadSpy = vi
       .spyOn(TextureLoader.prototype, "load")
       .mockImplementation(() => new Texture<HTMLImageElement>());
     const geomDisposeSpy = vi.spyOn(BufferGeometry.prototype, "dispose");
     const matDisposeSpy = vi.spyOn(Material.prototype, "dispose");
 
-    // Open-water course & midday weather: neither NearshoreHarbor nor NavigationLights should allocate GPU assets.
+    // On an open-water course, NearshoreHarbor should allocate no GPU assets.
     useAppStore.setState({
       activeCourse: getCoursePreset("windward-leeward"),
       mode: "simulation",
       weatherPreset: "midday",
     });
-    const mounted = await mountHeadlessR3f(
-      createElement("group", null, createElement(NearshoreHarbor), createElement(NavigationLights)),
-      { Group, Mesh, PointLight },
-    );
+    const mounted = await mountHeadlessR3f(createElement(NearshoreHarbor), {
+      Group,
+      Mesh,
+      PointLight,
+    });
     expect(mounted.scene.getObjectByName("NearshoreHarborRoot")).toBeUndefined();
-    expect(mounted.scene.getObjectByName("NavigationLightsRoot")).toBeUndefined();
     expect(loadSpy).not.toHaveBeenCalled();
 
     // Unmounting while inactive should have zero materials/geometries to dispose.
@@ -439,5 +445,45 @@ describe("NearshoreHarbor scene", () => {
     await mounted.unmount();
     expect(geomDisposeSpy).not.toHaveBeenCalled();
     expect(matDisposeSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("NavigationLights", () => {
+  afterEach(() => {
+    atmosphereUniforms.uniforms.uNightMix.value = 0;
+    atmosphereUniforms.uniforms.uOvercast.value = 0;
+    vi.unstubAllGlobals();
+  });
+
+  it("burns fully at night, partly in a squall and not by day", () => {
+    const levelIn = (id: WeatherPresetId) =>
+      computeNavLightLevel(WEATHER_PRESETS[id].nightMix, WEATHER_PRESETS[id].overcast);
+    expect(levelIn("midday")).toBe(0);
+    expect(levelIn("golden")).toBe(0);
+    expect(levelIn("squall")).toBeGreaterThan(0.2);
+    expect(levelIn("dusk")).toBeCloseTo(1, 1);
+  });
+
+  it("dims its lamps instead of removing them, so no material recompiles at nightfall", async () => {
+    const fittings = VESSEL_VISUALS["racer-11m"].fittings;
+    const mounted = await mountHeadlessR3f(
+      createElement(NavigationLights, { fittings, mastZ: 0 }),
+      {
+        Group,
+        Mesh,
+        PointLight,
+      },
+    );
+    const lights = mounted.scene.getObjectsByProperty("isPointLight", true) as PointLight[];
+    expect(lights.length).toBeGreaterThan(0);
+    atmosphereUniforms.uniforms.uNightMix.value = 0;
+    atmosphereUniforms.uniforms.uOvercast.value = 0;
+    await mounted.advance(0.1);
+    for (const light of lights) expect(light.intensity).toBe(0);
+    atmosphereUniforms.uniforms.uNightMix.value = 1;
+    await mounted.advance(0.2);
+    for (const light of lights) expect(light.intensity).toBeGreaterThan(0);
+    expect(mounted.scene.getObjectsByProperty("isPointLight", true)).toEqual(lights);
+    await mounted.unmount();
   });
 });

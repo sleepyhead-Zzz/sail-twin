@@ -37,9 +37,13 @@ import {
   computeCockpitRollRad,
   createCinematicDirectorState,
   resetCinematicDirector,
+  resolveHelmSide,
+  resolvePresetView,
   stepCinematicDirector,
   yieldCinematicDirector,
 } from "../camera/BoatCameraRig";
+import { getVesselVisual } from "../boat/vesselVisuals";
+import { VESSEL_PROFILE_IDS } from "@/domain";
 
 describe("camera helpers", () => {
   describe("clampCameraAboveWave", () => {
@@ -75,6 +79,32 @@ describe("camera helpers", () => {
       expect(computeCockpitRollRad(-1.2)).toBeCloseTo(-cap, 10);
       expect(computeCockpitRollRad(Math.PI / 2)).toBeCloseTo(cap, 10);
       expect(computeCockpitRollRad(-Math.PI / 2)).toBeCloseTo(-cap, 10);
+    });
+  });
+
+  describe("per-vessel views", () => {
+    it("seats the helm to windward, away from the boom, and holds it through a tack", () => {
+      expect(resolveHelmSide(0.4, 1)).toBe(-1);
+      expect(resolveHelmSide(-0.4, -1)).toBe(1);
+      expect(resolveHelmSide(0.02, 1)).toBe(1);
+      expect(resolveHelmSide(-0.02, -1)).toBe(-1);
+    });
+
+    it("keeps the cockpit eye inside every hull, and mirrors it from side to side", () => {
+      for (const id of VESSEL_PROFILE_IDS) {
+        const { hull } = getVesselVisual(id);
+        const starboard = resolvePresetView("cockpit", id, 0, 1);
+        const port = resolvePresetView("cockpit", id, 0, -1);
+        const eye = starboard.focus.clone().add(starboard.offset);
+        const portEye = port.focus.clone().add(port.offset);
+        expect(eye.x).toBeGreaterThan(0);
+        expect(eye.x).toBeLessThan(hull.halfBeamM);
+        expect(eye.z).toBeLessThan(hull.transomZM);
+        expect(eye.y).toBeGreaterThan(hull.freeboardM + 0.5);
+        expect(portEye.toArray()).toEqual([-eye.x, eye.y, eye.z]);
+        // The same view object every frame, so the camera rig allocates nothing.
+        expect(resolvePresetView("cockpit", id, 0, 1)).toBe(starboard);
+      }
     });
   });
 

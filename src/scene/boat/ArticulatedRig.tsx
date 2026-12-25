@@ -1,12 +1,15 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useFrame } from "@react-three/fiber";
-import { BoxGeometry, MeshBasicMaterial, Quaternion, type Group, type Mesh } from "three";
-import { BOAT_NODE_NAMES } from "@/contracts";
+import { Quaternion, type Group } from "three";
+import { BOAT_NODE_NAMES, type VesselProfileId } from "@/contracts";
 import { getVesselProfile } from "@/domain";
 import { telemetryChannel, useAppStore } from "@/store";
+import { boatMirror, updateMirrorPose, updateMirrorSail } from "../ocean/boatMirror";
 import { TextureUniform, tileColorTexture } from "../TextureUniform";
 import { useDisposable } from "../useDisposable";
 import { NavigationLights } from "./NavigationLights";
+import { SheetLines } from "./SheetLines";
+import { LEECH_YARNS, LUFF_YARNS, TellTales } from "./TellTales";
 import { MastheadWindex, SternEnsign } from "./VesselDetails";
 import { applyBoatPose } from "./boatPose";
 import { createSailInsigniaTexture } from "./sailCanvasTextures";
@@ -22,44 +25,27 @@ import {
   updateRigSailUniforms,
   type SailUniforms,
 } from "./sailShader";
+import type { RigFittings } from "./vesselVisuals";
 
 interface Props {
+  readonly vesselId: VesselProfileId;
   readonly layout: RigLayout;
+  readonly fittings: RigFittings;
+  /** 1 for models built at true size; the procedural 11 m stand-in is scaled to its class. */
+  readonly scale: number;
   readonly hull: ReactNode;
   readonly rudder: ReactNode;
   readonly spars: ReactNode;
   readonly boom: ReactNode;
 }
 
-const TELLTALE_LEVELS = [0.28, 0.54, 0.78] as const;
-const STERN_ENSIGN_POS: Point = [0.92, 1.24, 5.12];
+const REEF_EASE_SEC = 0.18;
 
 function createSail(plan: SailPlan, uniforms: SailUniforms, battens: boolean) {
   return {
     geometry: createSailGeometry(plan),
     material: createSailMaterial(plan, uniforms, battens),
     customDepthMaterial: createSailDepthMaterial(plan, uniforms),
-  };
-}
-
-function createTellTaleAssets() {
-  // Ribbon extending aft along +Z from its tack attachment point.
-  const geometry = new BoxGeometry(0.012, 0.032, 0.34);
-  geometry.translate(0, 0, 0.17);
-  const portRed = new MeshBasicMaterial({ color: "#f43f5e" });
-  const stbdGreen = new MeshBasicMaterial({ color: "#10b981" });
-  const leechYarn = new MeshBasicMaterial({ color: "#fb923c" });
-  return {
-    geometry,
-    portRed,
-    stbdGreen,
-    leechYarn,
-    dispose() {
-      geometry.dispose();
-      portRed.dispose();
-      stbdGreen.dispose();
-      leechYarn.dispose();
-    },
   };
 }
 
@@ -87,34 +73,22 @@ function createMotion() {
     sails: createIndependentRigSailMotion(),
     lastTimeSec: Number.NEGATIVE_INFINITY,
     undoPivot: new Quaternion(),
-    visualScale: 1,
     reefScaleY: 1,
   };
 }
 
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-function computeLeechPoint(plan: SailPlan, v: number): readonly [number, number, number] {
-  const y = lerp(plan.clew[1], plan.head[1], v);
-  const z =
-    lerp(plan.clew[2], plan.head[2] + plan.headChordM, v) + plan.roachM * Math.sin(Math.PI * v);
-  return [0, y, z];
-}
-
-function computeLuffTellTalePoint(plan: SailPlan, v: number): readonly [number, number, number] {
-  const luffY = lerp(plan.tack[1], plan.head[1], v);
-  const luffZ = lerp(plan.tack[2], plan.head[2], v);
-  const leechY = lerp(plan.clew[1], plan.head[1], v);
-  const leechZ = lerp(plan.clew[2], plan.head[2] + plan.headChordM, v);
-  return [0, lerp(luffY, leechY, 0.24), lerp(luffZ, leechZ, 0.24)];
-}
-
-/** The boat's moving hierarchy, flying independent shader-driven sails, reefing, tell-tales, windex, ensign, and nav lights. */
-export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
-  const vesselProfileId = useAppStore((state) => state.vesselProfileId);
-  const sailStyle = getVesselSailStyle(vesselProfileId);
+/** The boat's moving hierarchy: shader-driven sails, reefing, sheets, tell-tales, windex, ensign and lights. */
+export function ArticulatedRig({
+  vesselId,
+  layout,
+  fittings,
+  scale,
+  hull,
+  rudder,
+  spars,
+  boom,
+}: Props) {
+  const sailStyle = getVesselSailStyle(vesselId);
 
   const boatRootRef = useRef<Group>(null);
   const rudderPivotRef = useRef<Group>(null);
@@ -122,23 +96,18 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
   const mainSailGroupRef = useRef<Group>(null);
   const forestayPivotRef = useRef<Group>(null);
   const jibPivotAlignRef = useRef<Group>(null);
-  const mainTellTaleRefs = useRef<(Mesh | null)[]>([null, null, null]);
-  const jibTellTaleRefs = useRef<(Mesh | null)[]>([null, null, null, null, null, null]);
   const motionRef = useRef<ReturnType<typeof createMotion> | null>(null);
   const sails = useDisposable(() => createSails(layout), [layout]);
-  const tellTales = useDisposable(createTellTaleAssets);
-  const insigniaTexture = useDisposable(
-    () => createSailInsigniaTexture(vesselProfileId),
-    [vesselProfileId],
-  );
+  const insigniaTexture = useDisposable(() => createSailInsigniaTexture(vesselId), [vesselId]);
 
   useEffect(() => {
-    applyVesselSailStyle(vesselProfileId, true, sails.mainUniforms);
-    applyVesselSailStyle(vesselProfileId, false, sails.jibUniforms);
+    boatMirror.setVessel(vesselId);
+    applyVesselSailStyle(vesselId, true, sails.mainUniforms);
+    applyVesselSailStyle(vesselId, false, sails.jibUniforms);
     sails.bindInsignia(insigniaTexture);
-  }, [vesselProfileId, sails, insigniaTexture]);
+  }, [vesselId, sails, insigniaTexture]);
 
-  const windexPos: Point = [0, layout.boomPivot[1] + layout.mainSail.head[1] + 0.35, 0.06];
+  const windexPos: Point = [0, fittings.mastheadY - layout.mastGroup[1], 0.16];
 
   useFrame((_, delta) => {
     const boatRoot = boatRootRef.current;
@@ -149,17 +118,11 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
     if (!boatRoot || !rudderPivot || !boomPivot || !forestayPivot || !jibAligned) return;
 
     const frame = telemetryChannel.getLiveFrame();
-    const { vesselProfileId: liveVesselId, reefLevel } = useAppStore.getState();
-    const vessel = getVesselProfile(liveVesselId);
+    const { reefLevel } = useAppStore.getState();
     const motion = (motionRef.current ??= createMotion());
 
     applyBoatPose(boatRoot, frame);
-    // Smoothly scale the 3D vessel to match the active 7m / 11m / 13m profile.
-    const smoothDt = Math.min(Math.max(delta, 0), 0.1);
-    const scaleBlend = smoothDt > 0 ? 1 - Math.exp(-smoothDt / 0.18) : 1;
-    motion.visualScale += (vessel.visualScale - motion.visualScale) * scaleBlend;
-    boatRoot.scale.setScalar(motion.visualScale);
-
+    updateMirrorPose(boatRoot);
     rudderPivot.rotation.y = frame.rudderAngleRad;
     boomPivot.rotation.y = frame.mainSailAngleRad;
     forestayPivot.rotation.y = frame.jibSailAngleRad;
@@ -174,7 +137,7 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
     motion.lastTimeSec = frame.timestampSec;
     updateRigSailUniforms(
       frame,
-      vessel.noGoRad,
+      getVesselProfile(vesselId).noGoRad,
       motion.sails,
       sails.mainUniforms,
       sails.jibUniforms,
@@ -183,7 +146,9 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
 
     // Visually reef the mainsail cleanly down toward the boom tack.
     const targetReefScale = getReefHoistScale(reefLevel);
-    motion.reefScaleY += (targetReefScale - motion.reefScaleY) * scaleBlend;
+    motion.reefScaleY +=
+      (targetReefScale - motion.reefScaleY) *
+      (1 - Math.exp(-Math.min(Math.max(delta, 0), 0.1) / REEF_EASE_SEC));
     const mainGroup = mainSailGroupRef.current;
     if (mainGroup) {
       const tackY = layout.mainSail.tack[1];
@@ -191,41 +156,22 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
       mainGroup.position.set(0, tackY * (1 - motion.reefScaleY), 0);
     }
 
-    // Animate main leech & jib luff tell-tales (stream clean when filled, flutter wildly when luffing).
-    const t = frame.timestampSec;
-    const mainLuff = motion.sails.main.luffIntensity;
-    const mainCamber = motion.sails.main.camberSigned;
-    for (let i = 0; i < TELLTALE_LEVELS.length; i++) {
-      const yarn = mainTellTaleRefs.current[i];
-      if (!yarn) continue;
-      const flutter = mainLuff * Math.sin(t * (14 + i * 3.1) + i * 1.9);
-      yarn.rotation.y = mainCamber * 0.25 + flutter * 0.85;
-      yarn.rotation.x = Math.abs(flutter) * 0.45 - (1 - mainLuff) * 0.04;
-    }
-
-    const jibLuff = motion.sails.jib.luffIntensity;
-    const jibCamber = motion.sails.jib.camberSigned;
-    for (let i = 0; i < TELLTALE_LEVELS.length; i++) {
-      const portYarn = jibTellTaleRefs.current[i * 2];
-      const stbdYarn = jibTellTaleRefs.current[i * 2 + 1];
-      const wave = Math.sin(t * (16 + i * 2.7) + i * 2.3);
-      const leeFlutter = jibLuff * wave;
-      if (portYarn) {
-        portYarn.rotation.y = jibCamber * 0.18 - leeFlutter * 0.9;
-        portYarn.rotation.x = jibLuff * Math.abs(wave) * 0.55;
-      }
-      if (stbdYarn) {
-        stbdYarn.rotation.y = jibCamber * 0.18 + leeFlutter * 0.9;
-        stbdYarn.rotation.x = jibLuff * Math.abs(wave) * 0.55;
-      }
-    }
+    if (mainGroup) updateMirrorSail(0, layout.mainSail, mainGroup, boatRoot);
+    updateMirrorSail(1, layout.jibSail, jibAligned, boatRoot);
   });
 
   return (
-    <group ref={boatRootRef} name={BOAT_NODE_NAMES.BoatRoot}>
+    <group ref={boatRootRef} name={BOAT_NODE_NAMES.BoatRoot} scale={scale}>
       <group name={BOAT_NODE_NAMES.HullSlot}>{hull}</group>
-      <SternEnsign position={STERN_ENSIGN_POS} />
-      <NavigationLights />
+      <SternEnsign position={fittings.ensign} scale={fittings.ensignScale} />
+      <NavigationLights fittings={fittings} mastZ={layout.mastGroup[2]} />
+      <SheetLines
+        layout={layout}
+        fittings={fittings}
+        boatRoot={boatRootRef}
+        boomPivot={boomPivotRef}
+        jib={jibPivotAlignRef}
+      />
       <group
         ref={rudderPivotRef}
         name={BOAT_NODE_NAMES.RudderPivot}
@@ -240,20 +186,7 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
           {boom}
           <group ref={mainSailGroupRef}>
             <mesh {...sails.main} name={BOAT_NODE_NAMES.MainSailMesh} castShadow receiveShadow />
-            {TELLTALE_LEVELS.map((v, idx) => {
-              const pt = computeLeechPoint(layout.mainSail, v);
-              return (
-                <mesh
-                  key={idx}
-                  ref={(el) => {
-                    mainTellTaleRefs.current[idx] = el;
-                  }}
-                  position={[pt[0], pt[1], pt[2]]}
-                  geometry={tellTales.geometry}
-                  material={tellTales.leechYarn}
-                />
-              );
-            })}
+            <TellTales plan={layout.mainSail} yarns={LEECH_YARNS} uniforms={sails.mainUniforms} />
           </group>
         </group>
         <group
@@ -263,29 +196,7 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
         >
           <group ref={jibPivotAlignRef}>
             <mesh {...sails.jib} name={BOAT_NODE_NAMES.JibSailMesh} castShadow receiveShadow />
-            {TELLTALE_LEVELS.map((v, idx) => {
-              const pt = computeLuffTellTalePoint(layout.jibSail, v);
-              return (
-                <group key={idx} position={[pt[0], pt[1], pt[2]]}>
-                  <mesh
-                    ref={(el) => {
-                      jibTellTaleRefs.current[idx * 2] = el;
-                    }}
-                    position={[-0.035, 0, 0]}
-                    geometry={tellTales.geometry}
-                    material={tellTales.portRed}
-                  />
-                  <mesh
-                    ref={(el) => {
-                      jibTellTaleRefs.current[idx * 2 + 1] = el;
-                    }}
-                    position={[0.035, 0, 0]}
-                    geometry={tellTales.geometry}
-                    material={tellTales.stbdGreen}
-                  />
-                </group>
-              );
-            })}
+            <TellTales plan={layout.jibSail} yarns={LUFF_YARNS} uniforms={sails.jibUniforms} />
           </group>
         </group>
       </group>

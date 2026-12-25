@@ -31,7 +31,7 @@ vi.mock("@react-three/drei", async (importOriginal) => {
     ...actual,
     useGLTF: () => {
       if (gltfMockMode === "throw") {
-        throw new Error("simulated missing sailboat.glb");
+        throw new Error("simulated missing vessel .glb");
       }
       return {
         nodes: {
@@ -91,7 +91,7 @@ describe("Scene readiness reporting (GLB happy path, SailboatRig fallback, and S
 
     expect(useAppStore.getState().sceneReady).toBe(true);
     // Confirms GlbSailboatModel (not ProceduralSailboatModel fallback) mounted inside Suspense
-    expect(container.querySelector('[name="GlbStandingRigging"]')).not.toBeNull();
+    expect(container.querySelector('[name="GlbHull"]')).not.toBeNull();
     expect(container.querySelector(`[name="${BOAT_NODE_NAMES.DeckAndFittings}"]`)).toBeNull();
     errorSpy.mockRestore();
   });
@@ -107,7 +107,7 @@ describe("Scene readiness reporting (GLB happy path, SailboatRig fallback, and S
       expect(useAppStore.getState().sceneReady).toBe(true);
       expect(container.querySelector(`[name="${BOAT_NODE_NAMES.DeckAndFittings}"]`)).not.toBeNull();
     });
-    expect(container.querySelector('[name="GlbStandingRigging"]')).toBeNull();
+    expect(container.querySelector('[name="GlbHull"]')).toBeNull();
     errorSpy.mockRestore();
   });
 

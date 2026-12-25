@@ -1,8 +1,8 @@
 import { Color, Vector3 } from "three";
 import { DEG_TO_RAD, type WeatherPresetId } from "@/contracts";
 
-const SUN_ELEVATION_RAD = 20 * DEG_TO_RAD;
-const SUN_BEARING_RAD = 112 * DEG_TO_RAD;
+const SUN_ELEVATION_RAD = 10.5 * DEG_TO_RAD;
+const SUN_BEARING_RAD = 268 * DEG_TO_RAD;
 /** Where the sun sits in ocean_golden.hdr, measured from its brightest texel. */
 const HDRI_SUN_BEARING_RAD = 130.6 * DEG_TO_RAD;
 
@@ -26,9 +26,9 @@ export const SUN_DIRECTION = new Vector3(
 /** Turns the HDRI about vertical so its glow lines up with the directional sun. */
 export const HDRI_YAW_RAD = HDRI_SUN_BEARING_RAD - SUN_BEARING_RAD;
 
-export const HORIZON_COLOR = new Color("#e9be8d");
-export const ZENITH_COLOR = new Color("#1d4b82");
-export const SUN_COLOR = new Color("#ffd89e");
+export const HORIZON_COLOR = new Color("#eeae72");
+export const ZENITH_COLOR = new Color("#1f4f8f");
+export const SUN_COLOR = new Color("#ffcd8a");
 export const SEA_COLOR = new Color("#052238");
 export const SUN_INTENSITY = 3.6;
 export const ENVIRONMENT_INTENSITY = 0.85;
@@ -87,8 +87,8 @@ export const WEATHER_PRESETS: Readonly<Record<WeatherPresetId, WeatherAtmosphere
   },
   golden: {
     id: "golden",
-    sunElevationDeg: 20,
-    sunBearingDeg: 112,
+    sunElevationDeg: 10.5,
+    sunBearingDeg: 268,
     sunDirection: SUN_DIRECTION.clone(),
     horizonColor: HORIZON_COLOR.clone(),
     zenithColor: ZENITH_COLOR.clone(),
@@ -120,7 +120,7 @@ export const WEATHER_PRESETS: Readonly<Record<WeatherPresetId, WeatherAtmosphere
     hemiGroundColor: new Color("#162833"),
     hemiIntensity: 0.42,
     sunIntensity: 1.15,
-    environmentIntensity: 0.5,
+    environmentIntensity: 0.62,
     fogDensity: 0.0052,
     overcast: 0.85,
     nightMix: 0.14,
@@ -142,7 +142,7 @@ export const WEATHER_PRESETS: Readonly<Record<WeatherPresetId, WeatherAtmosphere
     hemiGroundColor: new Color("#091624"),
     hemiIntensity: 0.16,
     sunIntensity: 0.72,
-    environmentIntensity: 0.22,
+    environmentIntensity: 0.4,
     fogDensity: 0.0031,
     overcast: 0.12,
     nightMix: 0.92,
@@ -182,6 +182,7 @@ export function createAtmosphereUniforms(initial: WeatherPresetId = "golden") {
     uOvercast: { value: spec.overcast },
     uNightMix: { value: spec.nightMix },
     uSunDiscIntensity: { value: spec.sunDiscIntensity },
+    uRain: { value: spec.rainIntensity },
   };
 
   function snap(preset: WeatherPresetId): void {
@@ -197,6 +198,7 @@ export function createAtmosphereUniforms(initial: WeatherPresetId = "golden") {
     uniforms.uOvercast.value = target.overcast;
     uniforms.uNightMix.value = target.nightMix;
     uniforms.uSunDiscIntensity.value = target.sunDiscIntensity;
+    uniforms.uRain.value = target.rainIntensity;
   }
 
   /** Smoothly blends atmosphere uniforms in place (zero allocations per frame). */
@@ -219,6 +221,7 @@ export function createAtmosphereUniforms(initial: WeatherPresetId = "golden") {
     uniforms.uNightMix.value += (target.nightMix - uniforms.uNightMix.value) * blend;
     uniforms.uSunDiscIntensity.value +=
       (target.sunDiscIntensity - uniforms.uSunDiscIntensity.value) * blend;
+    uniforms.uRain.value += (target.rainIntensity - uniforms.uRain.value) * blend;
   }
 
   return { uniforms, snap, update };
@@ -246,30 +249,45 @@ uniform float uSunDiscIntensity;
 #define SUN_DIR uSunDir
 #define SUN_TINT uSunColor
 
+/** Where the sun went down, for the last light on the dusk horizon. */
+const vec2 SUNSET_XZ = vec2(${SUN_DIRECTION.x.toFixed(6)}, ${SUN_DIRECTION.z.toFixed(6)}) / ${Math.hypot(SUN_DIRECTION.x, SUN_DIRECTION.z).toFixed(6)};
+
 vec3 skyRadiance(vec3 dir) {
   float height = max(dir.y, 0.0);
   float towardSun = max(dot(dir, SUN_DIR), 0.0);
+  float level = max(length(dir.xz), 0.001);
   vec2 sunHoriz = normalize(SUN_DIR.xz + vec2(1e-5, 0.0));
   // Amber gathers under the sun and thins to a cool haze on the far side of the sky.
-  float azimuth = dot(dir.xz, sunHoriz) / max(length(dir.xz), 0.001);
+  float azimuth = dot(dir.xz, sunHoriz) / level;
   // Rounding can push azimuth past -1, and pow() of a negative base is NaN on many GPUs.
   float warmth = 0.45 + 0.55 * pow(max(0.5 + 0.5 * azimuth, 0.0), 1.2);
-  vec3 coolSide = mix(vec3(0.52, 0.55, 0.60), uHorizonColor * 0.9, max(uOvercast, uNightMix));
-  vec3 warmSide = uHorizonColor * mix(1.3, 1.0, max(uOvercast, uNightMix));
+  float gloom = max(uOvercast, uNightMix);
+  // 1 while a clear sun stands near the horizon, 0 by midday.
+  float lowSun = (1.0 - smoothstep(0.20, 0.62, SUN_DIR.y)) * (1.0 - gloom);
+
+  vec3 coolSide = mix(mix(vec3(0.50, 0.62, 0.74), vec3(0.56, 0.50, 0.58), lowSun), uHorizonColor * 0.9, gloom);
+  vec3 warmSide = uHorizonColor * mix(1.16, 1.0, gloom);
   vec3 horizon = mix(coolSide, warmSide, warmth);
-  vec3 midBand = mix(vec3(0.60, 0.65, 0.68), mix(uHorizonColor, uZenithColor, 0.45), max(uOvercast, uNightMix));
-  vec3 sky = mix(horizon, midBand, 1.0 - exp(-5.0 * height));
-  sky = mix(sky, uZenithColor * mix(1.15, 0.95, uOvercast), 1.0 - exp(-2.9 * height));
+  vec3 midBand = mix(mix(vec3(0.30, 0.50, 0.74), vec3(0.42, 0.47, 0.60), lowSun), mix(uHorizonColor, uZenithColor, 0.45), gloom);
+  vec3 sky = mix(horizon, midBand, 1.0 - exp(-mix(5.0, 3.6, lowSun) * height));
+  sky = mix(sky, uZenithColor * mix(1.15, 0.95, uOvercast), 1.0 - exp(-2.7 * height));
+
+  // The band of deep orange that a low sun lays along the water.
+  sky += vec3(0.62, 0.20, 0.03) * lowSun * exp(-8.0 * height) * pow(max(0.5 + 0.5 * azimuth, 0.0), 5.0);
+  // At dusk the same quarter still holds an ember, under a green-blue veil.
+  float ember = uNightMix * uNightMix * (1.0 - uOvercast) * pow(max(0.5 + 0.5 * dot(dir.xz, SUNSET_XZ) / level, 0.0), 3.0);
+  sky += ember * (vec3(0.50, 0.17, 0.055) * exp(-10.5 * height) + vec3(0.045, 0.085, 0.12) * exp(-3.4 * height));
+
   float sunGlowScale = (1.0 - 0.85 * uOvercast) * (1.0 - 0.65 * uNightMix);
-  return sky + SUN_TINT * sunGlowScale * (0.34 * pow(towardSun, 6.0) + 0.6 * pow(towardSun, 120.0));
+  return sky + SUN_TINT * sunGlowScale * (0.30 * pow(towardSun, 8.0) + 0.6 * pow(towardSun, 140.0));
 }
 
 /** Diffuse skylight on a surface, scaled smoothly by active weather environment intensity. */
 vec3 skyIrradiance(vec3 normal) {
+  // Fitted to ocean_golden.hdr: brighter towards the sun's quarter of the sky.
   vec3 goldenFit = vec3(0.634, 0.729, 0.887)
-    + vec3(0.375, 0.296, 0.190) * normal.x
-    + vec3(0.180, 0.231, 0.317) * normal.y
-    + vec3(0.056, 0.047, 0.041) * normal.z;
+    + vec3(0.379, 0.300, 0.194) * dot(normal.xz, normalize(SUN_DIR.xz + vec2(1e-5, 0.0)))
+    + vec3(0.180, 0.231, 0.317) * normal.y;
   vec3 ambientTint = mix(goldenFit, mix(uHorizonColor, uZenithColor, 0.5) * 1.4, max(uOvercast * 0.75, uNightMix * 0.85));
   return uEnvIntensity * ambientTint;
 }

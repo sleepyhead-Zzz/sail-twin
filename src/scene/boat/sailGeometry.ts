@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry, Vector3 } from "three";
 import { BOAT_RIG_DIMENSIONS } from "@/contracts";
+import type { RigCut } from "./vesselVisuals";
 
 export type Point = readonly [x: number, y: number, z: number];
 
@@ -36,6 +37,17 @@ function lerp(a: number, b: number, t: number): number {
 /** Foot and head chords, from which the shader interpolates its camber scale. */
 export function sailChords({ tack, clew, headChordM }: SailPlan): [footM: number, headM: number] {
   return [clew[2] - tack[2], headChordM];
+}
+
+/** The flat cloth at (u, v), before the shader gives it shape. */
+export function sailPoint(plan: SailPlan, u: number, v: number): Point {
+  const { tack, clew, head, headChordM, roachM } = plan;
+  const leechZ = lerp(clew[2], head[2] + headChordM, v) + roachM * Math.sin(Math.PI * v);
+  return [
+    0,
+    lerp(lerp(tack[1], head[1], v), lerp(clew[1], head[1], v), u),
+    lerp(lerp(tack[2], head[2], v), leechZ, u),
+  ];
 }
 
 /** UV is (luff to leech, foot to head). The tangents let the shader rebuild its normals. */
@@ -111,23 +123,27 @@ export const PROCEDURAL_RIG = createProceduralRig();
 
 type Pivots = Pick<RigLayout, "rudderPivot" | "mastGroup" | "boomPivot" | "forestayPivot">;
 
-/** Forestay hoist on the sailboat.glb mast, in MastGroup space (13.791 m above the waterline). */
-export const GLB_FORESTAY_TOP: Point = [0, 12.551, 0.09];
+/** The luff track runs just ahead of the gooseneck axis. */
+const LUFF_Z_M = -0.02;
 
-/** Sails cut to the measured spars of sailboat.glb; the pivots come from the model itself. */
-export function createGlbRig(pivots: Pivots): RigLayout {
+/** Sails cut to the spars of one vessel model; the pivots come from the model itself. */
+export function createGlbRig(pivots: Pivots, cut: RigCut): RigLayout {
+  const [, rootY] = pivots.mastGroup;
   const [, tackY, tackZ] = pivots.forestayPivot;
-  const stay = new Vector3(0, GLB_FORESTAY_TOP[1] - tackY, GLB_FORESTAY_TOP[2] - tackZ);
+  const footY = 0.14;
+  // The foil meets the front of the mast 9 cm abaft its axis at the hounds.
+  const stay = new Vector3(0, cut.forestayTopY - rootY - tackY, 0.09 - tackZ);
+  const [clewUpM, clewAftM] = cut.jibClew;
   return {
     ...pivots,
     forestayAxis: stay.clone().normalize(),
     mainSail: {
-      tack: [0, 0.16, 0.05],
-      clew: [0, 0.16, 4.8],
-      head: [0, 11.91, 0.07],
-      headChordM: 0.2,
-      roachM: 0.34,
+      tack: [0, footY, LUFF_Z_M],
+      clew: [0, footY, cut.boomLengthM - 0.12],
+      head: [0, cut.mastTopY - rootY - pivots.boomPivot[1] - 0.22, LUFF_Z_M],
+      headChordM: cut.mainHeadChordM,
+      roachM: cut.mainRoachM,
     },
-    jibSail: jibPlan(stay, [0, 1.05, 4.05]),
+    jibSail: jibPlan(stay, [0, clewUpM, clewAftM]),
   };
 }

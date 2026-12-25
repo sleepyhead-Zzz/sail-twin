@@ -172,7 +172,7 @@ export function createHarborMaterials() {
       photoSlot(urls.timberRoughness, "roughnessMap", timberDeck),
       photoSlot(urls.concreteAlbedo, "map", concrete, postColumn),
       photoSlot(urls.concreteNormal, "normalMap", concrete, postColumn),
-      { url: TEXTURE_ASSETS.foamNoise, uniform: uFoam, onLoad: tileDataTexture },
+      { url: TEXTURE_ASSETS.seaFoam, uniform: uFoam, onLoad: tileDataTexture },
     ],
   };
 }

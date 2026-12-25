@@ -1,9 +1,9 @@
 import { BOAT_NODE_NAMES } from "@/contracts";
+import { getVesselProfile } from "@/domain";
 import { useAppStore } from "@/store";
 import { useDisposable } from "../useDisposable";
 import { ArticulatedRig } from "./ArticulatedRig";
 import { CockpitHelmWheel } from "./CockpitHelmWheel";
-import { getVesselLivery } from "./glbMaterials";
 import {
   createBoomGeometry,
   createCoachroofGeometry,
@@ -20,6 +20,8 @@ import {
 } from "./procedural";
 import { PROCEDURAL_RIG } from "./sailGeometry";
 import { createTeakTexture } from "./surfaceTextures";
+import { getVesselLivery } from "./vesselLivery";
+import { PROCEDURAL_FITTINGS } from "./vesselVisuals";
 
 function Hull() {
   const hull = useDisposable(createHullGeometry);
@@ -123,15 +125,23 @@ function Boom() {
 
 /** Lazy-loaded lofted procedural sailboat fallback used only when the primary `.glb` fails to load. */
 export default function ProceduralSailboatModel() {
+  const vesselId = useAppStore((state) => state.vesselProfileId);
   return (
     <ArticulatedRig
+      vesselId={vesselId}
       layout={PROCEDURAL_RIG}
+      fittings={PROCEDURAL_FITTINGS}
+      scale={getVesselProfile(vesselId).visualScale}
       hull={
         <>
           <Hull />
           <DeckAndFittings />
           <Keel />
-          <CockpitHelmWheel position={[0, 1.38, 3.35]} />
+          <CockpitHelmWheel
+            wheels={PROCEDURAL_FITTINGS.wheels}
+            radiusM={PROCEDURAL_FITTINGS.wheelRadiusM}
+            withPedestal
+          />
         </>
       }
       rudder={<RudderBlade />}

@@ -45,9 +45,9 @@ void main() {
   float coarse = texture2D(uFoam, vWorld.xz / 4.3 + drift).r;
   float lace = 0.6 * coarse + 0.4 * texture2D(uFoam, vWorld.zx / 1.7 - drift).r;
   // Densest against the structure, with the lace itself fraying the outer edge.
-  float offshore = length(max(vUv, 0.0)) - 0.5 * coarse;
+  float offshore = length(max(vUv, 0.0)) - 0.55 * max(coarse - 0.45, 0.0);
   float collar = 1.0 - smoothstep(0.0, 0.85, offshore);
-  float alpha = collar * (0.25 + 0.6 * smoothstep(0.03, 0.3, lace));
+  float alpha = collar * (0.25 + 0.6 * smoothstep(0.52, 0.8, lace));
   vec3 foam = 0.75 * (skyIrradiance(vec3(0.0, 1.0, 0.0)) + SUN_TINT * 0.25);
   vec3 toEye = cameraPosition - vWorld;
   float d = max(length(toEye), 1e-4);

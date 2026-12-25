@@ -5,9 +5,10 @@ import type { CanonicalTelemetryFrame } from "@/contracts";
 const SEEK_GAP_SEC = 0.6;
 const SEEK_JUMP_M = 6;
 
-const COLUMNS = 9;
+/** Vertices across the wake: enough for the arms to bend over the waves. */
+export const WAKE_COLUMNS = 17;
+const COLUMNS = WAKE_COLUMNS;
 const POINT_SPACING_M = 0.35;
-const TRANSOM_Z_M = 5.1;
 
 function dynamicAttribute(length: number, itemSize: number): BufferAttribute {
   return new BufferAttribute(new Float32Array(length * itemSize), itemSize).setUsage(
@@ -20,7 +21,7 @@ export class WakeRibbon {
   readonly geometry = new BufferGeometry();
   /** World x, unused, world z of the wake centre. */
   private readonly centers: BufferAttribute;
-  /** Starboard x and z, then how fast this row spreads in m/s. */
+  /** Starboard x and z, then the speed over ground in m/s when the row was laid. */
   private readonly sides: BufferAttribute;
   /** Time laid down, then strength in [0, 1]. */
   private readonly births: BufferAttribute;
@@ -60,12 +61,12 @@ export class WakeRibbon {
   }
 
   /** The newest row rides the transom; it is left behind once the boat has moved on a little. */
-  update(frame: CanonicalTelemetryFrame): void {
+  update(frame: CanonicalTelemetryFrame, transomZM: number): void {
     const { headingRad, sogMps, timestampSec } = frame;
     const sin = Math.sin(headingRad);
     const cos = Math.cos(headingRad);
-    const x = frame.x - sin * TRANSOM_Z_M;
-    const z = frame.z + cos * TRANSOM_Z_M;
+    const x = frame.x - sin * transomZM;
+    const z = frame.z + cos * transomZM;
     const elapsed = timestampSec - this.lastTimeSec;
     const jumped = Math.hypot(x - this.headX, z - this.headZ) > SEEK_JUMP_M;
     if (elapsed < 0 || elapsed > SEEK_GAP_SEC || jumped) this.count = 0;
@@ -117,7 +118,7 @@ export class WakeRibbon {
     const strength = 1 - Math.exp(-((sogMps / 3) ** 2));
     for (let i = row * COLUMNS; i < (row + 1) * COLUMNS; i++) {
       this.centers.setXYZ(i, x, 0, z);
-      this.sides.setXYZ(i, cos, sin, 0.22 * sogMps);
+      this.sides.setXYZ(i, cos, sin, sogMps);
       this.births.setXY(i, timeSec, strength);
     }
   }

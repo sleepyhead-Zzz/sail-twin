@@ -38,6 +38,8 @@ export interface VesselSailStyle {
   readonly translucency: number;
   /** Controls how sharply weave luminance gates backlit light (lower lets carbon film glow softly). */
   readonly translucencyGamma: number;
+  /** Light that passes even the darkest thread, so a backlit membrane shows its panels. */
+  readonly filmTransmission: number;
 }
 
 /**
@@ -56,6 +58,7 @@ export const VESSEL_SAIL_STYLES: Readonly<Record<VesselProfileId, VesselSailStyl
     headAccentMix: 0.88,
     translucency: 1.0,
     translucencyGamma: 4.5,
+    filmTransmission: 0,
   },
   "racer-11m": {
     textureUrl: TEXTURE_ASSETS.sailCarbon,
@@ -65,7 +68,8 @@ export const VESSEL_SAIL_STYLES: Readonly<Record<VesselProfileId, VesselSailStyl
     headAccentColor: "#0f172a",
     headAccentMix: 0.35,
     translucency: 0.68,
-    translucencyGamma: 2.1,
+    translucencyGamma: 1.5,
+    filmTransmission: 0.045,
   },
   "cruiser-13m": {
     textureUrl: TEXTURE_ASSETS.sailWeave,
@@ -76,6 +80,7 @@ export const VESSEL_SAIL_STYLES: Readonly<Record<VesselProfileId, VesselSailStyl
     headAccentMix: 0.22,
     translucency: 0.92,
     translucencyGamma: 4.8,
+    filmTransmission: 0,
   },
 };
 
@@ -181,6 +186,7 @@ export function createSailUniforms() {
     uHeadAccentMix: { value: defaultStyle.headAccentMix },
     uTranslucency: { value: defaultStyle.translucency },
     uTranslucencyGamma: { value: defaultStyle.translucencyGamma },
+    uFilmTransmission: { value: defaultStyle.filmTransmission },
     uInsignia: { value: WHITE_TEXEL as Texture },
     uHasInsignia: { value: 0 },
   };
@@ -210,6 +216,7 @@ export function applyVesselSailStyle(
   uniforms.uHeadAccentMix.value = style.headAccentMix;
   uniforms.uTranslucency.value = style.translucency;
   uniforms.uTranslucencyGamma.value = style.translucencyGamma;
+  uniforms.uFilmTransmission.value = style.filmTransmission;
   uniforms.uHasInsignia.value = isMainsail ? 1 : 0;
 }
 
@@ -290,6 +297,7 @@ uniform vec3 uHeadAccentColor;
 uniform float uHeadAccentMix;
 uniform float uTranslucency;
 uniform float uTranslucencyGamma;
+uniform float uFilmTransmission;
 uniform sampler2D uInsignia;
 uniform float uHasInsignia;
 uniform float uBattens;
@@ -358,9 +366,9 @@ void main() {
   vec3 sun = SUN_TINT * (uSunIntensity / 3.14159265) * getShadowMask();
   vec3 front = cloth * max(facing, 0.0);
   // Backlit cloth glows warm; carbon X-ply filaments stay dark while smoky film passes golden rim glow.
-  float weaveTransmission = pow(max(weave.g, 0.001), uTranslucencyGamma);
+  float weaveTransmission = uFilmTransmission + pow(max(weave.g, 0.001), uTranslucencyGamma);
   vec3 through = vec3(1.0, 0.80, 0.55) * uTranslucency * weaveTransmission * (1.0 - opacityBlock)
-    * max(-facing, 0.0) * (0.75 + 0.9 * pow(max(dot(-view, SUN_DIR), 0.0), 4.0));
+    * max(-facing, 0.0) * (0.75 + 1.3 * pow(max(dot(-view, SUN_DIR), 0.0), 5.0));
   // Some skylight always arrives through the cloth from its other side.
   vec3 ambient = cloth * mix(skyIrradiance(normal), skyIrradiance(-normal), 0.3);
 

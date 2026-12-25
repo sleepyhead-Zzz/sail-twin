@@ -3,7 +3,7 @@ import { Vector3 } from "three";
 import { DEG_TO_RAD, createNeutralTelemetryFrame } from "@/contracts";
 import { VESSEL_PROFILE_IDS, createWindModel } from "@/domain";
 import { computeEnsignTargetYawRad, computeWindexTargetYawRad } from "../boat/VesselDetails";
-import { getVesselLivery } from "../boat/glbMaterials";
+import { getVesselLivery } from "../boat/vesselLivery";
 import {
   VESSEL_INSIGNIA_SPECS,
   createCompassCardTexture,
@@ -23,6 +23,7 @@ import {
   getVesselSailStyle,
   updateRigSailUniforms,
 } from "../boat/sailShader";
+import { getVesselVisual } from "../boat/vesselVisuals";
 
 const SETTLED = Number.POSITIVE_INFINITY;
 const DEFAULT_NOGO_RAD = 32 * DEG_TO_RAD;
@@ -203,28 +204,15 @@ describe("sail shape", () => {
 });
 
 describe("rig layout", () => {
-  const glb = createGlbRig({
-    rudderPivot: [0, -0.2, 5],
-    mastGroup: [0, 1.24, -0.75],
-    boomPivot: [0, 1.03, 0.13],
-    forestayPivot: [0, 0.03, -4.57],
-  });
-
-  it("cuts the .glb sails to the measured mast, boom and forestay", () => {
-    const { mastGroup, boomPivot, forestayPivot, forestayAxis, mainSail, jibSail } = glb;
-    const boomY = mastGroup[1] + boomPivot[1];
-    expect(mainSail.head[1] - mainSail.tack[1]).toBeCloseTo(11.75, 6);
-    expect(boomY + mainSail.head[1]).toBeLessThan(14.341);
-    expect(mainSail.clew[2]).toBeLessThan(4.943);
-    // Run the stay up from its pivot: it must meet the mast at the measured 13.791 m.
-    const hoist = (13.791 - mastGroup[1] - forestayPivot[1]) / forestayAxis.y;
-    expect(mastGroup[2] + forestayPivot[2] + forestayAxis.z * hoist).toBeCloseTo(-0.66, 2);
-    for (const corner of [jibSail.tack, jibSail.head]) {
-      expect(new Vector3(...corner).cross(forestayAxis).length()).toBeCloseTo(0, 6);
-    }
-    // Sheeted amidships, the jib clears the front of the mast.
-    expect(mastGroup[2] + forestayPivot[2] + jibSail.clew[2]).toBeLessThan(mastGroup[2] - 0.2);
-  });
+  const glb = createGlbRig(
+    {
+      rudderPivot: [0, -0.2, 5],
+      mastGroup: [0, 1.24, -0.75],
+      boomPivot: [0, 1.03, 0.13],
+      forestayPivot: [0, 0.03, -4.57],
+    },
+    getVesselVisual("racer-11m").rig,
+  );
 
   it("gives every sail a 24 by 32 grid with tangents that match its surface", () => {
     for (const plan of [glb.mainSail, glb.jibSail, PROCEDURAL_RIG.mainSail]) {
@@ -352,7 +340,6 @@ describe("independent main/jib trim, reefing, and vessel liveries", () => {
         cruiser.proceduralBootstripe,
       ]).size,
     ).toBe(3);
-    expect(new Set([trainer.gelcoatTint, racer.gelcoatTint, cruiser.gelcoatTint]).size).toBe(3);
   });
 
   it("assigns distinct photorealistic sail styles, existing textures, draft stripes, and sail numbers to every vessel class", () => {

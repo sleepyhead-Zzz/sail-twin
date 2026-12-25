@@ -1,126 +1,105 @@
-import { Color, MeshStandardMaterial, SphereGeometry } from "three";
-import { BOAT_RIG_DIMENSIONS } from "@/contracts";
-import { useAppStore } from "@/store";
-import { getWeatherAtmosphere } from "../sky/atmosphere";
+import { useRef } from "react";
+import { useFrame } from "@react-three/fiber";
+import { Color, MeshBasicMaterial, SphereGeometry, type BufferGeometry, type Group } from "three";
+import { atmosphereUniforms } from "../sky/atmosphere";
 import { useDisposable } from "../useDisposable";
+import { finishPart, mergeParts } from "./hardware";
+import type { Point } from "./sailGeometry";
+import type { RigFittings } from "./vesselVisuals";
 
-function createNavLightAssets() {
-  const bulbGeom = new SphereGeometry(0.085, 10, 8);
-  const mastBulbGeom = new SphereGeometry(0.1, 10, 8);
-  const portRed = new MeshStandardMaterial({
-    color: new Color("#ff2a2a"),
-    emissive: new Color("#ff2222"),
-    emissiveIntensity: 3.2,
-    roughness: 0.2,
-  });
-  const stbdGreen = new MeshStandardMaterial({
-    color: new Color("#1eff6a"),
-    emissive: new Color("#18f060"),
-    emissiveIntensity: 3.2,
-    roughness: 0.2,
-  });
-  const whiteLight = new MeshStandardMaterial({
-    color: new Color("#fff8e6"),
-    emissive: new Color("#fff3d4"),
-    emissiveIntensity: 3.0,
-    roughness: 0.2,
-  });
-  const cockpitGlow = new MeshStandardMaterial({
-    color: new Color("#ffb866"),
-    emissive: new Color("#ff9f43"),
-    emissiveIntensity: 1.8,
-    roughness: 0.35,
-  });
-  const all = [bulbGeom, mastBulbGeom, portRed, stbdGreen, whiteLight, cockpitGlow];
+const PORT_RED = "#ff2a1f";
+const STARBOARD_GREEN = "#12e07a";
+const WARM_WHITE = "#ffe9c4";
+/** Unlit lenses by day; above the bloom threshold, so lamps bloom at night. */
+const DAY_LEVEL = 0.32;
+const NIGHT_LEVEL = 2.6;
+
+/** Full strength at night, and enough to be seen by through a squall. */
+export function computeNavLightLevel(nightMix: number, overcast: number): number {
+  return Math.min(1, Math.max(0, Math.max(nightMix * 1.08, overcast * 0.6 - 0.1)));
+}
+
+function createLampAssets(
+  { sideLight: [x, y, z], sternLight, mastheadY }: RigFittings,
+  mastZ: number,
+) {
+  const lamp = (radius: number, at: Point, color: string): BufferGeometry =>
+    finishPart(new SphereGeometry(radius, 12, 8).translate(...at), color, "paint");
+  const geometry = mergeParts([
+    lamp(0.042, [-x, y, z], PORT_RED),
+    lamp(0.042, [x, y, z], STARBOARD_GREEN),
+    lamp(0.045, sternLight, WARM_WHITE),
+    lamp(0.055, [0, mastheadY + 0.07, mastZ], WARM_WHITE),
+  ]);
+  const material = new MeshBasicMaterial({ vertexColors: true, color: new Color(1, 1, 1) });
   return {
-    bulbGeom,
-    mastBulbGeom,
-    portRed,
-    stbdGreen,
-    whiteLight,
-    cockpitGlow,
+    geometry,
+    material,
     dispose() {
-      for (const item of all) item.dispose();
+      geometry.dispose();
+      material.dispose();
     },
   };
 }
 
-function NavigationLightsContent({ strength }: { readonly strength: number }) {
-  const assets = useDisposable(createNavLightAssets);
-  const bowZ = BOAT_RIG_DIMENSIONS.bowZ + 0.55;
-  const sternZ = BOAT_RIG_DIMENSIONS.sternZ - 0.2;
-  const mastTopY = BOAT_RIG_DIMENSIONS.mastHeightM + 0.25;
-  const mastZ = BOAT_RIG_DIMENSIONS.mastBaseZ;
-
-  return (
-    <group name="NavigationLightsRoot">
-      {/* Port side light (red, 112.5° port bow sector) */}
-      <mesh position={[-0.42, 1.32, bowZ]} geometry={assets.bulbGeom} material={assets.portRed} />
-      <pointLight
-        position={[-0.55, 1.38, bowZ]}
-        color="#ff3333"
-        intensity={2.6 * strength}
-        distance={9}
-        decay={2}
-      />
-
-      {/* Starboard side light (green, 112.5° starboard bow sector) */}
-      <mesh position={[0.42, 1.32, bowZ]} geometry={assets.bulbGeom} material={assets.stbdGreen} />
-      <pointLight
-        position={[0.55, 1.38, bowZ]}
-        color="#22ff77"
-        intensity={2.6 * strength}
-        distance={9}
-        decay={2}
-      />
-
-      {/* Stern light (white, 135° aft sector) */}
-      <mesh position={[0, 1.28, sternZ]} geometry={assets.bulbGeom} material={assets.whiteLight} />
-      <pointLight
-        position={[0, 1.38, sternZ + 0.15]}
-        color="#fff4d6"
-        intensity={2.2 * strength}
-        distance={10}
-        decay={2}
-      />
-
-      {/* Masthead all-round white anchor / steaming light */}
-      <mesh
-        position={[0, mastTopY, mastZ]}
-        geometry={assets.mastBulbGeom}
-        material={assets.whiteLight}
-      />
-      <pointLight
-        position={[0, mastTopY + 0.15, mastZ]}
-        color="#fff6e0"
-        intensity={3.5 * strength}
-        distance={18}
-        decay={2}
-      />
-
-      {/* Warm amber cockpit binnacle & companionway glow */}
-      <mesh position={[0, 1.22, 1.85]} geometry={assets.bulbGeom} material={assets.cockpitGlow} />
-      <pointLight
-        position={[0, 1.55, 2.35]}
-        color="#ffae5c"
-        intensity={3.0 * strength}
-        distance={8.5}
-        decay={2}
-      />
-    </group>
-  );
+interface Props {
+  readonly fittings: RigFittings;
+  readonly mastZ: number;
 }
 
 /**
- * COLREGs marine navigation lights (Port Red 112.5°, Starboard Green 112.5°, Stern White,
- * Masthead all-round white, and warm cockpit illumination) lit automatically in dusk & squall.
- * Allocates GPU geometries and materials only while active.
+ * COLREGs side, stern and masthead lights with a warm cockpit glow.
+ * The lights stay mounted and only dim: adding or removing one would recompile every lit material.
  */
-export function NavigationLights() {
-  const weather = useAppStore((state) => state.weatherPreset);
-  const spec = getWeatherAtmosphere(weather);
+export function NavigationLights({ fittings, mastZ }: Props) {
+  const lightsRef = useRef<Group>(null);
+  const { geometry, material } = useDisposable(
+    () => createLampAssets(fittings, mastZ),
+    [fittings, mastZ],
+  );
+  const { sideLight, cockpitLight } = fittings;
 
-  if (!spec.navLightsActive) return null;
+  useFrame(() => {
+    const { uNightMix, uOvercast } = atmosphereUniforms.uniforms;
+    const level = computeNavLightLevel(uNightMix.value, uOvercast.value);
+    material.color.setScalar(DAY_LEVEL + (NIGHT_LEVEL - DAY_LEVEL) * level);
+    const lights = lightsRef.current;
+    if (!lights) return;
+    for (let i = 0; i < lights.children.length; i++) {
+      const light = lights.children[i]!;
+      if ("intensity" in light) light.intensity = level * Number(light.userData.peak);
+    }
+  });
 
-  return <NavigationLightsContent strength={spec.navLightStrength} />;
+  return (
+    <group name="NavigationLightsRoot">
+      <mesh geometry={geometry} material={material} />
+      <group ref={lightsRef}>
+        <pointLight
+          position={[-sideLight[0] - 0.25, sideLight[1] + 0.1, sideLight[2] + 0.15]}
+          color={PORT_RED}
+          intensity={0}
+          distance={5}
+          decay={2}
+          userData={{ peak: 0.9 }}
+        />
+        <pointLight
+          position={[sideLight[0] + 0.25, sideLight[1] + 0.1, sideLight[2] + 0.15]}
+          color={STARBOARD_GREEN}
+          intensity={0}
+          distance={5}
+          decay={2}
+          userData={{ peak: 0.9 }}
+        />
+        <pointLight
+          position={[...cockpitLight]}
+          color="#ffae5c"
+          intensity={0}
+          distance={7}
+          decay={2}
+          userData={{ peak: 2.4 }}
+        />
+      </group>
+    </group>
+  );
 }

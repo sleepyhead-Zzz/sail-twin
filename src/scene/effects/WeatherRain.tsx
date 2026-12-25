@@ -1,31 +1,39 @@
 import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
-  CylinderGeometry,
-  Matrix4,
-  MeshBasicMaterial,
-  Quaternion,
+  BufferAttribute,
+  DoubleSide,
+  InstancedBufferAttribute,
+  InstancedBufferGeometry,
+  Mesh,
+  ShaderMaterial,
   Vector3,
-  type InstancedMesh,
 } from "three";
 import type { GraphicsQuality } from "@/contracts";
 import { telemetryChannel, useAppStore } from "@/store";
+import { SKY_GLSL, atmosphereUniforms } from "../sky/atmosphere";
 import { useDisposable } from "../useDisposable";
 
-const BOX_HALF_XZ_M = 20;
-const BOX_HEIGHT_M = 22;
-const RAIN_FALL_SPEED_MPS = 17.5;
-const UP = new Vector3(0, 1, 0);
+/** Rain falls in a box that travels with the camera and wraps at its walls. */
+const BOX_XZ_M = 34;
+const BOX_Y_M = 24;
+const RAIN_FALL_SPEED_MPS = 15;
+const MIN_VISIBLE_RAIN = 0.02;
 
 export function rainCountForQuality(quality: GraphicsQuality): number {
   switch (quality) {
     case "low":
-      return 320;
+      return 900;
     case "medium":
-      return 750;
+      return 2400;
     case "high":
-      return 1400;
+      return 4800;
   }
+}
+
+/** Drops to draw: none in dry weather, so the pass costs nothing yet never has to recompile. */
+export function visibleRainCount(quality: GraphicsQuality, rain: number): number {
+  return rain < MIN_VISIBLE_RAIN ? 0 : Math.round(rainCountForQuality(quality) * Math.min(1, rain));
 }
 
 function deterministicUnit(seed: number): number {
@@ -33,59 +41,75 @@ function deterministicUnit(seed: number): number {
   return x - Math.floor(x);
 }
 
-interface RainSystem {
-  readonly count: number;
-  readonly offsetsX: Float32Array;
-  readonly offsetsY: Float32Array;
-  readonly offsetsZ: Float32Array;
-  readonly speeds: Float32Array;
-  readonly lengths: Float32Array;
-  readonly matrix: Matrix4;
-  readonly pos: Vector3;
-  readonly scale: Vector3;
-  readonly quat: Quaternion;
-  readonly velDir: Vector3;
+const VERTEX = /* glsl */ `
+attribute vec4 aDrop;
+uniform vec3 uShift;
+uniform vec3 uVelocity;
+uniform float uPixelM;
+varying float vAlpha;
+varying float vAcross;
+varying vec3 vWorld;
+void main() {
+  vec3 box = vec3(${BOX_XZ_M.toFixed(1)}, ${BOX_Y_M.toFixed(1)}, ${BOX_XZ_M.toFixed(1)});
+  float pace = 0.85 + 0.3 * aDrop.w;
+  vec3 local = mod(aDrop.xyz * box + uShift * vec3(1.0, pace, 1.0) - cameraPosition, box) - 0.5 * box;
+  vec3 along = normalize(vec3(uVelocity.x, uVelocity.y * pace, uVelocity.z));
+  float dist = length(local);
+  // One exposure's worth of travel.
+  float streakM = 0.45 + 0.35 * aDrop.w;
+  vec3 across = normalize(cross(along, local / max(dist, 0.1)) + vec3(1e-5));
+  float halfWidthM = max(0.0022, 0.75 * uPixelM * dist);
+  vWorld = cameraPosition + local + along * (position.y - 0.5) * streakM + across * position.x * halfWidthM;
+  vAcross = position.x;
+  // Nothing passes right in front of the lens, and the box has no visible walls.
+  float nearFade = smoothstep(1.6, 5.0, dist);
+  float farFade = 1.0 - smoothstep(0.30, 0.5, max(max(abs(local.x), abs(local.z)) / box.x, abs(local.y) / box.y));
+  vAlpha = nearFade * farFade * min(1.0, 0.0060 / halfWidthM + 0.45);
+  gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }
+`;
 
-function createRainSystem(count: number): RainSystem {
-  const offsetsX = new Float32Array(count);
-  const offsetsY = new Float32Array(count);
-  const offsetsZ = new Float32Array(count);
-  const speeds = new Float32Array(count);
-  const lengths = new Float32Array(count);
-  for (let i = 0; i < count; i++) {
-    offsetsX[i] = (deterministicUnit(i * 5 + 1) - 0.5) * BOX_HALF_XZ_M * 2;
-    offsetsY[i] = deterministicUnit(i * 5 + 2) * BOX_HEIGHT_M;
-    offsetsZ[i] = (deterministicUnit(i * 5 + 3) - 0.5) * BOX_HALF_XZ_M * 2;
-    speeds[i] = RAIN_FALL_SPEED_MPS * (0.85 + 0.3 * deterministicUnit(i * 5 + 4));
-    lengths[i] = 0.75 + 0.55 * deterministicUnit(i * 5 + 5);
-  }
-  return {
-    count,
-    offsetsX,
-    offsetsY,
-    offsetsZ,
-    speeds,
-    lengths,
-    matrix: new Matrix4(),
-    pos: new Vector3(),
-    scale: new Vector3(1, 1, 1),
-    quat: new Quaternion(),
-    velDir: new Vector3(),
-  };
+const FRAGMENT = /* glsl */ `
+uniform float uRain;
+varying float vAlpha;
+varying float vAcross;
+varying vec3 vWorld;
+${SKY_GLSL}
+void main() {
+  // A drop bends the bright sky behind and above it towards the eye.
+  vec3 dir = normalize(vWorld - cameraPosition);
+  vec3 light = 1.9 * skyRadiance(normalize(vec3(dir.x, abs(dir.y) + 0.05, dir.z))) + 0.16 * SUN_TINT;
+  gl_FragColor = vec4(light, 0.46 * uRain * vAlpha * (1.0 - vAcross * vAcross));
 }
+`;
 
-function createRainAssets() {
-  const geometry = new CylinderGeometry(0.008, 0.008, 1, 4, 1, true);
-  const material = new MeshBasicMaterial({
-    color: "#c8dae6",
+function createRain(capacity: number) {
+  const geometry = new InstancedBufferGeometry();
+  const quad = new Float32Array([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0]);
+  geometry.setAttribute("position", new BufferAttribute(quad, 3));
+  geometry.setIndex([0, 1, 2, 2, 1, 3]);
+  const drops = Float32Array.from({ length: capacity * 4 }, (_, i) => deterministicUnit(i + 1));
+  geometry.setAttribute("aDrop", new InstancedBufferAttribute(drops, 4));
+  geometry.instanceCount = 0;
+  const material = new ShaderMaterial({
+    uniforms: {
+      ...atmosphereUniforms.uniforms,
+      uShift: { value: new Vector3() },
+      uVelocity: { value: new Vector3(0, -RAIN_FALL_SPEED_MPS, 0) },
+      uPixelM: { value: 0.001 },
+    },
+    vertexShader: VERTEX,
+    fragmentShader: FRAGMENT,
+    side: DoubleSide,
     transparent: true,
-    opacity: 0.34,
     depthWrite: false,
   });
+  const mesh = new Mesh(geometry, material);
+  mesh.name = "WeatherRain";
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 5;
   return {
-    geometry,
-    material,
+    mesh,
     dispose() {
       geometry.dispose();
       material.dispose();
@@ -93,73 +117,42 @@ function createRainAssets() {
   };
 }
 
-function wrapCoord(value: number, span: number): number {
-  const half = span * 0.5;
-  let v = value;
-  while (v > half) v -= span;
-  while (v < -half) v += span;
-  return v;
-}
+type RainMesh = ReturnType<typeof createRain>["mesh"];
 
-function RainField({ count }: { readonly count: number }) {
-  const meshRef = useRef<InstancedMesh>(null);
-  const assets = useDisposable(createRainAssets);
-  const systemRef = useRef<RainSystem | null>(null);
+/** Wind-slanted rain, simulated in the vertex shader. Always mounted; it draws only in a squall. */
+export function WeatherRain() {
+  const meshRef = useRef<RainMesh>(null);
+  const { mesh } = useDisposable(() => createRain(rainCountForQuality("high")));
 
-  useFrame((_, delta) => {
-    const mesh = meshRef.current;
-    if (!mesh) return;
-    let sys = systemRef.current;
-    if (!sys || sys.count !== count) {
-      sys = createRainSystem(count);
-      systemRef.current = sys;
-    }
+  useFrame(({ camera, size, viewport }, delta) => {
+    const rain = meshRef.current;
+    if (!rain) return;
+    const count = visibleRainCount(
+      useAppStore.getState().graphicsQuality,
+      atmosphereUniforms.uniforms.uRain.value,
+    );
+    rain.geometry.instanceCount = count;
+    if (count === 0) return;
 
     const dt = Math.min(Math.max(delta, 0), 0.1);
-    const frame = telemetryChannel.getLiveFrame();
-    // Wind blows downwind along (-sin(dir), cos(dir)) from meteorological coming-from bearing.
-    const windSpeed = Math.max(4, frame.trueWindSpeedMps);
-    const windDriftX = -Math.sin(frame.trueWindDirRad) * windSpeed * 0.55;
-    const windDriftZ = Math.cos(frame.trueWindDirRad) * windSpeed * 0.55;
-
-    sys.velDir.set(windDriftX, -RAIN_FALL_SPEED_MPS, windDriftZ).normalize();
-    sys.quat.setFromUnitVectors(UP, sys.velDir);
-
-    const spanXZ = BOX_HALF_XZ_M * 2;
-    for (let i = 0; i < count; i++) {
-      let ox = sys.offsetsX[i]! + windDriftX * dt;
-      let oy = sys.offsetsY[i]! - sys.speeds[i]! * dt;
-      let oz = sys.offsetsZ[i]! + windDriftZ * dt;
-      if (oy < 0) oy += BOX_HEIGHT_M;
-      ox = wrapCoord(ox, spanXZ);
-      oz = wrapCoord(oz, spanXZ);
-      sys.offsetsX[i] = ox;
-      sys.offsetsY[i] = oy;
-      sys.offsetsZ[i] = oz;
-
-      sys.pos.set(frame.x + ox, frame.y + oy, frame.z + oz);
-      sys.scale.set(1, sys.lengths[i]!, 1);
-      sys.matrix.compose(sys.pos, sys.quat, sys.scale);
-      mesh.setMatrixAt(i, sys.matrix);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
+    const { trueWindSpeedMps, trueWindDirRad } = telemetryChannel.getLiveFrame();
+    // The bearing says where the wind comes from, so drops are carried the opposite way.
+    const drift = 0.5 * Math.max(4, trueWindSpeedMps);
+    const velocity = rain.material.uniforms.uVelocity!.value as Vector3;
+    const shift = rain.material.uniforms.uShift!.value as Vector3;
+    velocity.set(
+      -Math.sin(trueWindDirRad) * drift,
+      -RAIN_FALL_SPEED_MPS,
+      Math.cos(trueWindDirRad) * drift,
+    );
+    shift.addScaledVector(velocity, dt);
+    // Wrapping at whole boxes keeps precision; the vertical pace varies, so it wraps far later.
+    shift.x %= BOX_XZ_M;
+    shift.z %= BOX_XZ_M;
+    if (shift.y < -BOX_Y_M * 400) shift.y = 0;
+    const heightPx = Math.max(1, size.height * viewport.dpr);
+    rain.material.uniforms.uPixelM!.value = 2 / (camera.projectionMatrix.elements[5]! * heightPx);
   });
 
-  return (
-    <instancedMesh
-      ref={meshRef}
-      name="WeatherRainInstanced"
-      args={[assets.geometry, assets.material, count]}
-      frustumCulled={false}
-      renderOrder={5}
-    />
-  );
-}
-
-/** GPU-instanced wind-slanted rain streaks rendered exclusively in `squall` weather. */
-export function WeatherRain() {
-  const weather = useAppStore((state) => state.weatherPreset);
-  const quality = useAppStore((state) => state.graphicsQuality);
-  if (weather !== "squall") return null;
-  return <RainField key={quality} count={rainCountForQuality(quality)} />;
+  return <primitive ref={meshRef} object={mesh} />;
 }

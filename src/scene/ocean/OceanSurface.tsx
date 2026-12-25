@@ -1,12 +1,14 @@
 import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { BufferAttribute, BufferGeometry, ShaderMaterial, Vector4, type Mesh } from "three";
-import { BOAT_RIG_DIMENSIONS, type GraphicsQuality } from "@/contracts";
+import type { GraphicsQuality } from "@/contracts";
 import { telemetryChannel, useAppStore } from "@/store";
 import { TEXTURE_ASSETS } from "../assets";
 import { SKY_GLSL, atmosphereUniforms } from "../sky/atmosphere";
+import { CLOUD_GLSL, cloudCompositeGlsl, skyClouds } from "../sky/clouds";
 import { BLACK_TEXEL, FLAT_NORMAL_TEXEL, TextureUniform } from "../TextureUniform";
 import { useDisposable } from "../useDisposable";
+import { BOAT_MIRROR_GLSL, boatMirror } from "./boatMirror";
 import { OCEAN_HALF_SIZE_M, WAVE_GLSL, oceanWaves, resolveEffectiveSeaState } from "./waveUniforms";
 
 /** Maps graphics quality tier to fragment shader detail octave count (0=low, 1=medium, 2=high). */
@@ -48,17 +50,20 @@ uniform float uTime;
 uniform float uWaveTotalAmplitude;
 uniform float uSeaEnergy;
 uniform float uDetailQuality;
+uniform float uRain;
 uniform vec4 uBoat;
 uniform vec4 uBoatMotion;
 uniform sampler2D uDetailNormals;
 uniform sampler2D uFoam;
 ${WAVE_GLSL}
 ${SKY_GLSL}
+${CLOUD_GLSL}
+${BOAT_MIRROR_GLSL}
 
 const vec3 SHALLOW = vec3(0.012, 0.175, 0.235);
 const vec3 SSS_COLOR = vec3(0.035, 0.42, 0.38);
-const float HALF_LENGTH = ${(BOAT_RIG_DIMENSIONS.loaM / 2).toFixed(3)};
-const float HALF_BEAM = ${(BOAT_RIG_DIMENSIONS.beamM / 2).toFixed(3)};
+#define HALF_LENGTH uHull.x
+#define HALF_BEAM uHull.y
 
 vec2 hash2(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
@@ -89,38 +94,37 @@ vec2 detailSlope(vec2 uv) {
   return -n.xy / max(n.z, 0.2);
 }
 
-/** Contact shade plus directional sun-projected hull & sail shadow across the ocean surface. */
-float boatWaterShadow(vec2 world) {
-  vec2 fwd = vec2(uBoat.z, -uBoat.w);
-  vec2 stbd = vec2(uBoat.w, uBoat.z);
-  vec2 d0 = world - uBoat.xy;
-  float along0 = dot(d0, fwd) / HALF_LENGTH;
-  float across0 = dot(d0, stbd) / HALF_BEAM;
-  float contact = smoothstep(0.65, 1.45, length(vec2(along0, across0)));
+/** Expanding rings where raindrops land. */
+vec2 rainRings(vec2 p, float timeSec) {
+  vec2 cell = floor(p);
+  vec2 seed = hash2(cell);
+  vec2 d = fract(p) - 0.5 - 0.24 * seed;
+  float phase = fract(timeSec * (1.1 + 0.5 * seed.y) + 3.7 * seed.x);
+  float r = length(d);
+  float ring = r - 0.34 * phase;
+  return d / max(r, 0.02) * cos(ring * 62.0) * exp(-ring * ring * 420.0) * (1.0 - phase);
+}
 
-  // Project shadow opposite SUN_DIR.xz, clamped at low elevations so twilight stays bounded.
-  float horiz = max(length(SUN_DIR.xz), 1e-5);
-  float ratio = min(3.6, horiz / max(SUN_DIR.y, 0.22));
-  vec2 shadowStep = -(SUN_DIR.xz / horiz) * ratio;
+/** Sky and clouds as a rough sea mirrors them. */
+vec3 mirroredSky(vec3 dir, float lod) {
+  vec3 color = skyRadiance(dir);
+  vec4 weight = cloudWeights(dir);
+  if (weight.x + weight.y + weight.z + weight.w > 0.0) {
+    vec2 uv = cloudUv(dir);
+    ${cloudCompositeGlsl((map) => `textureLod(${map}, uv, lod)`)}
+    color = color * (1.0 - clouds.a) + clouds.rgb;
+  }
+  return color;
+}
 
-  // Projected hull freeboard shadow (height ~1.1m).
-  vec2 dh = world - (uBoat.xy + shadowStep * 1.1);
-  float alongH = dot(dh, fwd) / (HALF_LENGTH * 1.05);
-  float acrossH = dot(dh, stbd) / (HALF_BEAM * 1.12);
-  float hullCast = smoothstep(0.62, 1.38, length(vec2(alongH, acrossH)));
-
-  // Projected mast & sail plan shadow sampled at lower, mid, and upper rig heights.
-  vec2 ds1 = world - (uBoat.xy + shadowStep * 4.2);
-  vec2 ds2 = world - (uBoat.xy + shadowStep * 8.2);
-  vec2 ds3 = world - (uBoat.xy + shadowStep * 12.2);
-  float sail1 = smoothstep(1.3, 3.6, length(ds1));
-  float sail2 = smoothstep(1.1, 3.3, length(ds2));
-  float sail3 = smoothstep(0.75, 2.7, length(ds3));
-  float rigCast = min(sail1, min(sail2, sail3));
-
-  float castStrength = (1.0 - 0.80 * uOvercast) * (1.0 - 0.72 * uNightMix);
-  float projected = mix(1.0, min(hullCast, mix(0.45, 1.0, rigCast)), castStrength);
-  return min(mix(0.55, 1.0, contact), projected);
+/** Contact shade under the topsides, plus the shadow that the hull and sails cast along the sun. */
+float boatWaterShadow(vec3 world) {
+  vec2 d = world.xz - uBoat.xy;
+  float along = dot(d, vec2(uBoat.z, -uBoat.w)) / HALF_LENGTH;
+  float across = dot(d, vec2(uBoat.w, uBoat.z)) / HALF_BEAM;
+  float contact = smoothstep(0.72, 1.55, length(vec2(along, across)));
+  float strength = (1.0 - 0.80 * uOvercast) * (1.0 - 0.72 * uNightMix);
+  return min(mix(0.5, 1.0, contact), mix(1.0, mix(0.42, 1.0, boatSunlight(world)), strength));
 }
 
 /** Waterline contact foam collar and bow wave shoulder foam right on the displaced surface. */
@@ -155,9 +159,9 @@ float hullWaterlineFoam(vec2 world, float foamCoarse, float foamMid, float foamF
 
   float flowSpeed = max(uBoatMotion.x, 0.6) * 0.45;
   vec2 hullUv = vec2(alongM - uTime * flowSpeed, acrossM);
-  float hullNoise = texture2D(uFoam, hullUv / 2.2).r * 0.55
-    + foamMid * 0.30
-    + foamFine * 0.15;
+  float hullNoise = texture2D(uFoam, hullUv / 3.4).r * 0.62
+    + foamMid * 0.26
+    + foamFine * 0.12;
 
   // Tight waterline contact collar hugging the tapered hull outline.
   float collarWidth = 0.38 + 0.48 * speedFactor + 0.45 * plungeFactor;
@@ -184,7 +188,8 @@ float hullWaterlineFoam(vec2 world, float foamCoarse, float foamMid, float foamF
     * smoothstep(0.1, 0.6, uBoatMotion.x + plungeFactor);
 
   float rawHullFoam = clamp(max(collar, max(shoulder, stemBurst)), 0.0, 1.0);
-  return rawHullFoam * smoothstep(0.22, 0.68, hullNoise + 0.42 * rawHullFoam);
+  // The field is equalised: this paints as much of the water as the foam is strong.
+  return smoothstep(0.98 - rawHullFoam, 1.22 - rawHullFoam, hullNoise);
 }
 
 void main() {
@@ -217,6 +222,10 @@ void main() {
     slope += rippleAmp * 0.040 * exp(-dist * 0.088) * rippleSlope(vWorld.zx * 9.70 - drift.yx * 2.10);
     slope += 0.22 * exp(-dist * 0.035) * detailSlope(vWorld.zx / 4.70 + drift.yx * 0.034);
   }
+  if (uRain > 0.01 && dist < 45.0) {
+    float splash = uRain * (1.0 - smoothstep(12.0, 45.0, dist));
+    slope += splash * 0.42 * (rainRings(vWorld.xz * 2.3, uTime) + rainRings(vWorld.zx * 3.1 + 7.3, uTime * 1.13));
+  }
   vec3 normal = normalize(vec3(-slope.x, 1.0, -slope.y));
 
   float facing = clamp(dot(normal, view), 0.0, 1.0);
@@ -247,21 +256,21 @@ void main() {
   float foamCoarse = texture2D(uFoam, vWorld.xz / 11.0 - drift * 0.045).r;
   float foamMid = texture2D(uFoam, vWorld.zx / 4.2 + drift.yx * 0.065).r;
   float foamFine = texture2D(uFoam, vWorld.xz / 1.45 - drift * 0.09).r;
-  float foamLace = 0.48 * foamCoarse + 0.34 * foamMid + 0.18 * mix(0.5, foamFine, exp(-dist * 0.018));
+  float foamLace = 0.44 * foamCoarse + 0.38 * foamMid + 0.18 * mix(0.5, foamFine, exp(-dist * 0.018));
 
   // Whitecap foam along breaking crests (strictly zero on flat water).
   float energyMask = smoothstep(0.14, 0.35, uSeaEnergy) * wavePresent * fade;
   float crestDrive = fold * 1.85 + crest * (0.28 + 0.42 * uSeaEnergy);
   float breakThreshold = mix(0.92, 0.44, uSeaEnergy);
   float crestMask = smoothstep(breakThreshold, breakThreshold + 0.32, crestDrive + (foamCoarse - 0.5) * 0.26);
-  float whitecap = energyMask * crestMask * smoothstep(0.32, 0.72, foamLace + 0.28 * crestMask);
+  float whitecap = energyMask * crestMask * smoothstep(0.50, 0.74, foamLace + 0.26 * crestMask);
 
   // Subtle wind-aligned foam streaks in fresh and storm seas.
   vec2 streakCoord = vec2(dot(vWorld.xz, waveDir) / 26.0, dot(vWorld.xz, wavePerp) / 3.4);
-  float streakNoise = texture2D(uFoam, streakCoord - vec2(uTime * 0.035, 0.0)).r;
-  float streakBreak = texture2D(uFoam, streakCoord * vec2(2.3, 1.7) + vec2(0.0, uTime * 0.01)).r;
+  float streakNoise = texture2D(uFoam, streakCoord - vec2(uTime * 0.035, 0.0)).g;
+  float streakBreak = texture2D(uFoam, streakCoord * vec2(2.3, 1.7) + vec2(0.0, uTime * 0.01)).g;
   float streakMask = smoothstep(0.55, 0.95, uSeaEnergy) * wavePresent * fade
-    * smoothstep(0.64, 0.88, streakNoise * 0.70 + streakBreak * 0.35) * foamMid;
+    * smoothstep(0.70, 0.95, streakNoise * 0.66 + streakBreak * 0.34) * smoothstep(0.45, 0.85, foamMid);
   float windStreaks = 0.38 * streakMask * exp(-dist * 0.006);
 
   float hullFoam = hullWaterlineFoam(vWorld.xz, foamCoarse, foamMid, foamFine);
@@ -272,8 +281,14 @@ void main() {
   float glintWeather = (1.0 - 0.82 * uOvercast) * mix(1.0, 0.35, uNightMix);
   float glint = (4.0 * pow(highlight, 1000.0) + 0.09 * pow(highlight, 80.0)) * glintWeather * (1.0 - totalFoam);
 
-  vec3 waterColor = mix(body, skyRadiance(reflected), fresnel) + SUN_TINT * glint;
-  waterColor *= mix(0.32, 1.0, boatWaterShadow(vWorld.xz));
+  // Unresolved ripples blur what the water mirrors, more so with distance and in a seaway.
+  vec3 mirrored = mirroredSky(reflected, 2.0 + 2.0 * smoothstep(10.0, 160.0, dist));
+  float sunlit = 1.0;
+  if (distance(vWorld.xz, uMirrorOrigin.xz) < 9.0 * HALF_LENGTH) {
+    mirrored = mirrorBoat(mirrored, vWorld, reflected, 0.03 + 0.03 * uSeaEnergy);
+    sunlit = boatWaterShadow(vWorld);
+  }
+  vec3 waterColor = mix(body * mix(0.38, 1.0, sunlit), mirrored, fresnel) + SUN_TINT * glint * sunlit;
 
   // Sunlit foam stays strictly below the 1.15 bloom threshold so whitecaps never glow.
   float foamSun = max(dot(normal, SUN_DIR), 0.0);
@@ -404,6 +419,8 @@ function createOceanMaterial(): ShaderMaterial {
     uniforms: {
       ...oceanWaves.uniforms,
       ...atmosphereUniforms.uniforms,
+      ...skyClouds,
+      ...boatMirror.uniforms,
       uDetailQuality: { value: 2 },
       // Boat x, z, then the sine and cosine of its heading.
       uBoat: { value: new Vector4(0, 0, 0, 1) },
@@ -451,7 +468,7 @@ export function OceanSurface() {
         url={TEXTURE_ASSETS.waterNormal}
         uniform={material.uniforms.uDetailNormals!}
       />
-      <TextureUniform url={TEXTURE_ASSETS.foamNoise} uniform={material.uniforms.uFoam!} />
+      <TextureUniform url={TEXTURE_ASSETS.seaFoam} uniform={material.uniforms.uFoam!} />
     </>
   );
 }

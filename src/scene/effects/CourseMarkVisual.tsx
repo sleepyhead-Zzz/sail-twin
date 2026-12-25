@@ -6,8 +6,15 @@ import { ErrorBoundary } from "../ErrorBoundary";
 import { resolveMarkModelUrl, type MarkModelUrl } from "./markAssets";
 
 function MarkGlbVisual({ url }: { readonly url: MarkModelUrl }) {
-  const { scene } = useGLTF(url, false, false);
-  const cloned = useMemo(() => scene.clone(), [scene]);
+  const { scene } = useGLTF(url, false, true);
+  const cloned = useMemo(() => {
+    const copy = scene.clone();
+    copy.traverse((node) => {
+      node.castShadow = true;
+      node.receiveShadow = true;
+    });
+    return copy;
+  }, [scene]);
   return <primitive object={cloned} />;
 }
 

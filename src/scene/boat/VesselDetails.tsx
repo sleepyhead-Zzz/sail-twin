@@ -6,18 +6,22 @@ import {
   CylinderGeometry,
   DoubleSide,
   MathUtils,
-  MeshStandardMaterial,
   PlaneGeometry,
   ShaderMaterial,
+  SphereGeometry,
   type Group,
+  type Mesh,
 } from "three";
 import { DEG_TO_RAD } from "@/contracts";
 import { normalizeAnglePi, shortestAngleDelta } from "@/domain";
 import { telemetryChannel } from "@/store";
 import { SKY_GLSL, atmosphereUniforms } from "../sky/atmosphere";
 import { useDisposable } from "../useDisposable";
+import { createHardwareMaterial, finishPart, mergeParts } from "./hardware";
 import type { Point } from "./sailGeometry";
 
+const CARBON = "#1e293b";
+const STEEL = "#d4dce2";
 const WINDEX_DAMP_RATE = 10;
 const ENSIGN_DAMP_RATE = 5.5;
 const ENSIGN_TIME_WRAP_SEC = Math.PI * 2000;
@@ -42,42 +46,38 @@ export function computeEnsignTargetYawRad(apparentWindAngleRad: number): number 
 }
 
 function createWindexAssets() {
-  const wand = new CylinderGeometry(0.008, 0.01, 0.44, 6);
-  wand.translate(0, 0.22, 0);
-  const arm = new BoxGeometry(0.014, 0.014, 0.34);
-  arm.translate(0, 0, 0.04);
-  const arrowHead = new ConeGeometry(0.036, 0.12, 4);
-  arrowHead.rotateX(-Math.PI / 2);
-  arrowHead.translate(0, 0, -0.18);
-  const tailFin = new BoxGeometry(0.01, 0.085, 0.16);
-  tailFin.translate(0, 0.01, 0.22);
-  const refArm = new BoxGeometry(0.01, 0.012, 0.24);
-  refArm.translate(0, 0, 0.12);
-
-  const carbonMat = new MeshStandardMaterial({ color: "#1e293b", roughness: 0.45, metalness: 0.6 });
-  const vaneMat = new MeshStandardMaterial({
-    color: "#f97316",
-    roughness: 0.32,
-    metalness: 0.15,
-  });
-  const refMat = new MeshStandardMaterial({
-    color: "#ef4444",
-    roughness: 0.35,
-    metalness: 0.1,
-  });
-
-  const all = [wand, arm, arrowHead, tailFin, refArm, carbonMat, vaneMat, refMat];
+  const referenceTab = (side: 1 | -1) =>
+    finishPart(
+      new BoxGeometry(0.01, 0.012, 0.24)
+        .translate(0, 0, 0.12)
+        .rotateY(side * REFERENCE_TAB_ANGLE_RAD)
+        .translate(0, 0.34, 0),
+      "#ef4444",
+      "paint",
+    );
+  const stand = mergeParts([
+    finishPart(new CylinderGeometry(0.006, 0.009, 0.44, 8).translate(0, 0.22, 0), CARBON, "carbon"),
+    referenceTab(1),
+    referenceTab(-1),
+  ]);
+  const vane = mergeParts([
+    finishPart(new BoxGeometry(0.012, 0.012, 0.34).translate(0, 0, 0.04), CARBON, "carbon"),
+    finishPart(
+      new ConeGeometry(0.034, 0.12, 8).rotateX(-Math.PI / 2).translate(0, 0, -0.18),
+      "#f97316",
+      "paint",
+    ),
+    finishPart(new BoxGeometry(0.008, 0.085, 0.16).translate(0, 0.01, 0.22), "#f97316", "paint"),
+  ]);
+  const material = createHardwareMaterial();
   return {
-    wand,
-    arm,
-    arrowHead,
-    tailFin,
-    refArm,
-    carbonMat,
-    vaneMat,
-    refMat,
+    stand,
+    vane,
+    material,
     dispose() {
-      for (const item of all) item.dispose();
+      stand.dispose();
+      vane.dispose();
+      material.dispose();
     },
   };
 }
@@ -87,7 +87,7 @@ function createWindexAssets() {
  * Pivots smoothly into the live apparent wind with zero per-frame allocations.
  */
 export function MastheadWindex({ position }: { readonly position: Point }) {
-  const vaneRef = useRef<Group>(null);
+  const vaneRef = useRef<Mesh>(null);
   const yawRef = useRef(0);
   const assets = useDisposable(createWindexAssets);
 
@@ -105,26 +105,13 @@ export function MastheadWindex({ position }: { readonly position: Point }) {
 
   return (
     <group name="MastheadWindex" position={[...position]}>
-      <mesh geometry={assets.wand} material={assets.carbonMat} />
-      {/* Port & starboard ±35° close-hauled reference tabs */}
+      <mesh geometry={assets.stand} material={assets.material} />
       <mesh
-        position={[0, 0.34, 0]}
-        rotation={[0, REFERENCE_TAB_ANGLE_RAD, 0]}
-        geometry={assets.refArm}
-        material={assets.refMat}
+        ref={vaneRef}
+        position={[0, 0.43, 0]}
+        geometry={assets.vane}
+        material={assets.material}
       />
-      <mesh
-        position={[0, 0.34, 0]}
-        rotation={[0, -REFERENCE_TAB_ANGLE_RAD, 0]}
-        geometry={assets.refArm}
-        material={assets.refMat}
-      />
-      {/* Rotating wind arrow vane */}
-      <group ref={vaneRef} position={[0, 0.43, 0]}>
-        <mesh geometry={assets.arm} material={assets.carbonMat} />
-        <mesh geometry={assets.arrowHead} material={assets.vaneMat} />
-        <mesh geometry={assets.tailFin} material={assets.vaneMat} />
-      </group>
     </group>
   );
 }
@@ -191,15 +178,11 @@ void main() {
 `;
 
 function createEnsignAssets() {
-  const staff = new CylinderGeometry(0.011, 0.014, 1.08, 8);
-  staff.translate(0, 0.54, 0);
-  const finial = new ConeGeometry(0.022, 0.05, 8);
-  finial.translate(0, 1.1, 0);
-  const staffMat = new MeshStandardMaterial({
-    color: "#d4dce2",
-    metalness: 0.88,
-    roughness: 0.24,
-  });
+  const staff = mergeParts([
+    finishPart(new CylinderGeometry(0.011, 0.014, 1.08, 10).translate(0, 0.54, 0), STEEL, "steel"),
+    finishPart(new SphereGeometry(0.02, 10, 8).translate(0, 1.09, 0), STEEL, "steel"),
+  ]);
+  const staffMat = createHardwareMaterial();
 
   // Plane lies in x = 0 extending from z = 0 (hoist) to z = +0.62 (fly edge)
   const flag = new PlaneGeometry(0.62, 0.38, 12, 4);
@@ -219,10 +202,9 @@ function createEnsignAssets() {
     side: DoubleSide,
   });
 
-  const all = [staff, finial, staffMat, flag, flagMat];
+  const all = [staff, staffMat, flag, flagMat];
   return {
     staff,
-    finial,
     staffMat,
     flag,
     flagMat,
@@ -241,7 +223,13 @@ function createEnsignAssets() {
  * Animated stern yacht ensign mounted on a raked stainless pushpit staff.
  * Streams downwind with wind-speed-modulated vertex ripple and zero per-frame allocations.
  */
-export function SternEnsign({ position }: { readonly position: Point }) {
+export function SternEnsign({
+  position,
+  scale,
+}: {
+  readonly position: Point;
+  readonly scale: number;
+}) {
   const flagPivotRef = useRef<Group>(null);
   const yawRef = useRef(0);
   const strengthRef = useRef(0.5);
@@ -265,9 +253,8 @@ export function SternEnsign({ position }: { readonly position: Point }) {
   });
 
   return (
-    <group name="SternEnsign" position={[...position]} rotation={[0.26, 0, 0]}>
+    <group name="SternEnsign" position={[...position]} rotation={[0.26, 0, 0]} scale={scale}>
       <mesh geometry={assets.staff} material={assets.staffMat} castShadow />
-      <mesh geometry={assets.finial} material={assets.staffMat} />
       <group ref={flagPivotRef} position={[0, 0.86, 0]} rotation={[-0.26, 0, 0]}>
         <mesh geometry={assets.flag} material={assets.flagMat} />
       </group>

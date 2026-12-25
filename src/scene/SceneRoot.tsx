@@ -1,5 +1,4 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
-import { Environment } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import { Bloom, EffectComposer, FXAA, ToneMapping } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
@@ -9,7 +8,7 @@ import type { GraphicsQuality } from "@/contracts";
 import { useAppStore } from "@/store";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { QualityGovernor } from "./QualityGovernor";
-import { ENV_ASSETS } from "./assets";
+import { ShaderWarmup } from "./ShaderWarmup";
 import { OceanAudio } from "./audio/OceanAudio";
 import { SailboatRig } from "./boat/SailboatRig";
 import { BoatCameraRig } from "./camera/BoatCameraRig";
@@ -30,7 +29,8 @@ import { GamepadHelmBridge } from "./physics/useGamepadHelm";
 import { useKeyboardHelm } from "./physics/useKeyboardHelm";
 import { SkyDome } from "./sky/SkyDome";
 import { SunLight } from "./sky/SunLight";
-import { HDRI_YAW_RAD, getWeatherAtmosphere } from "./sky/atmosphere";
+import { SkyLight } from "./sky/SkyLight";
+import { getWeatherAtmosphere } from "./sky/atmosphere";
 import { DistantCoastline } from "./world/DistantCoastline";
 import { NearshoreHarbor } from "./world/harbor/NearshoreHarbor";
 
@@ -141,39 +141,6 @@ function WebGLContextRecoveryOverlay({ onRetry }: { readonly onRetry: () => void
   );
 }
 
-/** Image-based light from the golden-hour HDRI in golden mode, or from the live procedural sky. */
-function SkyLight() {
-  const weather = useAppStore((state) => state.weatherPreset);
-  const graphicsQuality = useAppStore((state) => state.graphicsQuality);
-  const resolution = graphicsQuality === "low" ? 128 : 256;
-  // The sky is baked once per mount, so a cloud photograph that arrives later needs a fresh one.
-  const [lateCloudCount, setLateCloudCount] = useState(0);
-  const handleCloudTextureReady = useCallback(() => setLateCloudCount((n) => n + 1), []);
-  const spec = getWeatherAtmosphere(weather);
-  const proceduralSky = (
-    <Environment
-      key={`${weather}-${resolution}-${lateCloudCount}`}
-      frames={1}
-      resolution={resolution}
-      environmentIntensity={spec.environmentIntensity}
-    >
-      <SkyDome staticPreset={weather} onCloudTextureReady={handleCloudTextureReady} />
-    </Environment>
-  );
-  if (weather !== "golden") return proceduralSky;
-  return (
-    <ErrorBoundary fallback={proceduralSky}>
-      <Suspense fallback={proceduralSky}>
-        <Environment
-          files={ENV_ASSETS.oceanGoldenHdr}
-          environmentIntensity={spec.environmentIntensity}
-          environmentRotation={[0, HDRI_YAW_RAD, 0]}
-        />
-      </Suspense>
-    </ErrorBoundary>
-  );
-}
-
 const LazyGhostSailboat = lazy(() =>
   import("./boat/GhostSailboat").then((mod) => ({ default: mod.GhostSailboat })),
 );
@@ -224,7 +191,7 @@ export function SceneRoot() {
         <div className="fixed inset-0 z-0 touch-none">
           <Canvas
             key={recoveryKey}
-            shadows
+            shadows="percentage"
             dpr={scaleDpr(qualityProfile.dpr, renderScale, window.devicePixelRatio)}
             gl={{ antialias: false, toneMapping: NoToneMapping }}
             camera={{ fov: 45, near: 0.2, far: 1500, position: [14, 7, 16] }}
@@ -237,6 +204,7 @@ export function SceneRoot() {
             <SunLight />
             <SkyDome />
             <SkyLight />
+            <ShaderWarmup />
             <QualityGovernor />
 
             <GamepadHelmBridge />

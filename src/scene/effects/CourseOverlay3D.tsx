@@ -167,8 +167,8 @@ function GateRibbon({ gate, color }: { readonly gate: CourseGateSpec; readonly c
   const bundle = useDisposable(() => {
     const line = createRibbonGeometry(GATE_SEGMENTS);
     writeRibbonSegment(line, GATE_SEGMENTS, gate.port, gate.starboard, GATE_HALF_WIDTH_M);
-    const portPin = createRingGeometry(gate.port.x, gate.port.z, 0.85, 1.45);
-    const stbdPin = createRingGeometry(gate.starboard.x, gate.starboard.z, 0.85, 1.45);
+    const portPin = createRingGeometry(gate.port.x, gate.port.z, 1.1, 1.4);
+    const stbdPin = createRingGeometry(gate.starboard.x, gate.starboard.z, 1.1, 1.4);
     const lineMat = createWaterOverlayMaterial(color, 0.62, 0.14, 0, 2.2);
     const portMat = createWaterOverlayMaterial("#fb7185", 0.72, 0.15, 0, 0);
     const stbdMat = createWaterOverlayMaterial("#34d399", 0.72, 0.15, 0, 0);
@@ -221,13 +221,13 @@ function MarkTargetRings({ marks }: { readonly marks: readonly CourseMarkSpec[] 
             ? "#34d399"
             : "#38bdf8";
       const innerR = mark.collisionRadiusM + (isPrimary ? 2.6 : 1.8);
-      const outerR = innerR + (isPrimary ? 0.75 : 0.45);
+      const outerR = innerR + (isPrimary ? 0.34 : 0.24);
       return {
         id: mark.id,
         geometry: createRingGeometry(mark.anchorX, mark.anchorZ, innerR, outerR),
         material: createWaterOverlayMaterial(
           ringColor,
-          isPrimary ? 0.82 : 0.48,
+          isPrimary ? 0.66 : 0.42,
           0.16,
           0,
           isPrimary ? 3.2 : 0,

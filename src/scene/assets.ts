@@ -8,7 +8,9 @@ export const ENV_ASSETS = {
 } as const;
 
 export const MODEL_ASSETS = {
-  sailboatGlb: "/models/sailboat.glb",
+  trainer7mGlb: "/models/trainer-7m.glb",
+  racer11mGlb: "/models/racer-11m.glb",
+  cruiser13mGlb: "/models/cruiser-13m.glb",
   buoyGlb: "/models/buoy.glb",
   raceMarkGlb: "/models/race-mark.glb",
   committeeBoatGlb: "/models/committee-boat.glb",
@@ -16,7 +18,7 @@ export const MODEL_ASSETS = {
 
 export const TEXTURE_ASSETS = {
   waterNormal: "/textures/water_normal.webp",
-  foamNoise: "/textures/foam_noise.webp",
+  seaFoam: "/textures/sea_foam.webp",
   sailWeave: "/textures/sail_weave.webp",
   sailCarbon: "/textures/sail_carbon.webp",
   skyCloudsMidday: "/textures/sky_clouds_midday.webp",

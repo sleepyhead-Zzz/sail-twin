@@ -69,13 +69,13 @@ const createReferenceMaterial = () => createRibbonMaterial("#7f93ab", 0.5, 0.5, 
  */
 export class SailedTrailBuffer {
   readonly ribbon: TrackRibbon;
-  readonly material = createRibbonMaterial("#38d6f8", 0.95, 0.25, 0.14);
+  readonly material = createRibbonMaterial("#38d6f8", 0.72, 0.12, 0.14);
   private lastTimeSec = 0;
   private lastVersion = -1;
   private lastSize = 0;
 
   constructor(private readonly channel = telemetryChannel) {
-    this.ribbon = new TrackRibbon(channel.capacity, 0.13, 0.05);
+    this.ribbon = new TrackRibbon(channel.capacity, 0.085, 0.05);
   }
 
   refresh(): void {

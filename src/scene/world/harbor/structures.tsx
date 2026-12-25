@@ -119,15 +119,15 @@ export function ChannelPostStructure({
       {color === "green" && (
         <mesh geometry={parts.cone} material={materials.daymarkGreen} castShadow />
       )}
-      {nightBoost > 0 && (
-        <pointLight
-          ref={lightRef}
-          position={[0, parts.lanternY, 0]}
-          color={BEACON_GLOW[color]}
-          distance={36}
-          decay={2}
-        />
-      )}
+      {/* Always mounted, dark by day: a changing light count would recompile every lit material. */}
+      <pointLight
+        ref={lightRef}
+        position={[0, parts.lanternY, 0]}
+        color={BEACON_GLOW[color]}
+        intensity={0}
+        distance={36}
+        decay={2}
+      />
     </group>
   );
 }
@@ -172,15 +172,13 @@ export function HarborLighthouse({
         <mesh ref={beamRef} geometry={assets.beam} material={assets.lightCone} />
       </group>
       {/* Floods the painted tower from the seaward side, which the moon leaves in the dark. */}
-      {nightBoost > 0 && (
-        <pointLight
-          position={[2.6, 5.2, -3.3]}
-          color={LAMP_COLOR}
-          intensity={7 * nightBoost}
-          distance={40}
-          decay={2}
-        />
-      )}
+      <pointLight
+        position={[2.6, 5.2, -3.3]}
+        color={LAMP_COLOR}
+        intensity={7 * nightBoost}
+        distance={40}
+        decay={2}
+      />
       <PhotoTextures slots={assets.photos} />
     </group>
   );

@@ -2,14 +2,16 @@ import { useRef, type ComponentRef } from "react";
 import { OrbitControls } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { MathUtils, Spherical, Vector3 } from "three";
-import { DEG_TO_RAD, type CameraPreset } from "@/contracts";
+import { DEG_TO_RAD, type CameraPreset, type VesselProfileId } from "@/contracts";
 import {
   createWaveFieldSampler,
+  getVesselProfile,
   normalizeAnglePi,
   shortestAngleDelta,
   type WaveSlopeTarget,
 } from "@/domain";
 import { telemetryChannel, useAppStore } from "@/store";
+import { getVesselVisual } from "../boat/vesselVisuals";
 import { resolveEffectiveSeaState } from "../ocean/waveUniforms";
 
 interface PresetView {
@@ -58,15 +60,79 @@ export const CINEMATIC_SHOTS: readonly CinematicShot[] = [
   },
 ];
 
-const PRESET_VIEWS: Readonly<Record<CameraPreset, PresetView>> = {
+type ExteriorPreset = Exclude<CameraPreset, "cockpit" | "cinematic">;
+
+/** Framed on the 11 m boat; other classes scale the distance so each one fills the shot alike. */
+const EXTERIOR_VIEWS: Readonly<Record<ExteriorPreset, PresetView>> = {
   // Balanced hero framing: lifts the hull, waterline reflection, and V-wake cleanly above the bottom dock.
-  chase: { focus: new Vector3(0, 4.5, 0), offset: new Vector3(13.5, 4.8, 25.5) },
+  chase: { focus: new Vector3(0.6, 5.1, 0), offset: new Vector3(13.2, 2.9, 24) },
   stern: { focus: new Vector3(0, 2.7, -1), offset: new Vector3(1.3, 1.7, 11.5) },
-  // Starboard cockpit helm: eye at (0.50, 1.98, 4.65) framing leather helm wheel, live binnacle compass, winches, and sails ahead.
-  cockpit: { focus: new Vector3(0.16, 1.52, 0.95), offset: new Vector3(0.34, 0.46, 3.7) },
   overview: { focus: new Vector3(0, 2, 0), offset: new Vector3(26, 36, 38) },
-  cinematic: CINEMATIC_SHOTS[0]!,
 };
+
+/** Windward helm: 1 sits to starboard, -1 to port. */
+export type HelmSide = 1 | -1;
+const BOOM_SIDE_THRESHOLD_RAD = 0.06;
+
+/** The helm sits to windward, opposite the boom, and stays put while the boom crosses. */
+export function resolveHelmSide(mainSailAngleRad: number, current: HelmSide): HelmSide {
+  if (Math.abs(mainSailAngleRad) < BOOM_SIDE_THRESHOLD_RAD) return current;
+  return mainSailAngleRad > 0 ? -1 : 1;
+}
+
+interface VesselViews {
+  readonly exterior: Readonly<Record<ExteriorPreset, PresetView>>;
+  readonly cinematic: readonly PresetView[];
+  readonly starboardHelm: PresetView;
+  readonly portHelm: PresetView;
+}
+
+function scaledView({ focus, offset }: PresetView, scale: number): PresetView {
+  return {
+    focus: focus.clone().multiplyScalar(scale),
+    offset: offset.clone().multiplyScalar(scale),
+  };
+}
+
+function helmView(id: VesselProfileId, side: HelmSide): PresetView {
+  const { cockpitEye, cockpitFocus } = getVesselVisual(id);
+  const focus = new Vector3(side * cockpitFocus[0], cockpitFocus[1], cockpitFocus[2]);
+  const eye = new Vector3(side * cockpitEye[0], cockpitEye[1], cockpitEye[2]);
+  return { focus, offset: eye.sub(focus) };
+}
+
+function createVesselViews(id: VesselProfileId): VesselViews {
+  const scale = 0.35 + 0.65 * getVesselProfile(id).visualScale;
+  return {
+    exterior: {
+      chase: scaledView(EXTERIOR_VIEWS.chase, scale),
+      stern: scaledView(EXTERIOR_VIEWS.stern, scale),
+      overview: EXTERIOR_VIEWS.overview,
+    },
+    cinematic: CINEMATIC_SHOTS.map((shot) => scaledView(shot, scale)),
+    starboardHelm: helmView(id, 1),
+    portHelm: helmView(id, -1),
+  };
+}
+
+const VESSEL_VIEWS: Readonly<Record<VesselProfileId, VesselViews>> = {
+  "trainer-7m": createVesselViews("trainer-7m"),
+  "racer-11m": createVesselViews("racer-11m"),
+  "cruiser-13m": createVesselViews("cruiser-13m"),
+};
+
+/** Picks one of the prebuilt views, so its identity tells the rig when to start a new move. */
+export function resolvePresetView(
+  preset: CameraPreset,
+  vesselId: VesselProfileId,
+  shotIndex: number,
+  helmSide: HelmSide,
+): PresetView {
+  const views = VESSEL_VIEWS[vesselId];
+  if (preset === "cockpit") return helmSide > 0 ? views.starboardHelm : views.portHelm;
+  if (preset === "cinematic") return views.cinematic[shotIndex]!;
+  return views.exterior[preset];
+}
 
 export interface CinematicDirectorState {
   shotIndex: number;
@@ -150,6 +216,11 @@ function createRigState() {
   const waveTarget: WaveSlopeTarget = { elevationM: 0, slopeX: 0, slopeZ: 0 };
   return {
     preset: null as CameraPreset | null,
+    view: null as PresetView | null,
+    vesselId: null as VesselProfileId | null,
+    helmSide: 1 as HelmSide,
+    /** The user has turned the view, so a tack must not swing it back. */
+    orbited: false,
     transitioning: false,
     cinematic: createCinematicDirectorState(),
     boat: new Vector3(),
@@ -176,29 +247,34 @@ export function BoatCameraRig() {
     const controls = controlsRef.current;
     if (!controls) return;
     const rig = (rigRef.current ??= createRigState());
-    const { timestampSec, x, y, z, headingRad, rollRad } = telemetryChannel.getLiveFrame();
-    const { cameraPreset, mode, seaState, activeDataset } = useAppStore.getState();
+    const { timestampSec, x, y, z, headingRad, rollRad, mainSailAngleRad } =
+      telemetryChannel.getLiveFrame();
+    const { cameraPreset, vesselProfileId, mode, seaState, activeDataset } = useAppStore.getState();
     const effectiveSeaState = resolveEffectiveSeaState(mode, seaState, activeDataset);
     const isCockpit = cameraPreset === "cockpit";
     const isCinematic = cameraPreset === "cinematic";
     const { boat, focus, offset, scratch, viewDir, current, goal, waves, waveTarget, cinematic } =
       rig;
 
-    if (rig.preset !== cameraPreset) {
-      if (isCinematic) {
-        resetCinematicDirector(cinematic);
-      }
-      if (rig.preset !== null) {
-        rig.transitioning = true;
-      }
+    if (rig.preset !== cameraPreset || rig.vesselId !== vesselProfileId) {
+      if (isCinematic) resetCinematicDirector(cinematic);
+      rig.orbited = false;
+      rig.vesselId = vesselProfileId;
     }
-
-    if (isCinematic && stepCinematicDirector(cinematic, delta)) {
-      rig.transitioning = true;
-    }
+    if (isCinematic) stepCinematicDirector(cinematic, delta);
+    if (!rig.orbited) rig.helmSide = resolveHelmSide(mainSailAngleRad, rig.helmSide);
 
     const activeCinematicShot = CINEMATIC_SHOTS[cinematic.shotIndex]!;
-    const view: PresetView = isCinematic ? activeCinematicShot : PRESET_VIEWS[cameraPreset];
+    const view = resolvePresetView(
+      cameraPreset,
+      vesselProfileId,
+      cinematic.shotIndex,
+      rig.helmSide,
+    );
+    if (rig.view !== view) {
+      rig.transitioning = rig.view !== null;
+      rig.view = view;
+    }
 
     if (rig.preset === null) {
       boat.set(x, isCockpit ? y : 0, z);
@@ -305,6 +381,7 @@ export function BoatCameraRig() {
       onStart={() => {
         if (!rigRef.current) rigRef.current = createRigState();
         rigRef.current.transitioning = false;
+        rigRef.current.orbited = true;
         yieldCinematicDirector(rigRef.current.cinematic);
       }}
     />
