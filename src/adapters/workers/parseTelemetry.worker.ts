@@ -33,7 +33,7 @@ workerScope.onmessage = (event: MessageEvent<TelemetryWorkerRequest>) => {
       result,
     });
   } catch (error) {
-    const detail = error instanceof Error ? error.message : "Worker telemetry parsing failed";
+    const detail = error instanceof Error && error.message ? error.message : "worker-parse-failed";
     workerScope.postMessage({
       requestId: message.requestId,
       action: message.action,

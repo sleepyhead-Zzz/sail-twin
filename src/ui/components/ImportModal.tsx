@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   MAX_TELEMETRY_FILE_BYTES,
+  TelemetryWorkerError,
   createSampleDirtyCsv,
   createSampleGpx,
   createSampleNmea,
@@ -10,9 +11,12 @@ import {
   parseTelemetryAsync,
   type TelemetryImportIssue,
   type TelemetryImportReport,
+  type TelemetryWorkerErrorCode,
 } from "@/adapters";
 import {
+  SHARED_UNIT_LABELS,
   TELEMETRY_FIELD_KEYS,
+  normalizeLocale,
   type FieldMappingSpec,
   type FieldUnitOverride,
   type TelemetryDataset,
@@ -20,7 +24,13 @@ import {
   type TelemetryFormat,
 } from "@/contracts";
 import { useAppStore } from "@/store";
-import { formatBearing, formatClock, formatKnots, formatSignedDeg } from "../format";
+import {
+  formatBearing,
+  formatClock,
+  formatSignedDeg,
+  formatSpeed,
+  speedUnitLabel,
+} from "../format";
 import { assignUniqueDatasetId, attachDatasetSeaState, loadImported } from "../recording";
 import { useSafeDialogBackdrop } from "../layers";
 import { FOCUS_RING } from "./controls";
@@ -156,6 +166,21 @@ function mapGeoColumn(
   return next;
 }
 
+function workerErrorKey(code: TelemetryWorkerErrorCode) {
+  switch (code) {
+    case "worker-error":
+      return "import.workerError.worker-error" as const;
+    case "worker-deserialization":
+      return "import.workerError.worker-deserialization" as const;
+    case "worker-post-failed":
+      return "import.workerError.worker-post-failed" as const;
+    case "worker-disposed":
+      return "import.workerError.worker-disposed" as const;
+    case "worker-parse-failed":
+      return "import.workerError.worker-parse-failed" as const;
+  }
+}
+
 const SELECT = `h-8 w-full min-w-0 cursor-pointer rounded-lg border border-white/10 bg-slate-900 px-2 text-xs ${FOCUS_RING}`;
 const SECONDARY_BUTTON = `h-8 cursor-pointer rounded-lg bg-white/10 px-3 text-xs font-medium whitespace-nowrap text-slate-100 transition-colors hover:bg-white/15 ${FOCUS_RING}`;
 
@@ -201,7 +226,7 @@ function ColumnSelect({
       {unitOptions && onUnitChange ? (
         <select
           data-testid={`col-unit-${id}`}
-          aria-label={`${label} unit`}
+          aria-label={t("import.columnUnitAria", { label })}
           disabled={!value}
           value={unitOverride ?? ""}
           onChange={(event) => onUnitChange(event.currentTarget.value)}
@@ -258,18 +283,26 @@ function IssueList({ issues }: { issues: readonly TelemetryImportIssue[] }) {
 }
 
 function Preview({ dataset: { frames, fieldProvenance } }: { dataset: TelemetryDataset }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
+  const speedUnit = useAppStore((state) => state.speedUnit);
+  const speedLabel = speedUnitLabel(speedUnit, locale);
+  const meterLabel = SHARED_UNIT_LABELS[locale].distanceM;
   const columns: readonly {
     field: TelemetryFieldKey;
     unit: string;
     format: (value: number) => string;
   }[] = [
-    { field: "x", unit: "m", format: (value) => value.toFixed(1) },
-    { field: "z", unit: "m", format: (value) => value.toFixed(1) },
-    { field: "sogMps", unit: "kn", format: formatKnots },
+    { field: "x", unit: meterLabel, format: (value) => value.toFixed(1) },
+    { field: "z", unit: meterLabel, format: (value) => value.toFixed(1) },
+    { field: "sogMps", unit: speedLabel, format: (value) => formatSpeed(value, speedUnit) },
     { field: "headingRad", unit: "°", format: formatBearing },
     { field: "rollRad", unit: "°", format: formatSignedDeg },
-    { field: "trueWindSpeedMps", unit: "kn", format: formatKnots },
+    {
+      field: "trueWindSpeedMps",
+      unit: speedLabel,
+      format: (value) => formatSpeed(value, speedUnit),
+    },
     { field: "trueWindDirRad", unit: "°", format: formatBearing },
   ];
   return (
@@ -353,8 +386,12 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
         setReport(nextReport);
       } catch (error) {
         if (!active || currentParseId !== parseIdRef.current) return;
-        const message = error instanceof Error ? error.message : String(error);
-        setReadError(t("import.readError", { message }));
+        if (error instanceof TelemetryWorkerError) {
+          setReadError(t(workerErrorKey(error.code)));
+        } else {
+          const message = error instanceof Error ? error.message : String(error);
+          setReadError(t("import.readError", { message }));
+        }
         setReport(null);
       } finally {
         if (active && currentParseId === parseIdRef.current) {
@@ -398,8 +435,12 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
       setMapping(inspected.suggestedMapping ?? { columns: {}, units: {} });
     } catch (error) {
       if (requestId !== requestIdRef.current) return;
-      const message = error instanceof Error ? error.message : String(error);
-      setReadError(t("import.readError", { message }));
+      if (error instanceof TelemetryWorkerError) {
+        setReadError(t(workerErrorKey(error.code)));
+      } else {
+        const message = error instanceof Error ? error.message : String(error);
+        setReadError(t("import.readError", { message }));
+      }
       setParsing(false);
     }
   }
@@ -421,8 +462,12 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
       await openText(file.name, text, format, file.size);
     } catch (error) {
       if (requestId !== requestIdRef.current) return;
-      const message = error instanceof Error ? error.message : String(error);
-      setReadError(t("import.readError", { message }));
+      if (error instanceof TelemetryWorkerError) {
+        setReadError(t(workerErrorKey(error.code)));
+      } else {
+        const message = error instanceof Error ? error.message : String(error);
+        setReadError(t("import.readError", { message }));
+      }
       setParsing(false);
     }
   }

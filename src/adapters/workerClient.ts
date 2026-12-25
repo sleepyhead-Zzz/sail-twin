@@ -21,9 +21,26 @@ export {
   type TelemetryInspectResult,
 } from "./workers/telemetryWorkerProtocol";
 
+export type TelemetryWorkerErrorCode =
+  | "worker-error"
+  | "worker-deserialization"
+  | "worker-post-failed"
+  | "worker-disposed"
+  | "worker-parse-failed";
+
+export class TelemetryWorkerError extends Error {
+  readonly code: TelemetryWorkerErrorCode;
+
+  constructor(code: TelemetryWorkerErrorCode, message?: string) {
+    super(message ?? code);
+    this.name = "TelemetryWorkerError";
+    this.code = code;
+  }
+}
+
 interface PendingRequest {
   readonly resolve: (value: TelemetryWorkerResponse) => void;
-  readonly reject: (error: Error) => void;
+  readonly reject: (error: TelemetryWorkerError) => void;
 }
 
 let sharedWorker: Worker | null = null;
@@ -31,8 +48,8 @@ let workerDisabled = false;
 let nextRequestId = 1;
 const pending = new Map<number, PendingRequest>();
 
-function failAllPending(reason: string): void {
-  const error = new Error(reason);
+function failAllPending(code: TelemetryWorkerErrorCode, reason: string): void {
+  const error = new TelemetryWorkerError(code, reason);
   for (const entry of pending.values()) {
     entry.reject(error);
   }
@@ -51,6 +68,10 @@ function getWorker(): Worker | null {
       const entry = pending.get(response.requestId);
       if (!entry) return;
       pending.delete(response.requestId);
+      if (!response.ok) {
+        entry.reject(new TelemetryWorkerError("worker-parse-failed", response.error));
+        return;
+      }
       entry.resolve(response);
     };
     worker.onerror = (event: ErrorEvent) => {
@@ -58,13 +79,13 @@ function getWorker(): Worker | null {
       sharedWorker = null;
       workerDisabled = true;
       worker.terminate();
-      failAllPending(message);
+      failAllPending("worker-error", message);
     };
     worker.onmessageerror = () => {
       sharedWorker = null;
       workerDisabled = true;
       worker.terminate();
-      failAllPending("Telemetry worker message deserialization failed");
+      failAllPending("worker-deserialization", "Telemetry worker message deserialization failed");
     };
     sharedWorker = worker;
     return worker;
@@ -84,9 +105,9 @@ function sendToWorker(request: TelemetryWorkerRequest): Promise<TelemetryWorkerR
       worker.postMessage(request);
     } catch (error) {
       pending.delete(request.requestId);
-      reject(
-        error instanceof Error ? error : new Error("Failed to post message to telemetry worker"),
-      );
+      const message =
+        error instanceof Error ? error.message : "Failed to post message to telemetry worker";
+      reject(new TelemetryWorkerError("worker-post-failed", message));
     }
   });
 }
@@ -106,15 +127,14 @@ export async function inspectTelemetryAsync(
   if (!workerPromise) {
     return inspectTelemetrySync(request);
   }
-  try {
-    const response = await workerPromise;
-    if (response.ok && response.action === "inspect") {
-      return response.result;
-    }
-    return inspectTelemetrySync(request);
-  } catch {
-    return inspectTelemetrySync(request);
+  const response = await workerPromise;
+  if (response.ok && response.action === "inspect") {
+    return response.result;
   }
+  throw new TelemetryWorkerError(
+    "worker-parse-failed",
+    response.ok ? "Unexpected telemetry worker response" : response.error,
+  );
 }
 
 /**
@@ -133,19 +153,14 @@ export async function parseTelemetryAsync(
   if (!workerPromise) {
     return parseTelemetrySync(request);
   }
-  try {
-    const response = await workerPromise;
-    if (response.ok && response.action === "parse") {
-      return response.result;
-    }
-    return {
-      dataset: null,
-      issues: [{ severity: "error", code: "unreadable", rows: 0, firstRow: 0 }],
-      rowCount: 0,
-    };
-  } catch {
-    return parseTelemetrySync(request);
+  const response = await workerPromise;
+  if (response.ok && response.action === "parse") {
+    return response.result;
   }
+  throw new TelemetryWorkerError(
+    "worker-parse-failed",
+    response.ok ? "Unexpected telemetry worker response" : response.error,
+  );
 }
 
 /** Terminates the shared parser worker (useful for test cleanup). */
@@ -154,6 +169,6 @@ export function disposeTelemetryWorker(): void {
     sharedWorker.terminate();
     sharedWorker = null;
   }
-  failAllPending("Telemetry worker disposed");
+  failAllPending("worker-disposed", "Telemetry worker disposed");
   workerDisabled = false;
 }

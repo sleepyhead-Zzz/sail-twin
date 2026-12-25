@@ -7,6 +7,7 @@ import {
   DEFAULT_COURSE_SPEC,
   DEFAULT_CURRENT_PARAMS,
   DEFAULT_LAYER_VISIBILITY,
+  DEFAULT_LIVE_STREAM_STATS,
   DEFAULT_SEA_STATE,
   DEFAULT_VIEW_MODE,
   DEFAULT_WIND_PARAMS,
@@ -18,6 +19,23 @@ import {
   MPS_TO_KNOTS,
   RAD_TO_DEG,
   SEA_STATE_PRESETS,
+  SHARED_AUTO_NAME_PREFIXES,
+  SHARED_COLLISION_KIND_LABELS,
+  SHARED_COURSE_NAMES,
+  SHARED_COURSE_PRESET_NAMES,
+  SHARED_DATASET_LABELS,
+  SHARED_DIMENSION_LABELS,
+  SHARED_GRADE_LABELS,
+  SHARED_MARK_LABELS,
+  SHARED_MISSION_DESCS,
+  SHARED_MISSION_DIFFICULTY,
+  SHARED_MISSION_TITLES,
+  SHARED_OBJECTIVE_LABELS,
+  SHARED_OBSTACLE_LABELS,
+  SHARED_PENALTY_LABELS,
+  SHARED_REPORT_STRINGS,
+  SHARED_UNIT_LABELS,
+  SHARED_VESSEL_LABELS,
   TELEMETRY_FIELD_KEYS,
   composeWindFieldParams,
   copyCollisionEvent,
@@ -26,13 +44,27 @@ import {
   createDefaultFieldProvenance,
   createEmptyCollisionEvent,
   createEmptyForceBreakdown,
+  createHarborObstacle,
   createNeutralTelemetryFrame,
   createNeutralVesselPoseSnapshot,
   getDatasetSeaState,
   isFiniteTelemetryFrame,
+  normalizeLocale,
+  resolveCollisionTargetLabel,
+  resolveCourseName,
+  resolveCourseNameById,
+  resolveDatasetDisplayName,
+  resolveGradeLabel,
+  resolveMarkLabel,
+  resolveObstacleLabel,
+  resolveVesselName,
+  type AppLocale,
   type AppMode,
   type CameraPreset,
+  type DatasetAutoName,
   type GraphicsQuality,
+  type LiveStreamErrorCode,
+  type LiveStreamErrorDetail,
   type ManeuverAssistKind,
   type PhysicsEngineStatus,
   type ReefLevel,
@@ -238,5 +270,289 @@ describe("canonical telemetry", () => {
     expect(ev.kind).toBe("buoy");
     expect(ev.targetId).toBe("mark-windward");
     expect(ev.impactSpeedMps).toBe(3.2);
+  });
+});
+
+describe("contracts i18n SSOT and resolvers", () => {
+  it("normalizes locales and initializes structured live error defaults", () => {
+    const locales: readonly AppLocale[] = ["zh-CN", "en"];
+    expect(locales).toHaveLength(2);
+    expect(normalizeLocale("zh-CN")).toBe("zh-CN");
+    expect(normalizeLocale("zh")).toBe("zh-CN");
+    expect(normalizeLocale("ZH-Hant")).toBe("zh-CN");
+    expect(normalizeLocale("en")).toBe("en");
+    expect(normalizeLocale("en-US")).toBe("en");
+    expect(normalizeLocale("")).toBe("en");
+    expect(normalizeLocale(undefined)).toBe("en");
+    expect(normalizeLocale(null)).toBe("en");
+
+    expect(DEFAULT_LIVE_STREAM_STATS.lastErrorDetail).toBeNull();
+    const errorCodes: readonly LiveStreamErrorCode[] = [
+      "url-required",
+      "unsupported-scheme",
+      "invalid-url",
+      "ws-unavailable",
+      "simulated-protocol-mismatch",
+      "ws-construct-failed",
+      "ws-close-failed",
+      "transport-error",
+      "connection-closed",
+    ];
+    const detail: LiveStreamErrorDetail = { code: errorCodes[1]!, params: { scheme: "http:" } };
+    expect(detail.code).toBe("unsupported-scheme");
+  });
+
+  it("keeps en and zh-CN shared tables structurally isomorphic and non-empty", () => {
+    const tables = [
+      SHARED_VESSEL_LABELS,
+      SHARED_COURSE_PRESET_NAMES,
+      SHARED_COURSE_NAMES,
+      SHARED_MARK_LABELS,
+      SHARED_OBSTACLE_LABELS,
+      SHARED_DATASET_LABELS,
+      SHARED_AUTO_NAME_PREFIXES,
+      SHARED_MISSION_TITLES,
+      SHARED_MISSION_DESCS,
+      SHARED_MISSION_DIFFICULTY,
+      SHARED_OBJECTIVE_LABELS,
+      SHARED_DIMENSION_LABELS,
+      SHARED_PENALTY_LABELS,
+      SHARED_COLLISION_KIND_LABELS,
+      SHARED_GRADE_LABELS,
+      SHARED_REPORT_STRINGS,
+    ] as const;
+
+    for (const table of tables) {
+      const enKeys = Object.keys(table.en).sort();
+      const zhKeys = Object.keys(table["zh-CN"]).sort();
+      expect(zhKeys).toEqual(enKeys);
+      for (const key of enKeys) {
+        expect((table.en as Record<string, string>)[key]!.trim().length).toBeGreaterThan(0);
+        expect((table["zh-CN"] as Record<string, string>)[key]!.trim().length).toBeGreaterThan(0);
+      }
+    }
+
+    expect(Object.keys(SHARED_MARK_LABELS.en)).toHaveLength(15);
+    expect(Object.keys(SHARED_OBSTACLE_LABELS.en)).toHaveLength(9);
+    expect(Object.keys(SHARED_DATASET_LABELS.en)).toHaveLength(7);
+    expect(Object.keys(SHARED_OBJECTIVE_LABELS.en)).toHaveLength(11);
+    expect(Object.keys(SHARED_DIMENSION_LABELS.en)).toHaveLength(5);
+
+    expect(SHARED_UNIT_LABELS["zh-CN"]).toEqual({
+      speed: { knots: "节", mps: "m/s", kmh: "km/h" },
+      distanceNm: "海里",
+      distanceM: "米",
+      seconds: "秒",
+      frames: "帧",
+      magSuffix: "°磁",
+      cardinals: { N: "北", E: "东", S: "南", W: "西" },
+      colon: "：",
+    });
+    expect(SHARED_UNIT_LABELS.en).toEqual({
+      speed: { knots: "kn", mps: "m/s", kmh: "km/h" },
+      distanceNm: "nm",
+      distanceM: "m",
+      seconds: "s",
+      frames: "frames",
+      magSuffix: "°M",
+      cardinals: { N: "N", E: "E", S: "S", W: "W" },
+      colon: ": ",
+    });
+  });
+
+  it("resolves vessels, grades, courses, marks, and obstacles while preserving custom renames", () => {
+    expect(resolveVesselName("trainer-7m", "zh-CN")).toBe("7m 龙骨训练艇");
+    expect(resolveVesselName("racer-11m", "en")).toBe("11m Racing Keelboat");
+    expect(resolveVesselName("cruiser-13m", "zh-CN")).toBe("13m 远航巡航艇");
+
+    expect(resolveGradeLabel("S", "zh-CN")).toBe("S");
+    expect(resolveGradeLabel("Incomplete", "zh-CN")).toBe("未完赛");
+    expect(resolveGradeLabel("Incomplete", "en")).toBe("Incomplete");
+
+    expect(resolveCourseNameById("course-windward-leeward", "zh-CN")).toBe("上下风赛道");
+    expect(resolveCourseNameById("windward-leeward", "en")).toBe("Windward-Leeward");
+    expect(resolveCourseNameById("custom-bay", "zh-CN", "Qingdao Bay")).toBe("Qingdao Bay");
+    expect(resolveCourseNameById("custom-bay", "en")).toBe("custom-bay");
+
+    expect(
+      resolveCourseName(
+        { id: "course-windward-leeward", name: "Windward-Leeward Course" },
+        "zh-CN",
+      ),
+    ).toBe("上下风赛道");
+    expect(resolveCourseName({ id: "course-windward-leeward", name: "上下风赛道" }, "en")).toBe(
+      "Windward-Leeward",
+    );
+    expect(
+      resolveCourseName({ id: "course-windward-leeward", name: "Club Cup Heat 2" }, "zh-CN"),
+    ).toBe("Club Cup Heat 2");
+    expect(resolveCourseName(DEFAULT_COURSE_SPEC, "zh-CN")).toBe("开阔海域");
+
+    expect(resolveMarkLabel({ id: "wl-windward", label: "Windward Mark" }, "zh-CN")).toBe("上风标");
+    expect(resolveMarkLabel({ id: "wl-windward", label: "上风标" }, "en")).toBe("Windward Mark");
+    expect(resolveMarkLabel({ id: "wl-windward", label: "North Pin" }, "zh-CN")).toBe("North Pin");
+    expect(resolveMarkLabel({ id: "custom-m1", label: "Alpha" }, "zh-CN")).toBe("Alpha");
+
+    expect(resolveObstacleLabel({ id: "bw-west", label: "West Breakwater" }, "zh-CN")).toBe(
+      "西防波堤",
+    );
+    expect(resolveObstacleLabel({ id: "bw-west", label: "西防波堤" }, "en")).toBe(
+      "West Breakwater",
+    );
+    expect(resolveObstacleLabel({ id: "bw-west", label: "Outer Wall" }, "zh-CN")).toBe(
+      "Outer Wall",
+    );
+  });
+
+  it("resolves collision targets cleanly without leaking raw built-in IDs", () => {
+    const wlCourse = {
+      id: "course-windward-leeward",
+      name: "Windward-Leeward Course",
+      marks: [{ ...DEFAULT_COURSE_SPEC.marks[0]!, id: "wl-windward", label: "Windward Mark" }],
+      obstacles: [
+        createHarborObstacle({
+          id: "bw-west",
+          label: "West Breakwater",
+          kind: "breakwater",
+          x: -88,
+          z: 0,
+          halfWidthM: 60,
+          halfLengthM: 6,
+          heightM: 7.5,
+        }),
+      ],
+    };
+
+    const zhBoundary = resolveCollisionTargetLabel(
+      "boundary",
+      "course-windward-leeward",
+      wlCourse,
+      "zh-CN",
+    );
+    const enBoundary = resolveCollisionTargetLabel(
+      "boundary",
+      "course-windward-leeward",
+      wlCourse,
+      "en",
+    );
+    expect(zhBoundary).toBe("上下风赛道安全边界");
+    expect(zhBoundary).not.toContain("course-windward-leeward");
+    expect(enBoundary).toBe("Windward-Leeward boundary");
+    expect(enBoundary).not.toContain("course-windward-leeward");
+
+    // Works even when course is null
+    expect(resolveCollisionTargetLabel("boundary", "course-windward-leeward", null, "zh-CN")).toBe(
+      "上下风赛道安全边界",
+    );
+    expect(resolveCollisionTargetLabel("buoy", "wl-windward", wlCourse, "zh-CN")).toBe("上风标");
+    expect(resolveCollisionTargetLabel("buoy", "harbor-basin-mark", null, "zh-CN")).toBe(
+      "港池转向标",
+    );
+    expect(resolveCollisionTargetLabel("breakwater", "bw-west", wlCourse, "zh-CN")).toBe(
+      "西防波堤",
+    );
+    expect(resolveCollisionTargetLabel("dock", "dock-main", null, "zh-CN")).toBe("主游艇码头");
+    expect(resolveCollisionTargetLabel("irons-stall", "irons", wlCourse, "zh-CN")).toBe("禁风区");
+    expect(resolveCollisionTargetLabel("irons-stall", "irons", wlCourse, "en")).toBe("No-Go Zone");
+
+    // Special replacement tokens like $& / $$ in custom course names must be preserved verbatim.
+    expect(
+      resolveCollisionTargetLabel(
+        "boundary",
+        "custom-1",
+        { id: "custom-1", name: "Cup $& Final", marks: [], obstacles: [] },
+        "en",
+      ),
+    ).toBe("Cup $& Final boundary");
+    expect(
+      resolveCollisionTargetLabel(
+        "boundary",
+        "custom-1",
+        { id: "custom-1", name: "Cup $$ Final", marks: [], obstacles: [] },
+        "zh-CN",
+      ),
+    ).toBe("Cup $$ Final安全边界");
+  });
+
+  it("resolves built-in, auto-named, and custom dataset display names", () => {
+    expect(
+      resolveDatasetDisplayName(
+        { id: "builtin-2026", name: "Tack, beam reach and mark rounding", source: "builtin" },
+        "zh-CN",
+      ),
+    ).toBe("迎风换舷、横风加速与绕标");
+    expect(
+      resolveDatasetDisplayName(
+        { id: "demo-rival-2027", name: "Rival Yacht — Tactical Line", source: "builtin" },
+        "zh-CN",
+      ),
+    ).toBe("对手船 — 战术对照航线");
+    expect(
+      resolveDatasetDisplayName(
+        { id: "demo-rival-9999", name: "Rival Yacht — Tactical Line", source: "builtin" },
+        "en",
+      ),
+    ).toBe("Rival Yacht — Tactical Line");
+    expect(
+      resolveDatasetDisplayName(
+        {
+          id: "coach-windward-leeward",
+          name: "Coach Reference — Windward-Leeward Course",
+          source: "builtin",
+        },
+        "zh-CN",
+      ),
+    ).toBe("教练参考 — 上下风绕标赛考核");
+    expect(
+      resolveDatasetDisplayName(
+        { id: "test-track-dom", name: "DOM Test Track", source: "builtin" },
+        "zh-CN",
+      ),
+    ).toBe("DOM Test Track");
+
+    const recAuto: DatasetAutoName = { kind: "recorded", stamp: "14:22:05" };
+    const liveAuto: DatasetAutoName = { kind: "live", stamp: "14:25:10" };
+    const missionAuto: DatasetAutoName = {
+      kind: "mission",
+      missionId: "windward-leeward",
+      stamp: "14:30:00",
+    };
+
+    expect(
+      resolveDatasetDisplayName(
+        { id: "rec-1", name: "fallback", source: "recorded", autoName: recAuto },
+        "zh-CN",
+      ),
+    ).toBe("仿真录制 14:22:05");
+    expect(
+      resolveDatasetDisplayName(
+        { id: "rec-1", name: "fallback", source: "recorded", autoName: recAuto },
+        "en",
+      ),
+    ).toBe("Recorded simulation 14:22:05");
+    expect(
+      resolveDatasetDisplayName(
+        { id: "live-1", name: "fallback", source: "recorded", autoName: liveAuto },
+        "zh-CN",
+      ),
+    ).toBe("实时流 14:25:10");
+    expect(
+      resolveDatasetDisplayName(
+        { id: "m-1", name: "fallback", source: "recorded", autoName: missionAuto },
+        "zh-CN",
+      ),
+    ).toBe("上下风绕标赛考核 14:30:00");
+    expect(
+      resolveDatasetDisplayName(
+        { id: "m-1", name: "fallback", source: "recorded", autoName: missionAuto },
+        "en",
+      ),
+    ).toBe("Windward-Leeward Race 14:30:00");
+    expect(
+      resolveDatasetDisplayName(
+        { id: "rec-renamed", name: "Qingdao Sea Trial", source: "recorded" },
+        "zh-CN",
+      ),
+    ).toBe("Qingdao Sea Trial");
   });
 });

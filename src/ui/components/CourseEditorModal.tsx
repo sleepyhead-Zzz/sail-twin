@@ -1,8 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { CourseMarkSpec, CourseSpec, RoundingDirection } from "@/contracts";
+import {
+  normalizeLocale,
+  resolveCourseName,
+  resolveMarkLabel,
+  type AppLocale,
+  type CourseMarkSpec,
+  type CourseSpec,
+  type RoundingDirection,
+} from "@/contracts";
 import { BUILTIN_COURSE_PRESET_IDS, getCoursePreset } from "@/domain";
 import { useAppStore } from "@/store";
+import { i18next } from "../i18n";
 import { useSafeDialogBackdrop } from "../layers";
 import { persistCustomCourse, removeCustomCourse } from "../voyageLibrary";
 import { FOCUS_RING } from "./controls";
@@ -10,20 +19,24 @@ import { FOCUS_RING } from "./controls";
 let customCourseCounter = 0;
 
 /** Creates a shallow editable draft cloned from any preset or saved course. */
-export function createEditableCourseDraft(course: CourseSpec): CourseSpec {
+export function createEditableCourseDraft(course: CourseSpec, locale?: AppLocale): CourseSpec {
   return {
     ...course,
-    marks: course.marks.map((mark) => ({ ...mark })),
+    name: locale ? resolveCourseName(course, locale) : course.name,
+    marks: course.marks.map((mark) => ({
+      ...mark,
+      label: locale ? resolveMarkLabel(mark, locale) : mark.label,
+    })),
     obstacles: course.obstacles.map((obs) => ({ ...obs })),
   };
 }
 
 /** Appends a new custom buoy mark to a course draft cleanly. */
-export function addMarkToCourse(course: CourseSpec): CourseSpec {
+export function addMarkToCourse(course: CourseSpec, defaultLabel?: string): CourseSpec {
   const index = course.marks.length + 1;
   const mark: CourseMarkSpec = {
     id: `custom-mark-${Date.now()}-${index}`,
-    label: `Mark ${index}`,
+    label: defaultLabel ?? i18next.t("course.defaultMarkLabel", { index }),
     role: "custom",
     anchorX: (index % 2 === 0 ? 1 : -1) * 40,
     anchorZ: -30 * index,
@@ -70,11 +83,14 @@ export function removeMarkFromCourse(course: CourseSpec, markId: string): Course
 }
 
 /** Converts an edited course draft into a uniquely identified saveable custom course. */
-export function finalizeCustomCourse(draft: CourseSpec): CourseSpec {
+export function finalizeCustomCourse(draft: CourseSpec, defaultName?: string): CourseSpec {
   customCourseCounter++;
   const isAlreadyCustom = draft.presetId === "custom" && draft.id.startsWith("custom-course-");
   const id = isAlreadyCustom ? draft.id : `custom-course-${Date.now()}-${customCourseCounter}`;
-  const trimmedName = draft.name.trim() || `Custom Course ${customCourseCounter}`;
+  const trimmedName =
+    draft.name.trim() ||
+    defaultName ||
+    i18next.t("course.defaultCustomName", { index: customCourseCounter });
   return {
     ...draft,
     id,
@@ -86,7 +102,8 @@ export function finalizeCustomCourse(draft: CourseSpec): CourseSpec {
 const INPUT = `h-7 rounded-md border border-white/10 bg-slate-900 px-2 text-xs text-slate-100 ${FOCUS_RING}`;
 
 export function CourseEditorModal() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const open = useAppStore((state) => state.courseEditorOpen);
   const setOpen = useAppStore((state) => state.setCourseEditorOpen);
@@ -96,7 +113,9 @@ export function CourseEditorModal() {
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
   const backdropHandlers = useSafeDialogBackdrop(handleClose);
 
-  const [draft, setDraft] = useState<CourseSpec>(() => createEditableCourseDraft(activeCourse));
+  const [draft, setDraft] = useState<CourseSpec>(() =>
+    createEditableCourseDraft(activeCourse, locale),
+  );
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -106,7 +125,7 @@ export function CourseEditorModal() {
   if (!open) return null;
 
   function loadIntoDraft(course: CourseSpec) {
-    setDraft(createEditableCourseDraft(course));
+    setDraft(createEditableCourseDraft(course, locale));
   }
 
   function handleApply() {
@@ -167,11 +186,9 @@ export function CourseEditorModal() {
                         : "border-white/10 bg-white/[0.03] text-slate-200 hover:border-white/25"
                     }`}
                   >
-                    <div className="text-xs font-semibold">
-                      {t(`course.presetName.${presetId}`)}
-                    </div>
+                    <div className="text-xs font-semibold">{resolveCourseName(preset, locale)}</div>
                     <div className="mt-0.5 font-mono text-[10px] text-slate-400">
-                      {preset.marks.length} {t("course.marks")}
+                      {t("course.marksCount", { count: preset.marks.length })}
                       {preset.obstacles.length > 0 &&
                         ` · ${t("course.obstaclesCount", { count: preset.obstacles.length })}`}
                     </div>
@@ -200,7 +217,7 @@ export function CourseEditorModal() {
                       onClick={() => loadIntoDraft(course)}
                       className={`cursor-pointer text-slate-100 hover:text-cyan-200 ${FOCUS_RING}`}
                     >
-                      {course.name}
+                      {resolveCourseName(course, locale)}
                     </button>
                     <button
                       type="button"
@@ -231,7 +248,14 @@ export function CourseEditorModal() {
               <button
                 type="button"
                 data-testid="btn-course-add-mark"
-                onClick={() => setDraft((cur) => addMarkToCourse(cur))}
+                onClick={() =>
+                  setDraft((cur) =>
+                    addMarkToCourse(
+                      cur,
+                      t("course.defaultMarkLabel", { index: cur.marks.length + 1 }),
+                    ),
+                  )
+                }
                 className={`h-7 cursor-pointer rounded-lg border border-cyan-300/35 bg-cyan-400/15 px-3 text-xs font-medium text-cyan-100 hover:bg-cyan-400/25 ${FOCUS_RING}`}
               >
                 + {t("course.addMark")}

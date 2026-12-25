@@ -24,6 +24,22 @@ export interface LiveConnectionConfig {
   readonly degradedTimeoutMs?: number;
 }
 
+export type LiveStreamErrorCode =
+  | "url-required"
+  | "unsupported-scheme"
+  | "invalid-url"
+  | "ws-unavailable"
+  | "simulated-protocol-mismatch"
+  | "ws-construct-failed"
+  | "ws-close-failed"
+  | "transport-error"
+  | "connection-closed";
+
+export interface LiveStreamErrorDetail {
+  readonly code: LiveStreamErrorCode;
+  readonly params?: Readonly<Record<string, string | number>>;
+}
+
 export interface LiveStreamStats {
   /** Measured incoming canonical frame rate in Hz. */
   readonly rxHz: number;
@@ -39,6 +55,8 @@ export interface LiveStreamStats {
   readonly lastMessageAtMs: number | null;
   /** Human-readable error detail when status is `"error"` or `"reconnecting"`. */
   readonly lastError: string | null;
+  /** Structured error code and template parameters for localized UI presentation. */
+  readonly lastErrorDetail?: LiveStreamErrorDetail | null;
 }
 
 export type LiveFrameListener = (frame: CanonicalTelemetryFrame, receivedAtMs: number) => void;
@@ -70,4 +88,5 @@ export const DEFAULT_LIVE_STREAM_STATS: LiveStreamStats = {
   reconnectAttempts: 0,
   lastMessageAtMs: null,
   lastError: null,
+  lastErrorDetail: null,
 };

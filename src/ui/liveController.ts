@@ -4,8 +4,15 @@ import {
   getDefaultVoyageRepository,
   type ResilientVoyageRepository,
 } from "@/adapters";
-import type { LiveConnectionConfig, TelemetryDataset, TelemetryStreamPort } from "@/contracts";
+import {
+  resolveDatasetDisplayName,
+  type DatasetAutoName,
+  type LiveConnectionConfig,
+  type TelemetryDataset,
+  type TelemetryStreamPort,
+} from "@/contracts";
 import { liveBuffer, recordingBuffer, useAppStore } from "@/store";
+import { getActiveLocale } from "./i18n";
 import { ensureRecordingAutoStopSync, registerBeforeLeaveLive, switchMode } from "./recording";
 import { persistVoyage } from "./voyageLibrary";
 
@@ -48,12 +55,22 @@ export function createLiveStreamController(
     state.setRecording(false);
     if (frames.length === 0) return null;
     liveTakeCounter++;
+    const id = `live-recorded-${Date.now()}-${liveTakeCounter}`;
     const stamp = new Date().toISOString().slice(11, 19);
-    const dataset = buildRecordedDataset(frames, {
-      id: `live-recorded-${Date.now()}-${liveTakeCounter}`,
-      name: `Live stream ${stamp}`,
+    const autoName: DatasetAutoName = { kind: "live", stamp };
+    const name = resolveDatasetDisplayName(
+      { id, name: "", source: "recorded", autoName },
+      getActiveLocale(),
+    );
+    const base = buildRecordedDataset(frames, {
+      id,
+      name,
       originGeo: state.activeDataset?.meta.originGeo ?? null,
     });
+    const dataset: TelemetryDataset = {
+      ...base,
+      meta: { ...base.meta, autoName },
+    };
     state.setRecordedDataset(dataset);
     await persistVoyage(dataset, repoFactory());
     return dataset;

@@ -116,7 +116,7 @@ export function ShortcutHelpModal() {
                           key={key}
                           className="rounded border border-white/20 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-medium text-cyan-100"
                         >
-                          {key}
+                          {key === "Space" ? t("shortcuts.keySpace") : key}
                         </kbd>
                       ))}
                     </span>

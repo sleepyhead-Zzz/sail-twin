@@ -102,8 +102,7 @@ function SceneUnavailable() {
 }
 
 function WebGLContextRecoveryOverlay({ onRetry }: { readonly onRetry: () => void }) {
-  const { i18n } = useTranslation();
-  const isZh = i18n.language.toLowerCase().startsWith("zh");
+  const { t } = useTranslation();
   return (
     <div className="pointer-events-auto fixed inset-0 z-40 grid place-items-center bg-slate-950/80 p-6 backdrop-blur-md">
       <div
@@ -112,20 +111,14 @@ function WebGLContextRecoveryOverlay({ onRetry }: { readonly onRetry: () => void
         data-testid="webgl-context-lost"
         className="max-w-sm rounded-xl border border-amber-400/30 bg-slate-900/85 px-6 py-5 text-center shadow-2xl"
       >
-        <p className="text-sm font-semibold text-amber-300">
-          {isZh ? "WebGL 图形上下文已中断" : "WebGL context lost"}
-        </p>
-        <p className="mt-2 text-xs leading-relaxed text-slate-300">
-          {isZh
-            ? "正在等待浏览器自动恢复 3D 视图。若长时间未恢复，可点击下方按钮重新初始化渲染器。"
-            : "Waiting for the browser to restore the 3D view automatically. If it does not resume shortly, reload the renderer below."}
-        </p>
+        <p className="text-sm font-semibold text-amber-300">{t("scene.contextLostTitle")}</p>
+        <p className="mt-2 text-xs leading-relaxed text-slate-300">{t("scene.contextLostBody")}</p>
         <button
           type="button"
           onClick={onRetry}
           className="mt-4 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-4 py-1.5 text-xs font-medium text-cyan-200 transition hover:bg-cyan-500/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
         >
-          {isZh ? "重新加载 3D 视图" : "Reload 3D view"}
+          {t("scene.reload3d")}
         </button>
       </div>
     </div>

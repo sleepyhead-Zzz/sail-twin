@@ -1,4 +1,5 @@
 import type { GeoCoord } from "./coordinates";
+import type { MissionId } from "./training";
 
 export const TELEMETRY_FIELD_KEYS = [
   "timestampSec",
@@ -49,6 +50,11 @@ export interface DatasetSeaState {
   readonly waveDirRad: number;
 }
 
+export type DatasetAutoName =
+  | { readonly kind: "recorded"; readonly stamp: string }
+  | { readonly kind: "live"; readonly stamp: string }
+  | { readonly kind: "mission"; readonly missionId: MissionId; readonly stamp: string };
+
 export interface TelemetryDatasetMeta {
   readonly id: string;
   readonly name: string;
@@ -58,6 +64,8 @@ export interface TelemetryDatasetMeta {
   readonly originGeo: GeoCoord | null;
   /** Optional sea state captured with or associated to the dataset. */
   readonly seaState?: DatasetSeaState;
+  /** Optional structured auto-generated name metadata so display titles follow locale changes. */
+  readonly autoName?: DatasetAutoName;
 }
 
 export interface TelemetryDataset {

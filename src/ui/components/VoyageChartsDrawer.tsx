@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RAD_TO_DEG, type SpeedUnit } from "@/contracts";
+import { RAD_TO_DEG, normalizeLocale, type AppLocale, type SpeedUnit } from "@/contracts";
 import {
   computeVoyageAnalytics,
   getVesselProfile,
@@ -11,6 +11,7 @@ import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import {
   convertSpeedFromMps,
   formatClock,
+  formatDistance,
   formatDuration,
   formatSpeed,
   speedUnitLabel,
@@ -26,7 +27,7 @@ interface BaseChannelDef {
   readonly id: AnalyticsChannelId;
   readonly color: string;
   readonly extract: (pt: VoyageAnalyticsPoint, speedUnit: SpeedUnit) => number | null;
-  readonly format: (value: number, speedUnit: SpeedUnit) => string;
+  readonly format: (value: number, speedUnit: SpeedUnit, locale: AppLocale) => string;
   readonly formatTick: (value: number) => string;
   readonly zeroLine?: boolean;
 }
@@ -47,7 +48,7 @@ const CHANNELS: readonly ChannelDef[] = [
     labelKey: "analytics.chSog",
     color: "#22d3ee",
     extract: (p, u) => convertSpeedFromMps(p.sogMps, u),
-    format: (v, u) => `${v.toFixed(1)} ${speedUnitLabel(u)}`,
+    format: (v, u, locale) => `${v.toFixed(1)} ${speedUnitLabel(u, locale)}`,
     formatTick: (v) => v.toFixed(1),
     usesSpeedUnit: true,
   },
@@ -64,7 +65,7 @@ const CHANNELS: readonly ChannelDef[] = [
     labelKey: "analytics.chVmg",
     color: "#38bdf8",
     extract: (p, u) => convertSpeedFromMps(p.vmgMps, u),
-    format: (v, u) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} ${speedUnitLabel(u)}`,
+    format: (v, u, locale) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} ${speedUnitLabel(u, locale)}`,
     formatTick: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}`,
     usesSpeedUnit: true,
     zeroLine: true,
@@ -83,7 +84,7 @@ const CHANNELS: readonly ChannelDef[] = [
     labelKey: "analytics.chTws",
     color: "#a78bfa",
     extract: (p, u) => convertSpeedFromMps(p.twsMps, u),
-    format: (v, u) => `${v.toFixed(1)} ${speedUnitLabel(u)}`,
+    format: (v, u, locale) => `${v.toFixed(1)} ${speedUnitLabel(u, locale)}`,
     formatTick: (v) => v.toFixed(1),
     usesSpeedUnit: true,
   },
@@ -225,11 +226,6 @@ export function buildSeriesPaths(
   return { pathD: commands.join(" "), areaD: areaSegments.join(" "), minVal, maxVal };
 }
 
-function formatDistance(distanceM: number): string {
-  if (distanceM >= 1852) return `${(distanceM / 1852).toFixed(2)} nm`;
-  return `${Math.round(distanceM)} m`;
-}
-
 function findPointAtTime(
   points: readonly VoyageAnalyticsPoint[],
   timeSec: number,
@@ -319,7 +315,8 @@ function ManeuverList({
 }
 
 export function VoyageChartsDrawer() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
   const mode = useAppStore((state) => state.mode);
   const open = useAppStore((state) => state.analyticsDrawerOpen);
   const setOpen = useAppStore((state) => state.setAnalyticsDrawerOpen);
@@ -330,7 +327,7 @@ export function VoyageChartsDrawer() {
   const vesselProfileId = useAppStore((state) => state.vesselProfileId);
   const speedUnit = useAppStore((state) => state.speedUnit);
   const seekPlayback = useAppStore((state) => state.seekPlayback);
-  const unitText = speedUnitLabel(speedUnit);
+  const unitText = speedUnitLabel(speedUnit, locale);
 
   const frame = useThrottledTelemetry(telemetryChannel, 12);
   const vessel = useMemo(() => getVesselProfile(vesselProfileId), [vesselProfileId]);
@@ -345,6 +342,7 @@ export function VoyageChartsDrawer() {
     const ds = datasetRegistry.find((d) => d.meta.id === targetId);
     if (!ds || ds.frames.length === 0) return null;
     return {
+      datasetId: ds.meta.id,
       label: firstTrack?.label ?? ds.meta.name,
       color: firstTrack?.color ?? "#f59e0b",
       analytics: computeVoyageAnalytics(ds, vessel),
@@ -436,12 +434,12 @@ export function VoyageChartsDrawer() {
             <KpiCard
               testId="kpi-distance"
               label={t("analytics.kpiDistance")}
-              value={formatDistance(summary.distanceM)}
+              value={formatDistance(summary.distanceM, locale)}
             />
             <KpiCard
               testId="kpi-duration"
               label={t("analytics.kpiDuration")}
-              value={formatDuration(summary.durationSec)}
+              value={formatDuration(summary.durationSec, locale)}
             />
             <KpiCard
               testId="kpi-sog"
@@ -496,6 +494,7 @@ export function VoyageChartsDrawer() {
                 ? {
                     comparisonPoints: primaryComparison.analytics.points,
                     comparisonColor: primaryComparison.color,
+                    comparisonDatasetId: primaryComparison.datasetId,
                     comparisonLabel: primaryComparison.label,
                   }
                 : {})}
@@ -592,7 +591,7 @@ export function VoyageChartsDrawer() {
                               style={{ backgroundColor: ch.color }}
                             />
                             <span>
-                              {val === null ? t("hud.polarNa") : ch.format(val, speedUnit)}
+                              {val === null ? t("hud.polarNa") : ch.format(val, speedUnit, locale)}
                             </span>
                           </span>
                         );
@@ -748,7 +747,7 @@ export function VoyageChartsDrawer() {
                         <span className="text-right font-mono text-[10px] tabular-nums text-slate-200">
                           {inspectedVal === null
                             ? t("hud.polarNa")
-                            : ch.format(inspectedVal, speedUnit)}
+                            : ch.format(inspectedVal, speedUnit, locale)}
                         </span>
                       </div>
                     );

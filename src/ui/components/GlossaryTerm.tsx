@@ -89,11 +89,17 @@ export function GlossaryTerm({
       >
         <span className="block text-xs font-semibold text-cyan-200">{title}</span>
         <span className="mt-1 block text-slate-200">
-          <span className="mr-1 font-medium text-slate-400">{t("glossary.whatLabel")}：</span>
+          <span className="font-medium text-slate-400">
+            {t("glossary.whatLabel")}
+            {t("common.colon")}
+          </span>
           {what}
         </span>
         <span className="mt-1 block text-emerald-200/95">
-          <span className="mr-1 font-medium text-emerald-300/80">{t("glossary.howLabel")}：</span>
+          <span className="font-medium text-emerald-300/80">
+            {t("glossary.howLabel")}
+            {t("common.colon")}
+          </span>
           {how}
         </span>
       </ViewportPopover>

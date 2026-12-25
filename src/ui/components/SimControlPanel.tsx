@@ -4,6 +4,9 @@ import {
   DEG_TO_RAD,
   RAD_TO_DEG,
   SEA_STATE_PRESETS,
+  SHARED_UNIT_LABELS,
+  normalizeLocale,
+  type AppLocale,
   type AutopilotMode,
   type AutopilotState,
   type ReefLevel,
@@ -342,15 +345,17 @@ function ToggleSwitch({
 function AutopilotTargetReadout({
   autopilot,
   magVarDeg,
+  locale,
 }: {
   autopilot: AutopilotState;
   magVarDeg: number;
+  locale: AppLocale;
 }) {
   const { t } = useTranslation();
   if (autopilot.mode === "heading") {
     return (
       <span data-testid="ap-target-readout" className="font-mono text-xs text-cyan-200">
-        {formatBearingWithRef(autopilot.targetRad, magVarDeg)}
+        {formatBearingWithRef(autopilot.targetRad, magVarDeg, locale)}
       </span>
     );
   }
@@ -402,7 +407,9 @@ export function SimControlPanel({
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
 } = {}) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
+  const units = SHARED_UNIT_LABELS[locale];
   const mode = useAppStore((state) => state.mode);
   const activeMissionId = useAppStore((state) => state.activeMissionId);
   const vesselProfileId = useAppStore((state) => state.vesselProfileId);
@@ -552,8 +559,8 @@ export function SimControlPanel({
               fillFrom={0}
               valueText={
                 speedUnit === "mps"
-                  ? formatSpeedWithUnit(wind.trueWindSpeedMps, speedUnit)
-                  : `${formatSpeedWithUnit(wind.trueWindSpeedMps, speedUnit)} · ${wind.trueWindSpeedMps.toFixed(1)} m/s`
+                  ? formatSpeedWithUnit(wind.trueWindSpeedMps, speedUnit, 1, locale)
+                  : `${formatSpeedWithUnit(wind.trueWindSpeedMps, speedUnit, 1, locale)} · ${wind.trueWindSpeedMps.toFixed(1)} m/s`
               }
               onChange={(trueWindSpeedMps) => updateWindWithCoupling({ trueWindSpeedMps })}
             />
@@ -564,7 +571,7 @@ export function SimControlPanel({
               min={0}
               max={360}
               step={1}
-              valueText={formatBearingWithRef(wind.trueWindDirRad, magVarDeg)}
+              valueText={formatBearingWithRef(wind.trueWindDirRad, magVarDeg, locale)}
               // Bearings live in [0, 2π), so the far end of the slider is north again.
               onChange={(deg) =>
                 updateWindWithCoupling({ trueWindDirRad: (deg % 360) * DEG_TO_RAD })
@@ -590,8 +597,8 @@ export function SimControlPanel({
                   fillFrom={0}
                   valueText={
                     speedUnit === "mps"
-                      ? `±${formatSpeedWithUnit(windVariation.gustAmplitudeMps, speedUnit)}`
-                      : `±${formatSpeedWithUnit(windVariation.gustAmplitudeMps, speedUnit)} · ${windVariation.gustAmplitudeMps.toFixed(1)} m/s`
+                      ? `±${formatSpeedWithUnit(windVariation.gustAmplitudeMps, speedUnit, 1, locale)}`
+                      : `±${formatSpeedWithUnit(windVariation.gustAmplitudeMps, speedUnit, 1, locale)} · ${windVariation.gustAmplitudeMps.toFixed(1)} m/s`
                   }
                   onChange={(gustAmplitudeMps) => setWindVariation({ gustAmplitudeMps })}
                 />
@@ -623,15 +630,15 @@ export function SimControlPanel({
               >
                 <span>
                   <span className="text-slate-400">{t("sim.seaHs")}</span>{" "}
-                  {seaState.waveHeightM.toFixed(2)} m
+                  {seaState.waveHeightM.toFixed(2)} {units.distanceM}
                 </span>
                 <span>
                   <span className="text-slate-400">{t("sim.seaPeriodShort")}</span>{" "}
-                  {seaState.wavePeriodSec.toFixed(1)} s
+                  {seaState.wavePeriodSec.toFixed(1)} {units.seconds}
                 </span>
                 <span>
                   <span className="text-slate-400">{t("sim.seaDirShort")}</span>{" "}
-                  {formatBearingWithRef(seaState.waveDirRad, magVarDeg)}
+                  {formatBearingWithRef(seaState.waveDirRad, magVarDeg, locale)}
                 </span>
               </div>
             ) : (
@@ -644,7 +651,7 @@ export function SimControlPanel({
                   max={3.5}
                   step={0.05}
                   fillFrom={0}
-                  valueText={`${seaState.waveHeightM.toFixed(2)} m`}
+                  valueText={`${seaState.waveHeightM.toFixed(2)} ${units.distanceM}`}
                   onChange={(waveHeightM) => setSeaState({ waveHeightM })}
                 />
                 <SliderRow
@@ -655,7 +662,7 @@ export function SimControlPanel({
                   max={10}
                   step={0.1}
                   fillFrom={3.5}
-                  valueText={`${seaState.wavePeriodSec.toFixed(1)} s`}
+                  valueText={`${seaState.wavePeriodSec.toFixed(1)} ${units.seconds}`}
                   onChange={(wavePeriodSec) => setSeaState({ wavePeriodSec })}
                 />
                 <SliderRow
@@ -665,7 +672,7 @@ export function SimControlPanel({
                   min={0}
                   max={360}
                   step={1}
-                  valueText={formatBearingWithRef(seaState.waveDirRad, magVarDeg)}
+                  valueText={formatBearingWithRef(seaState.waveDirRad, magVarDeg, locale)}
                   onChange={(deg) => setSeaState({ waveDirRad: (deg % 360) * DEG_TO_RAD })}
                 />
               </div>
@@ -684,8 +691,8 @@ export function SimControlPanel({
               fillFrom={0}
               valueText={
                 speedUnit === "mps"
-                  ? formatSpeedWithUnit(current.speedMps, speedUnit)
-                  : `${formatSpeedWithUnit(current.speedMps, speedUnit)} · ${current.speedMps.toFixed(1)} m/s`
+                  ? formatSpeedWithUnit(current.speedMps, speedUnit, 1, locale)
+                  : `${formatSpeedWithUnit(current.speedMps, speedUnit, 1, locale)} · ${current.speedMps.toFixed(1)} m/s`
               }
               onChange={(speedMps) => setCurrent({ speedMps })}
             />
@@ -696,7 +703,7 @@ export function SimControlPanel({
               min={0}
               max={360}
               step={1}
-              valueText={formatBearingWithRef(current.setDirRad, magVarDeg)}
+              valueText={formatBearingWithRef(current.setDirRad, magVarDeg, locale)}
               onChange={(deg) => setCurrent({ setDirRad: (deg % 360) * DEG_TO_RAD })}
             />
           </section>
@@ -710,7 +717,11 @@ export function SimControlPanel({
                   </GlossaryTerm>
                 </span>
                 {autopilot.mode !== "off" && (
-                  <AutopilotTargetReadout autopilot={autopilot} magVarDeg={magVarDeg} />
+                  <AutopilotTargetReadout
+                    autopilot={autopilot}
+                    magVarDeg={magVarDeg}
+                    locale={locale}
+                  />
                 )}
               </div>
               <SegmentedControl

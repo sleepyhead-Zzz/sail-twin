@@ -208,6 +208,43 @@ describe("TrainingMissionPanel, ScorecardModal, and offline HTML report export",
     expect(zhReport).toContain("迎风抢风换舷专练");
     expect(zhReport).not.toMatch(/https?:\/\//i);
   });
+
+  it("buildScorecardHtmlReport avoids raw missionId leak when dataset is missing and never borrows active harbor course for open-water-default", () => {
+    // Active course is nearshore harbor, while scorecard belongs to open-water-default with no linked dataset.
+    useAppStore.getState().setActiveCourse(getCoursePreset("nearshore-harbor"));
+
+    const orphanCard = {
+      id: "sc-orphan-1",
+      missionId: "windward-leeward" as const,
+      courseId: "open-water-default",
+      vesselProfileId: "racer-11m" as const,
+      completedAtMs: Date.UTC(2026, 6, 1, 12, 0, 0),
+      durationSec: 45,
+      distanceM: 0,
+      completionStatus: "incomplete" as const,
+      baseScore: 40,
+      totalPenaltyPoints: 0,
+      totalScore: 40,
+      grade: "Incomplete" as const,
+      meanPolarEfficiencyPct: null,
+      validPolarRatio: 0,
+      maxAbsRollRad: 0,
+      dimensions: [],
+      objectives: [],
+      penalties: [],
+    };
+
+    const zhHtml = buildScorecardHtmlReport(orphanCard, "zh-CN");
+    expect(zhHtml).not.toContain("windward-leeward");
+    expect(zhHtml).toContain("开阔海域");
+    expect(zhHtml).not.toContain("近岸防波堤训练港");
+    expect(zhHtml).not.toContain("西防波堤");
+
+    const enHtml = buildScorecardHtmlReport(orphanCard, "en");
+    expect(enHtml).not.toContain("windward-leeward");
+    expect(enHtml).toContain("Open Water");
+    expect(enHtml).not.toContain("Nearshore Harbor");
+  });
 });
 
 describe("CourseEditorModal helpers, custom course persistence, and rendering", () => {

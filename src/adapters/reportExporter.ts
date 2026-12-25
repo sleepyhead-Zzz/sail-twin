@@ -1,11 +1,25 @@
 import {
   MPS_TO_KNOTS,
   RAD_TO_DEG,
+  SHARED_DIMENSION_LABELS,
+  SHARED_MISSION_TITLES,
+  SHARED_OBJECTIVE_LABELS,
+  SHARED_PENALTY_LABELS,
+  SHARED_REPORT_STRINGS,
+  SHARED_UNIT_LABELS,
+  normalizeLocale,
+  resolveCollisionTargetLabel,
+  resolveCourseName,
+  resolveCourseNameById,
+  resolveDatasetDisplayName,
+  resolveGradeLabel,
+  resolveMarkLabel,
+  resolveVesselName,
+  type AppLocale,
   type CourseSpec,
-  type MissionGrade,
-  type MissionId,
   type MissionScorecard,
-  type PenaltyKind,
+  type SharedReportStrings,
+  type SpeedUnit,
   type TelemetryDataset,
 } from "@/contracts";
 import {
@@ -18,247 +32,7 @@ import {
 export interface ExportScorecardHtmlOptions {
   readonly course?: CourseSpec | null;
   readonly missionTitle?: string;
-}
-
-interface ReportStrings {
-  readonly titlePrefix: string;
-  readonly subtitle: string;
-  readonly completed: string;
-  readonly incomplete: string;
-  readonly baseScore: string;
-  readonly penaltiesDeducted: string;
-  readonly vessel: string;
-  readonly course: string;
-  readonly track: string;
-  readonly completedAt: string;
-  readonly kpiSection: string;
-  readonly duration: string;
-  readonly distance: string;
-  readonly meanSog: string;
-  readonly maxSog: string;
-  readonly meanPolar: string;
-  readonly polarCoverage: string;
-  readonly maxHeel: string;
-  readonly maneuversCount: string;
-  readonly dimensionsSection: string;
-  readonly objectivesSection: string;
-  readonly trackSection: string;
-  readonly polarSection: string;
-  readonly maneuversSection: string;
-  readonly penaltiesSection: string;
-  readonly noTrackData: string;
-  readonly noPolarData: string;
-  readonly noManeuvers: string;
-  readonly noPenalties: string;
-  readonly colTime: string;
-  readonly colKind: string;
-  readonly colTransition: string;
-  readonly colPreSpeed: string;
-  readonly colMinSpeed: string;
-  readonly colLoss: string;
-  readonly colRecovery: string;
-  readonly colTarget: string;
-  readonly colPoints: string;
-  readonly tack: string;
-  readonly gybe: string;
-  readonly port: string;
-  readonly starboard: string;
-  readonly pending: string;
-  readonly pass: string;
-  readonly miss: string;
-  readonly required: string;
-  readonly optional: string;
-  readonly footerNote: string;
-  readonly missionTitles: Readonly<Record<MissionId, string>>;
-  readonly penaltyLabels: Readonly<Record<PenaltyKind, string>>;
-  readonly gradeLabels: Readonly<Record<MissionGrade, string>>;
-  readonly labelKeys: Readonly<Record<string, string>>;
-}
-
-const EN_STRINGS: ReportStrings = {
-  titlePrefix: "vela-sim Training Assessment Report",
-  subtitle: "Offline Printable Sailing Digital Twin Debrief",
-  completed: "Completed",
-  incomplete: "Incomplete",
-  baseScore: "Base Score",
-  penaltiesDeducted: "Penalties",
-  vessel: "Vessel",
-  course: "Course",
-  track: "Track",
-  completedAt: "Completed (UTC)",
-  kpiSection: "Voyage & Performance Summary",
-  duration: "Duration",
-  distance: "Distance",
-  meanSog: "Mean SOG",
-  maxSog: "Max SOG",
-  meanPolar: "Mean %Polar",
-  polarCoverage: "Valid Polar Coverage",
-  maxHeel: "Max |Heel|",
-  maneuversCount: "Tacks / Gybes",
-  dimensionsSection: "Score Breakdown",
-  objectivesSection: "Mission Objectives",
-  trackSection: "2D Track & Course Overlay",
-  polarSection: "Polar Performance Envelope",
-  maneuversSection: "Maneuver Events (Tacks & Gybes)",
-  penaltiesSection: "Penalty Events",
-  noTrackData: "No track samples recorded.",
-  noPolarData: "Insufficient wind/track data for polar plot.",
-  noManeuvers: "No tack or gybe maneuvers detected.",
-  noPenalties: "No penalties recorded — clean run.",
-  colTime: "Time",
-  colKind: "Type",
-  colTransition: "Transition",
-  colPreSpeed: "Pre SOG",
-  colMinSpeed: "Min SOG",
-  colLoss: "Speed Loss",
-  colRecovery: "Recovery",
-  colTarget: "Target",
-  colPoints: "Deduction",
-  tack: "Tack",
-  gybe: "Gybe",
-  port: "Port",
-  starboard: "Starboard",
-  pending: "Pending",
-  pass: "PASS",
-  miss: "MISS",
-  required: "Required",
-  optional: "Bonus",
-  footerNote: "Generated offline by vela-sim — zero external assets required.",
-  missionTitles: {
-    "tack-drill": "Upwind Tacking Drill",
-    "gybe-trim": "Downwind Gybe & Sail Trim",
-    "windward-leeward": "Windward-Leeward Mark Rounding",
-    "heavy-weather": "Heavy Weather & Knockdown Control",
-    "harbor-approach": "Nearshore Harbor Departure & Approach",
-  },
-  penaltyLabels: {
-    buoy: "Buoy Collision",
-    dock: "Dock Contact",
-    breakwater: "Breakwater Impact",
-    boundary: "Course Boundary Violation",
-    "irons-stall": "Stalled in Irons (> 8s)",
-  },
-  gradeLabels: {
-    S: "Grade S",
-    A: "Grade A",
-    B: "Grade B",
-    C: "Grade C",
-    D: "Grade D",
-    Incomplete: "Incomplete",
-  },
-  labelKeys: {
-    "scorecard.dim.courseCompletion": "Course Completion",
-    "scorecard.dim.polarEfficiency": "Polar Efficiency",
-    "scorecard.dim.vmgTactics": "VMG & Tactics",
-    "scorecard.dim.safetyTrim": "Safety & Trim",
-    "scorecard.dim.maneuverQuality": "Maneuver Quality",
-    "training.obj.completeTacks": "Complete Required Tacks",
-    "training.obj.completeGybes": "Complete Required Gybes",
-    "training.obj.maintainPace": "Maintain Target %Polar Pace",
-    "training.obj.crossStartGate": "Cross Start Gate",
-    "training.obj.roundWindward": "Round Windward Mark",
-    "training.obj.roundLeeward": "Round Leeward Mark",
-    "training.obj.crossFinishGate": "Cross Finish Gate",
-    "training.obj.heavyWeatherControl": "Heavy-Weather Control Duration",
-    "training.obj.enterHarborChannel": "Enter Harbor Channel Gate",
-    "training.obj.roundBasinMark": "Round Basin Turning Mark",
-    "training.obj.approachBerthGate": "Exit Harbor Finish Gate",
-  },
-};
-
-const ZH_STRINGS: ReportStrings = {
-  titlePrefix: "vela-sim 航海实训考核复盘报告",
-  subtitle: "离线可打印帆船数字孪生评估单",
-  completed: "已完成",
-  incomplete: "未完成",
-  baseScore: "基础分",
-  penaltiesDeducted: "总扣分",
-  vessel: "船型",
-  course: "赛道",
-  track: "航迹",
-  completedAt: "完成时间 (UTC)",
-  kpiSection: "航次与性能核心指标",
-  duration: "用时",
-  distance: "航程",
-  meanSog: "平均航速",
-  maxSog: "最高航速",
-  meanPolar: "平均 %Polar",
-  polarCoverage: "有效极速样本率",
-  maxHeel: "最大横倾",
-  maneuversCount: "迎风/顺风换舷",
-  dimensionsSection: "分项评分拆解",
-  objectivesSection: "考核任务目标",
-  trackSection: "二维航迹与赛道叠加图",
-  polarSection: "Polar 极速性能包络图",
-  maneuversSection: "换舷事件明细",
-  penaltiesSection: "违规与碰撞扣分记录",
-  noTrackData: "无可用航迹采样数据。",
-  noPolarData: "风速或航迹样本不足，无法绘制极速包络。",
-  noManeuvers: "未检测到迎风或顺风换舷事件。",
-  noPenalties: "全程零违规、零碰撞扣分。",
-  colTime: "时刻",
-  colKind: "类型",
-  colTransition: "受风切换",
-  colPreSpeed: "换前航速",
-  colMinSpeed: "最低航速",
-  colLoss: "速度损失",
-  colRecovery: "恢复耗时",
-  colTarget: "目标对象",
-  colPoints: "扣分",
-  tack: "迎风换舷",
-  gybe: "顺风换舷",
-  port: "左舷",
-  starboard: "右舷",
-  pending: "未恢复",
-  pass: "达标",
-  miss: "未达标",
-  required: "必选",
-  optional: "附加",
-  footerNote: "由 vela-sim 离线生成 —— 无需任何外部网络资源即可打印或存档。",
-  missionTitles: {
-    "tack-drill": "迎风抢风换舷专练",
-    "gybe-trim": "顺风换舷与控帆配平",
-    "windward-leeward": "上下风绕标赛考核",
-    "heavy-weather": "大风强浪防压倒控船",
-    "harbor-approach": "近岸防波堤出港与靠泊避碰",
-  },
-  penaltyLabels: {
-    buoy: "碰撞浮标",
-    dock: "擦碰码头",
-    breakwater: "碰撞防波堤",
-    boundary: "驶出安全边界",
-    "irons-stall": "禁风区停船超时 (>8s)",
-  },
-  gradeLabels: {
-    S: "评定 S 级",
-    A: "评定 A 级",
-    B: "评定 B 级",
-    C: "评定 C 级",
-    D: "评定 D 级",
-    Incomplete: "未通过",
-  },
-  labelKeys: {
-    "scorecard.dim.courseCompletion": "航线与目标完成度",
-    "scorecard.dim.polarEfficiency": "Polar 极速效率",
-    "scorecard.dim.vmgTactics": "VMG 与战术节奏",
-    "scorecard.dim.safetyTrim": "安全控船与配平",
-    "scorecard.dim.maneuverQuality": "换舷操作质量",
-    "training.obj.completeTacks": "完成规定迎风换舷",
-    "training.obj.completeGybes": "完成规定顺风换舷",
-    "training.obj.maintainPace": "保持目标 %Polar 航速",
-    "training.obj.crossStartGate": "正向穿越起航门",
-    "training.obj.roundWindward": "合规绕过上风标",
-    "training.obj.roundLeeward": "合规绕过下风标",
-    "training.obj.crossFinishGate": "穿越终点门完赛",
-    "training.obj.heavyWeatherControl": "大风强浪稳态控船",
-    "training.obj.enterHarborChannel": "穿越港池入口航道门",
-    "training.obj.roundBasinMark": "绕过港池转向浮标",
-    "training.obj.approachBerthGate": "安全驶出终点门",
-  },
-};
-
-function getStrings(locale: string): ReportStrings {
-  return locale.toLowerCase().startsWith("zh") ? ZH_STRINGS : EN_STRINGS;
+  readonly speedUnit?: SpeedUnit;
 }
 
 /** Escapes text for safe embedding inside HTML elements and quoted attributes. */
@@ -271,7 +45,7 @@ export function escapeHtml(raw: string): string {
     .replaceAll("'", "&#39;");
 }
 
-function formatDuration(sec: number): string {
+function formatClock(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return "0:00";
   const total = Math.round(sec);
   const mins = Math.floor(total / 60);
@@ -279,15 +53,64 @@ function formatDuration(sec: number): string {
   return `${mins}:${String(rem).padStart(2, "0")}`;
 }
 
-function formatDistance(meters: number): string {
-  if (!Number.isFinite(meters) || meters <= 0) return "0 m";
-  const nm = meters / 1852;
-  return meters >= 1000 ? `${meters.toFixed(0)} m (${nm.toFixed(2)} NM)` : `${meters.toFixed(1)} m`;
+function formatSeconds(sec: number, locale: AppLocale, fractionDigits = 1): string {
+  const unit = SHARED_UNIT_LABELS[locale].seconds;
+  if (!Number.isFinite(sec) || sec <= 0) {
+    return locale === "zh-CN" ? `0 ${unit}` : `0${unit}`;
+  }
+  const formatted = sec.toFixed(fractionDigits);
+  return locale === "zh-CN" ? `${formatted} ${unit}` : `${formatted}${unit}`;
 }
 
-function formatKnots(mps: number): string {
+function formatDurationKpi(sec: number, locale: AppLocale): string {
+  const unit = SHARED_UNIT_LABELS[locale].seconds;
+  if (!Number.isFinite(sec) || sec <= 0) {
+    return locale === "zh-CN" ? `0 ${unit}` : `0${unit}`;
+  }
+  const total = Math.round(sec);
+  const mins = Math.floor(total / 60);
+  const rem = total % 60;
+  if (mins === 0) {
+    return locale === "zh-CN" ? `${rem} ${unit}` : `${rem}${unit}`;
+  }
+  return locale === "zh-CN"
+    ? `${mins} 分 ${String(rem).padStart(2, "0")} ${unit}`
+    : `${mins}m ${String(rem).padStart(2, "0")}${unit}`;
+}
+
+function formatDistance(meters: number, locale: AppLocale): string {
+  const units = SHARED_UNIT_LABELS[locale];
+  if (!Number.isFinite(meters) || meters <= 0) return `0 ${units.distanceM}`;
+  const nm = meters / 1852;
+  return meters >= 1000
+    ? `${meters.toFixed(0)} ${units.distanceM} (${nm.toFixed(2)} ${units.distanceNm})`
+    : `${meters.toFixed(1)} ${units.distanceM}`;
+}
+
+function convertSpeed(mps: number, speedUnit: SpeedUnit): number {
+  switch (speedUnit) {
+    case "knots":
+      return mps * MPS_TO_KNOTS;
+    case "mps":
+      return mps;
+    case "kmh":
+      return mps * 3.6;
+  }
+}
+
+function formatSpeed(mps: number, speedUnit: SpeedUnit, locale: AppLocale): string {
   if (!Number.isFinite(mps)) return "—";
-  return `${(mps * MPS_TO_KNOTS).toFixed(1)} kn`;
+  const unit = SHARED_UNIT_LABELS[locale].speed[speedUnit];
+  return `${convertSpeed(mps, speedUnit).toFixed(1)} ${unit}`;
+}
+
+function formatCompletedAtUtc(completedAtMs: number, locale: AppLocale): string {
+  const formatted = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "medium",
+    timeZone: "UTC",
+  }).format(new Date(completedAtMs));
+  return `${formatted} UTC`;
 }
 
 function formatLabelKey(key: string): string {
@@ -298,8 +121,16 @@ function formatLabelKey(key: string): string {
     .replace(/^\w/, (c) => c.toUpperCase());
 }
 
-function resolveLabelKey(key: string, strings: ReportStrings): string {
-  return strings.labelKeys[key] ?? formatLabelKey(key);
+function resolveDimensionLabel(labelKey: string, locale: AppLocale): string {
+  const leaf = labelKey.includes(".") ? labelKey.slice(labelKey.lastIndexOf(".") + 1) : labelKey;
+  const dims = SHARED_DIMENSION_LABELS[locale] as Readonly<Record<string, string>>;
+  return dims[leaf] ?? formatLabelKey(labelKey);
+}
+
+function resolveObjectiveLabel(labelKey: string, locale: AppLocale): string {
+  const leaf = labelKey.includes(".") ? labelKey.slice(labelKey.lastIndexOf(".") + 1) : labelKey;
+  const objs = SHARED_OBJECTIVE_LABELS[locale] as Readonly<Record<string, string>>;
+  return objs[leaf] ?? formatLabelKey(labelKey);
 }
 
 function gradeAccentColor(grade: MissionScorecard["grade"]): string {
@@ -323,8 +154,10 @@ function renderTrackSvg(
   dataset: TelemetryDataset | null,
   analytics: VoyageAnalytics | null,
   course: CourseSpec | null | undefined,
-  strings: ReportStrings,
+  strings: SharedReportStrings,
+  locale: AppLocale,
 ): string {
+  const units = SHARED_UNIT_LABELS[locale];
   const frames = dataset?.frames ?? [];
   const hasCourse =
     course !== null &&
@@ -434,9 +267,10 @@ function renderTrackSvg(
       const mx = sx(mark.anchorX);
       const my = sy(mark.anchorZ);
       const color = mark.color ?? "#f97316";
+      const label = resolveMarkLabel(mark, locale);
       parts.push(
         `<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4.5" fill="${escapeHtml(color)}" stroke="#ffffff" stroke-width="1.2"/>`,
-        `<text x="${(mx + 7).toFixed(1)}" y="${(my + 3).toFixed(1)}" fill="#e2e8f0" font-size="9" font-family="ui-monospace,monospace">${escapeHtml(mark.label)}</text>`,
+        `<text x="${(mx + 7).toFixed(1)}" y="${(my + 3).toFixed(1)}" fill="#e2e8f0" font-size="9" font-family="ui-monospace,monospace">${escapeHtml(label)}</text>`,
       );
     }
   }
@@ -478,7 +312,7 @@ function renderTrackSvg(
     `<g transform="translate(${W - 22}, 22)">`,
     `<line x1="0" y1="10" x2="0" y2="-8" stroke="#94a3b8" stroke-width="1.4"/>`,
     `<polygon points="0,-11 -3.5,-4 3.5,-4" fill="#38bdf8"/>`,
-    `<text x="0" y="20" text-anchor="middle" fill="#94a3b8" font-size="9" font-family="ui-monospace,monospace">N</text>`,
+    `<text x="0" y="20" text-anchor="middle" fill="#94a3b8" font-size="9" font-family="ui-monospace,monospace">${escapeHtml(units.cardinals.N)}</text>`,
     `</g>`,
   );
 
@@ -499,7 +333,7 @@ function renderTrackSvg(
   const barPx = niceMeters * scale;
   parts.push(
     `<line x1="14" y1="${H - 14}" x2="${(14 + barPx).toFixed(1)}" y2="${H - 14}" stroke="#e2e8f0" stroke-width="2"/>`,
-    `<text x="14" y="${H - 19}" fill="#cbd5e1" font-size="9" font-family="ui-monospace,monospace">${niceMeters} m</text>`,
+    `<text x="14" y="${H - 19}" fill="#cbd5e1" font-size="9" font-family="ui-monospace,monospace">${niceMeters} ${escapeHtml(units.distanceM)}</text>`,
     `</svg>`,
   );
 
@@ -509,9 +343,12 @@ function renderTrackSvg(
 function renderPolarSvg(
   scorecard: MissionScorecard,
   analytics: VoyageAnalytics | null,
-  strings: ReportStrings,
+  strings: SharedReportStrings,
+  locale: AppLocale,
+  speedUnit: SpeedUnit,
 ): string {
   const vessel = getVesselProfile(scorecard.vesselProfileId);
+  const speedUnitLabel = SHARED_UNIT_LABELS[locale].speed[speedUnit];
   const points = analytics?.points ?? [];
   const meanTws =
     points.length > 0 ? points.reduce((acc, p) => acc + p.twsMps, 0) / points.length : 7.5;
@@ -549,10 +386,10 @@ function renderPolarSvg(
   // Concentric rings
   for (let r = 1; r <= 3; r++) {
     const radius = (R * r) / 3;
-    const kn = ((ringMax * r) / 3) * MPS_TO_KNOTS;
+    const ringSpeed = convertSpeed((ringMax * r) / 3, speedUnit);
     parts.push(
       `<circle cx="${cx}" cy="${cy}" r="${radius.toFixed(1)}" fill="none" stroke="#1e293b" stroke-width="1"/>`,
-      `<text x="${(cx + 3).toFixed(1)}" y="${(cy - radius + 10).toFixed(1)}" fill="#64748b" font-size="8" font-family="ui-monospace,monospace">${kn.toFixed(1)}kn</text>`,
+      `<text x="${(cx + 3).toFixed(1)}" y="${(cy - radius + 10).toFixed(1)}" fill="#64748b" font-size="8" font-family="ui-monospace,monospace">${ringSpeed.toFixed(1)} ${escapeHtml(speedUnitLabel)}</text>`,
     );
   }
 
@@ -626,7 +463,7 @@ function renderPolarSvg(
   }
 
   parts.push(
-    `<text x="10" y="${H - 8}" fill="#94a3b8" font-size="8.5" font-family="ui-monospace,monospace">TWS ${(refTws * MPS_TO_KNOTS).toFixed(1)} kn</text>`,
+    `<text x="10" y="${H - 8}" fill="#94a3b8" font-size="8.5" font-family="ui-monospace,monospace">${escapeHtml(strings.twsLabel)} ${escapeHtml(formatSpeed(refTws, speedUnit, locale))}</text>`,
     `</svg>`,
   );
 
@@ -645,23 +482,31 @@ export function exportScorecardHtml(
   locale: string = "en",
   options: ExportScorecardHtmlOptions = {},
 ): string {
-  const s = getStrings(locale);
-  const langAttr = locale.toLowerCase().startsWith("zh") ? "zh-CN" : "en";
-  const vessel = getVesselProfile(scorecard.vesselProfileId);
+  const loc = normalizeLocale(locale);
+  const speedUnit: SpeedUnit = options.speedUnit ?? "knots";
+  const s = SHARED_REPORT_STRINGS[loc];
+  const units = SHARED_UNIT_LABELS[loc];
+
+  const vesselName = resolveVesselName(scorecard.vesselProfileId, loc);
   const missionTitle =
-    options.missionTitle ?? s.missionTitles[scorecard.missionId] ?? scorecard.missionId;
-  const courseName = options.course?.name ?? scorecard.courseId;
-  const completedIso = new Date(scorecard.completedAtMs)
-    .toISOString()
-    .replace("T", " ")
-    .slice(0, 19);
+    options.missionTitle ?? SHARED_MISSION_TITLES[loc][scorecard.missionId] ?? scorecard.missionId;
+  const courseName = options.course
+    ? resolveCourseName(options.course, loc)
+    : resolveCourseNameById(scorecard.courseId, loc);
+  const trackName = dataset ? resolveDatasetDisplayName(dataset.meta, loc) : "—";
+  const completedAtText = formatCompletedAtUtc(scorecard.completedAtMs, loc);
   const accent = gradeAccentColor(scorecard.grade);
+  const gradeLabel = resolveGradeLabel(scorecard.grade, loc);
   const statusLabel = scorecard.completionStatus === "completed" ? s.completed : s.incomplete;
 
   const meanSog =
-    analytics?.summary.empty === false ? formatKnots(analytics.summary.meanSogMps) : "—";
+    analytics?.summary.empty === false
+      ? formatSpeed(analytics.summary.meanSogMps, speedUnit, loc)
+      : "—";
   const maxSog =
-    analytics?.summary.empty === false ? formatKnots(analytics.summary.maxSogMps) : "—";
+    analytics?.summary.empty === false
+      ? formatSpeed(analytics.summary.maxSogMps, speedUnit, loc)
+      : "—";
   const meanPolar =
     scorecard.meanPolarEfficiencyPct !== null
       ? `${scorecard.meanPolarEfficiencyPct.toFixed(1)}%`
@@ -678,7 +523,7 @@ export function exportScorecardHtml(
       return `
         <div class="dim-row">
           <div class="dim-head">
-            <span>${escapeHtml(resolveLabelKey(dim.labelKey, s))} <small>(${dim.weightPct.toFixed(0)}%)</small></span>
+            <span>${escapeHtml(resolveDimensionLabel(dim.labelKey, loc))} <small>(${dim.weightPct.toFixed(0)}%)</small></span>
             <span class="mono">${dim.score.toFixed(1)} / 100 · +${dim.weightedPoints.toFixed(1)}</span>
           </div>
           <div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
@@ -697,7 +542,7 @@ export function exportScorecardHtml(
       return `
         <li class="obj-item">
           <span class="badge ${badgeClass}">${escapeHtml(badgeText)}</span>
-          <span class="obj-label">${escapeHtml(resolveLabelKey(obj.labelKey, s))}${escapeHtml(progressText)}</span>
+          <span class="obj-label">${escapeHtml(resolveObjectiveLabel(obj.labelKey, loc))}${escapeHtml(progressText)}</span>
           <span class="obj-req">${escapeHtml(obj.required ? s.required : s.optional)}</span>
         </li>`;
     })
@@ -728,13 +573,13 @@ export function exportScorecardHtml(
                 const recoveryLabel =
                   m.status === "pending" || m.recoverySec === null
                     ? s.pending
-                    : `${m.recoverySec.toFixed(1)}s`;
+                    : formatSeconds(m.recoverySec, loc, 1);
                 return `<tr>
-                  <td class="mono">${escapeHtml(formatDuration(m.timestampSec))}</td>
+                  <td class="mono">${escapeHtml(formatClock(m.timestampSec))}</td>
                   <td>${escapeHtml(kindLabel)}</td>
                   <td>${escapeHtml(fromLabel)} → ${escapeHtml(toLabel)}</td>
-                  <td class="mono">${escapeHtml(formatKnots(m.preSpeedMps))}</td>
-                  <td class="mono">${escapeHtml(formatKnots(m.minSpeedMps))}</td>
+                  <td class="mono">${escapeHtml(formatSpeed(m.preSpeedMps, speedUnit, loc))}</td>
+                  <td class="mono">${escapeHtml(formatSpeed(m.minSpeedMps, speedUnit, loc))}</td>
                   <td class="mono">${m.speedLossPct.toFixed(1)}%</td>
                   <td class="mono">${escapeHtml(recoveryLabel)}</td>
                 </tr>`;
@@ -758,11 +603,18 @@ export function exportScorecardHtml(
           <tbody>
             ${scorecard.penalties
               .map((p) => {
-                const label = s.penaltyLabels[p.kind] ?? p.kind;
+                const label = SHARED_PENALTY_LABELS[loc][p.kind] ?? p.kind;
+                const resolvedTarget = resolveCollisionTargetLabel(
+                  p.kind,
+                  p.targetId ?? "",
+                  options.course ?? null,
+                  loc,
+                );
+                const targetLabel = resolvedTarget || "—";
                 return `<tr>
-                  <td class="mono">${escapeHtml(formatDuration(p.timestampSec))}</td>
+                  <td class="mono">${escapeHtml(formatClock(p.timestampSec))}</td>
                   <td>${escapeHtml(label)}</td>
-                  <td class="mono">${escapeHtml(p.targetId ?? "—")}</td>
+                  <td>${escapeHtml(targetLabel)}</td>
                   <td class="mono penalty-pts">-${Math.abs(p.points).toFixed(1)}</td>
                 </tr>`;
               })
@@ -770,11 +622,11 @@ export function exportScorecardHtml(
           </tbody>
         </table>`;
 
-  const trackSvg = renderTrackSvg(dataset, analytics, options.course, s);
-  const polarSvg = renderPolarSvg(scorecard, analytics, s);
+  const trackSvg = renderTrackSvg(dataset, analytics, options.course, s, loc);
+  const polarSvg = renderPolarSvg(scorecard, analytics, s, loc, speedUnit);
 
   return `<!doctype html>
-<html lang="${langAttr}">
+<html lang="${loc}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -950,15 +802,15 @@ export function exportScorecardHtml(
         <div class="eyebrow">${escapeHtml(s.titlePrefix)} · ${escapeHtml(s.subtitle)}</div>
         <h1>${escapeHtml(missionTitle)}</h1>
         <div class="meta-line">
-          <span><strong>${escapeHtml(s.vessel)}:</strong> ${escapeHtml(vessel.name)}</span>
-          <span><strong>${escapeHtml(s.course)}:</strong> ${escapeHtml(courseName)}</span>
-          <span><strong>${escapeHtml(s.completedAt)}:</strong> <span class="mono">${escapeHtml(completedIso)}Z</span></span>
-          ${dataset ? `<span><strong>${escapeHtml(s.track)}:</strong> ${escapeHtml(dataset.meta.name)}</span>` : ""}
+          <span><strong>${escapeHtml(s.vessel)}${escapeHtml(units.colon)}</strong>${escapeHtml(vesselName)}</span>
+          <span><strong>${escapeHtml(s.course)}${escapeHtml(units.colon)}</strong>${escapeHtml(courseName)}</span>
+          <span><strong>${escapeHtml(s.completedAt)}${escapeHtml(units.colon)}</strong><span class="mono">${escapeHtml(completedAtText)}</span></span>
+          <span><strong>${escapeHtml(s.track)}${escapeHtml(units.colon)}</strong>${escapeHtml(trackName)}</span>
         </div>
       </div>
       <div class="score-card">
         <div class="score-num">${scorecard.totalScore.toFixed(1)}</div>
-        <div class="grade-pill">${escapeHtml(s.gradeLabels[scorecard.grade])}${scorecard.grade === "Incomplete" && s.gradeLabels[scorecard.grade] === statusLabel ? "" : ` · ${escapeHtml(statusLabel)}`}</div>
+        <div class="grade-pill">${escapeHtml(gradeLabel)}${gradeLabel === statusLabel ? "" : ` · ${escapeHtml(statusLabel)}`}</div>
         <div class="score-sub mono">${escapeHtml(s.baseScore)} ${scorecard.baseScore.toFixed(1)} / ${escapeHtml(s.penaltiesDeducted)} -${scorecard.totalPenaltyPoints.toFixed(1)}</div>
       </div>
     </header>
@@ -966,8 +818,8 @@ export function exportScorecardHtml(
     <section>
       <h2>${escapeHtml(s.kpiSection)}</h2>
       <div class="kpi-grid">
-        <div class="kpi"><div class="kpi-label">${escapeHtml(s.duration)}</div><div class="kpi-value">${escapeHtml(formatDuration(scorecard.durationSec))}</div></div>
-        <div class="kpi"><div class="kpi-label">${escapeHtml(s.distance)}</div><div class="kpi-value">${escapeHtml(formatDistance(scorecard.distanceM))}</div></div>
+        <div class="kpi"><div class="kpi-label">${escapeHtml(s.duration)}</div><div class="kpi-value">${escapeHtml(formatDurationKpi(scorecard.durationSec, loc))}</div></div>
+        <div class="kpi"><div class="kpi-label">${escapeHtml(s.distance)}</div><div class="kpi-value">${escapeHtml(formatDistance(scorecard.distanceM, loc))}</div></div>
         <div class="kpi"><div class="kpi-label">${escapeHtml(s.meanSog)}</div><div class="kpi-value">${escapeHtml(meanSog)}</div></div>
         <div class="kpi"><div class="kpi-label">${escapeHtml(s.maxSog)}</div><div class="kpi-value">${escapeHtml(maxSog)}</div></div>
         <div class="kpi"><div class="kpi-label">${escapeHtml(s.meanPolar)}</div><div class="kpi-value">${escapeHtml(meanPolar)}</div></div>

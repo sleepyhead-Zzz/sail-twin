@@ -4,6 +4,7 @@ import {
   createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type CourseSpec,
+  type DatasetAutoName,
   type MissionScorecard,
   type TelemetryDataset,
 } from "@/contracts";
@@ -41,7 +42,12 @@ function makeCourse(id: string, name: string): CourseSpec {
   };
 }
 
-function makeDataset(id: string, name: string, durationSec = 10): TelemetryDataset {
+function makeDataset(
+  id: string,
+  name: string,
+  durationSec = 10,
+  autoName?: DatasetAutoName,
+): TelemetryDataset {
   return {
     meta: {
       id,
@@ -50,6 +56,7 @@ function makeDataset(id: string, name: string, durationSec = 10): TelemetryDatas
       durationSec,
       frameCount: 2,
       originGeo: { latDeg: 36.05, lonDeg: 120.4 },
+      ...(autoName !== undefined && { autoName }),
     },
     fieldProvenance: createDefaultFieldProvenance("measured"),
     frames: [
@@ -238,6 +245,41 @@ describe("createMemoryVoyageRepository", () => {
     await repo.clear();
     expect(await repo.list()).toEqual([]);
   });
+
+  it("preserves deep-cloned autoName on save and strips autoName on manual rename", async () => {
+    const repo = createMemoryVoyageRepository();
+    const autoName: DatasetAutoName = {
+      kind: "mission",
+      missionId: "windward-leeward",
+      stamp: "14:30:00",
+    };
+    const ds = makeDataset("auto-mem-1", "Windward-Leeward 14:30:00", 42, autoName);
+
+    const saved = await repo.save(ds);
+    expect(saved.autoName).toEqual(autoName);
+    expect(saved.autoName).not.toBe(autoName);
+
+    const listed = await repo.list();
+    expect(listed[0]?.autoName).toEqual(autoName);
+
+    const loaded = await repo.get("auto-mem-1");
+    expect(loaded?.meta.autoName).toEqual(autoName);
+    expect(loaded?.meta.autoName).not.toBe(autoName);
+
+    const renamed = await repo.rename("auto-mem-1", "My Custom Regatta Run");
+    expect(renamed?.name).toBe("My Custom Regatta Run");
+    expect(renamed?.autoName).toBeUndefined();
+    expect("autoName" in (renamed ?? {})).toBe(false);
+
+    const listedAfter = await repo.list();
+    expect(listedAfter[0]?.autoName).toBeUndefined();
+    expect("autoName" in (listedAfter[0] ?? {})).toBe(false);
+
+    const loadedAfter = await repo.get("auto-mem-1");
+    expect(loadedAfter?.meta.name).toBe("My Custom Regatta Run");
+    expect(loadedAfter?.meta.autoName).toBeUndefined();
+    expect("autoName" in (loadedAfter?.meta ?? {})).toBe(false);
+  });
 });
 
 describe("createIndexedDbVoyageRepository", () => {
@@ -381,5 +423,43 @@ describe("createIndexedDbVoyageRepository", () => {
     expect(await mem.deleteCourse("mem-c")).toBe(true);
     expect(await mem.listScorecards()).toEqual([]);
     expect(await mem.listCourses()).toEqual([]);
+  });
+
+  it("preserves autoName across IndexedDB persistence and strips autoName on rename", async () => {
+    const { factory } = createMockIndexedDb();
+    const repoA = createIndexedDbVoyageRepository({
+      dbName: "vela-autoname-db",
+      indexedDB: factory,
+    });
+
+    const autoName: DatasetAutoName = { kind: "recorded", stamp: "09:15:22" };
+    const saved = await repoA.save(
+      makeDataset("auto-idb-1", "Recorded simulation 09:15:22", 25, autoName),
+    );
+    expect(saved.autoName).toEqual(autoName);
+
+    const repoB = createIndexedDbVoyageRepository({
+      dbName: "vela-autoname-db",
+      indexedDB: factory,
+    });
+    const listBefore = await repoB.list();
+    expect(listBefore[0]?.autoName).toEqual(autoName);
+    const loadedBefore = await repoB.get("auto-idb-1");
+    expect(loadedBefore?.meta.autoName).toEqual(autoName);
+
+    const renamed = await repoB.rename("auto-idb-1", "Afternoon Harbor Sail");
+    expect(renamed?.name).toBe("Afternoon Harbor Sail");
+    expect(renamed?.autoName).toBeUndefined();
+    expect("autoName" in (renamed ?? {})).toBe(false);
+
+    const listAfter = await repoB.list();
+    expect(listAfter[0]?.name).toBe("Afternoon Harbor Sail");
+    expect(listAfter[0]?.autoName).toBeUndefined();
+    expect("autoName" in (listAfter[0] ?? {})).toBe(false);
+
+    const loadedAfter = await repoB.get("auto-idb-1");
+    expect(loadedAfter?.meta.name).toBe("Afternoon Harbor Sail");
+    expect(loadedAfter?.meta.autoName).toBeUndefined();
+    expect("autoName" in (loadedAfter?.meta ?? {})).toBe(false);
   });
 });

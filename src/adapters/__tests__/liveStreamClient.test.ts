@@ -374,11 +374,104 @@ describe("createLiveStreamClient", () => {
     expect(sockets).toHaveLength(4);
   });
 
-  it("rejects invalid WebSocket URLs immediately with error status", () => {
+  it("rejects invalid WebSocket URLs immediately with error status and structured lastErrorDetail", () => {
     const client = createLiveStreamClient();
+
+    client.connect({ protocol: "signalk", url: "   " });
+    expect(client.getStatus()).toBe("error");
+    expect(client.getStats().lastErrorDetail).toEqual({ code: "url-required" });
+
     client.connect({ protocol: "signalk", url: "http://not-a-ws.example.com" });
     expect(client.getStatus()).toBe("error");
     expect(client.getStats().lastError).toContain("ws://");
+    expect(client.getStats().lastErrorDetail).toEqual({
+      code: "unsupported-scheme",
+      params: { scheme: "http:" },
+    });
+
+    client.connect({ protocol: "signalk", url: "not a valid url" });
+    expect(client.getStatus()).toBe("error");
+    expect(client.getStats().lastErrorDetail?.code).toBe("invalid-url");
+    expect(typeof client.getStats().lastErrorDetail?.params?.detail).toBe("string");
+
+    client.connect({ protocol: "simulated", url: "ws://localhost:3000/stream" });
+    expect(client.getStatus()).toBe("error");
+    expect(client.getStats().lastErrorDetail).toEqual({ code: "simulated-protocol-mismatch" });
+
+    vi.stubGlobal("WebSocket", undefined);
+    try {
+      const noWsClient = createLiveStreamClient();
+      noWsClient.connect({ protocol: "signalk", url: "ws://localhost:3000/stream" });
+      expect(noWsClient.getStatus()).toBe("error");
+      expect(noWsClient.getStats().lastErrorDetail).toEqual({ code: "ws-unavailable" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("populates structured lastErrorDetail for transport errors, close codes, construct/close failures, and resets on clean open", () => {
+    vi.useFakeTimers();
+    const sockets: MockWebSocket[] = [];
+    let shouldThrowConstruct = true;
+    const client = createLiveStreamClient({
+      webSocketFactory: (url) => {
+        if (shouldThrowConstruct) {
+          shouldThrowConstruct = false;
+          throw new Error("Socket constructor denied");
+        }
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+
+    client.connect({
+      protocol: "json",
+      url: "ws://localhost:8080/live",
+      reconnectBaseDelayMs: 500,
+    });
+    expect(client.getStatus()).toBe("reconnecting");
+    expect(client.getStats().lastErrorDetail).toEqual({ code: "ws-construct-failed" });
+
+    // Reconnect succeeds to construct socket; emit open clears lastErrorDetail
+    vi.advanceTimersByTime(500);
+    expect(sockets).toHaveLength(1);
+    sockets[0]!.emitOpen();
+    expect(client.getStatus()).toBe("connected");
+    expect(client.getStats().lastError).toBeNull();
+    expect(client.getStats().lastErrorDetail).toBeNull();
+
+    // Transport error populates transport-error
+    sockets[0]!.emitError();
+    expect(client.getStats().lastErrorDetail).toEqual({ code: "transport-error" });
+
+    // Close with numeric code populates connection-closed + { code }
+    sockets[0]!.emitClose(1006, "Lost link");
+    expect(client.getStatus()).toBe("reconnecting");
+    expect(client.getStats().lastErrorDetail).toEqual({
+      code: "connection-closed",
+      params: { code: 1006 },
+    });
+
+    // Reconnect and close without numeric code omits params
+    vi.advanceTimersByTime(500);
+    expect(sockets).toHaveLength(2);
+    sockets[1]!.readyState = 3;
+    sockets[1]!.onclose?.({});
+    expect(client.getStats().lastErrorDetail).toEqual({ code: "connection-closed" });
+
+    // Clean open resets lastErrorDetail back to null
+    vi.advanceTimersByTime(1000);
+    expect(sockets).toHaveLength(3);
+    sockets[2]!.emitOpen();
+    expect(client.getStats().lastErrorDetail).toBeNull();
+
+    // Throwing during close populates ws-close-failed
+    sockets[2]!.close = () => {
+      throw new Error("Close threw");
+    };
+    client.disconnect();
+    expect(client.getStats().lastErrorDetail).toEqual({ code: "ws-close-failed" });
   });
 
   it("routes seamlessly between simulated and WebSocket feeds via createTelemetryStreamPort", () => {

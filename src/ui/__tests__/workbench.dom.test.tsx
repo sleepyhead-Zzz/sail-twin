@@ -13,10 +13,13 @@ import {
 import { getCoursePreset } from "@/domain";
 import { collisionChannel, telemetryChannel, useAppStore } from "@/store";
 import { HudRoot } from "../HudRoot";
+import { GlossaryTerm } from "../components/GlossaryTerm";
 import { ImportModal } from "../components/ImportModal";
+import { LiveConnectModal } from "../components/LiveConnectModal";
 import { LiveStoryBanner } from "../components/LiveStoryBanner";
 import { PolarDiagram } from "../components/PolarDiagram";
 import { ScorecardModal } from "../components/ScorecardModal";
+import { ShortcutHelpModal } from "../components/ShortcutHelpModal";
 import { SimControlPanel } from "../components/SimControlPanel";
 import { TactileHelmBar } from "../components/TactileHelmBar";
 import { TacticalChart2D } from "../components/TacticalChart2D";
@@ -24,7 +27,8 @@ import { TelemetryHud } from "../components/TelemetryHud";
 import { TimelineBar } from "../components/TimelineBar";
 import { TrainingMissionPanel } from "../components/TrainingMissionPanel";
 import { VoyageChartsDrawer } from "../components/VoyageChartsDrawer";
-import { i18next } from "../i18n";
+import { VoyageLibraryDrawer } from "../components/VoyageLibraryDrawer";
+import { i18next, setAppLocale } from "../i18n";
 import { Z_LAYER } from "../layers";
 import { switchMode } from "../recording";
 import { SETTINGS_STORAGE_KEY } from "../settingsPersistence";
@@ -1064,5 +1068,237 @@ describe("Layering Fix regressions (D1–D15 & No-Go Story)", () => {
     expect(banner.getAttribute("data-point-of-sail")).toBe("close-hauled");
     expect(banner.textContent).toContain("极速效能 —");
     expect(banner.textContent).not.toContain("0%");
+  });
+});
+
+describe("i18n overhaul DOM regressions (punctuation, grades, autoName, units, modals)", () => {
+  it("isolates GlossaryTerm colon punctuation (: in en without ：, ： in zh-CN)", async () => {
+    await i18next.changeLanguage("en");
+    renderWithI18n(<GlossaryTerm term="sog" />);
+
+    const trigger = screen.getByTestId("glossary-trigger-sog");
+    fireEvent.focus(trigger);
+    const enPopover = screen.getByTestId("glossary-popover-sog");
+    expect(enPopover.textContent).toContain("What it is: ");
+    expect(enPopover.textContent).toContain("How to read it: ");
+    expect(enPopover.textContent).not.toContain("：");
+
+    await act(async () => {
+      await i18next.changeLanguage("zh-CN");
+    });
+    const zhPopover = screen.getByTestId("glossary-popover-sog");
+    expect(zhPopover.textContent).toContain("这是什么：");
+    expect(zhPopover.textContent).toContain("怎么看：");
+  });
+
+  it("renders ScorecardModal incomplete grade as 未完赛 in zh-CN and Incomplete in en", async () => {
+    trainingController.startMission("tack-drill", { useCoachGhost: false });
+    await trainingController.finishMission();
+
+    await i18next.changeLanguage("zh-CN");
+    renderWithI18n(<ScorecardModal />);
+    expect(screen.getByTestId("scorecard-grade").textContent).toBe("未完赛");
+    expect(screen.getByTestId("scorecard-grade").textContent).not.toContain("Incomplete");
+
+    await act(async () => {
+      await i18next.changeLanguage("en");
+    });
+    expect(screen.getByTestId("scorecard-grade").textContent).toBe("Incomplete");
+  });
+
+  it("dynamically localizes autoName voyages in VoyageLibraryDrawer and preserves manual renames across locale switches", async () => {
+    const base = makeTestDataset({ id: "rec-auto-1" });
+    const recordedAuto: TelemetryDataset = {
+      ...base,
+      meta: {
+        ...base.meta,
+        id: "rec-auto-1",
+        name: "仿真录制 12:34:56",
+        source: "recorded",
+        autoName: { kind: "recorded", stamp: "12:34:56" },
+      },
+    };
+    const missionAuto: TelemetryDataset = {
+      ...base,
+      meta: {
+        ...base.meta,
+        id: "mission-auto-1",
+        name: "迎风抢风换舷专练 12:35:00",
+        source: "recorded",
+        autoName: { kind: "mission", missionId: "tack-drill", stamp: "12:35:00" },
+      },
+    };
+
+    useAppStore.getState().registerDataset(recordedAuto);
+    useAppStore.getState().registerDataset(missionAuto);
+    useAppStore.getState().setVoyageLibraryOpen(true);
+
+    await act(async () => {
+      setAppLocale("zh-CN");
+    });
+    renderWithI18n(<VoyageLibraryDrawer />);
+
+    expect(screen.getByTestId("voyage-item-rec-auto-1").textContent).toContain("仿真录制 12:34:56");
+    expect(screen.getByTestId("voyage-item-mission-auto-1").textContent).toContain(
+      "迎风抢风换舷专练 12:35:00",
+    );
+
+    // Switching locale to English immediately re-translates both auto-named voyages.
+    await act(async () => {
+      setAppLocale("en");
+    });
+    expect(screen.getByTestId("voyage-item-rec-auto-1").textContent).toContain(
+      "Recorded simulation 12:34:56",
+    );
+    expect(screen.getByTestId("voyage-item-mission-auto-1").textContent).toContain(
+      "Upwind Tack Drill 12:35:00",
+    );
+
+    // No-op Enter in switched locale (without changing draft text) MUST preserve autoName!
+    fireEvent.click(screen.getByTestId("btn-voyage-rename-mission-auto-1"));
+    const missionInput = screen.getByTestId("input-rename-mission-auto-1") as HTMLInputElement;
+    expect(missionInput.value).toBe("Upwind Tack Drill 12:35:00");
+    fireEvent.submit(missionInput.closest("form")!);
+
+    expect(
+      useAppStore.getState().datasetRegistry.find((d) => d.meta.id === "mission-auto-1")?.meta
+        .autoName,
+    ).toEqual({ kind: "mission", missionId: "tack-drill", stamp: "12:35:00" });
+
+    // Manually renaming clears autoName and freezes the custom label across locale switches.
+    fireEvent.click(screen.getByTestId("btn-voyage-rename-rec-auto-1"));
+    const renameInput = screen.getByTestId("input-rename-rec-auto-1") as HTMLInputElement;
+    fireEvent.change(renameInput, { target: { value: "Qingdao Morning Practice" } });
+    fireEvent.submit(renameInput.closest("form")!);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("voyage-item-rec-auto-1").textContent).toContain(
+        "Qingdao Morning Practice",
+      );
+    });
+
+    await act(async () => {
+      setAppLocale("zh-CN");
+    });
+    expect(screen.getByTestId("voyage-item-rec-auto-1").textContent).toContain(
+      "Qingdao Morning Practice",
+    );
+    // The untouched mission voyage (even after no-op Enter in English) still follows locale!
+    expect(screen.getByTestId("voyage-item-mission-auto-1").textContent).toContain(
+      "迎风抢风换舷专练 12:35:00",
+    );
+  });
+
+  it("formats TrainingMissionPanel coaching cue values for harbor-slow-approach and boundary-warning across speedUnits and locales", async () => {
+    trainingController.startMission("harbor-approach", { useCoachGhost: false });
+    useAppStore.getState().setSpeedUnit("knots");
+    // Harbor boundary radius = 280m centered at (0,0): z=262 triggers boundary-warning (18m)
+    // and z>5 with sogMps=5.0 triggers harbor-slow-approach (5.0 m/s = 9.7 kn / 18.0 km/h).
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({
+        timestampSec: 12,
+        x: 0,
+        z: 262,
+        sogMps: 5.0,
+        headingRad: Math.PI,
+      }),
+    );
+    trainingController.tickMission();
+
+    await i18next.changeLanguage("zh-CN");
+    renderWithI18n(<TrainingMissionPanel />);
+
+    expect(screen.getByTestId("coaching-cue-boundary-warning").textContent).toContain("18 米");
+    expect(screen.getByTestId("coaching-cue-harbor-slow-approach").textContent).toContain("9.7 节");
+
+    await act(async () => {
+      await i18next.changeLanguage("en");
+    });
+    expect(screen.getByTestId("coaching-cue-boundary-warning").textContent).toContain("18 m");
+    expect(screen.getByTestId("coaching-cue-harbor-slow-approach").textContent).toContain("9.7 kn");
+
+    act(() => {
+      useAppStore.getState().setSpeedUnit("mps");
+    });
+    expect(screen.getByTestId("coaching-cue-harbor-slow-approach").textContent).toContain(
+      "5.0 m/s",
+    );
+
+    act(() => {
+      useAppStore.getState().setSpeedUnit("kmh");
+    });
+    expect(screen.getByTestId("coaching-cue-harbor-slow-approach").textContent).toContain(
+      "18.0 km/h",
+    );
+  });
+
+  it("formats LiveStoryBanner speed values according to speedUnit and active locale", async () => {
+    useAppStore.setState({ mode: "simulation", speedUnit: "knots" });
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({
+        headingRad: 90 * DEG_TO_RAD,
+        trueWindDirRad: 0,
+        trueWindSpeedMps: 8.0,
+        sogMps: 4.5,
+      }),
+    );
+
+    await i18next.changeLanguage("zh-CN");
+    renderWithI18n(<LiveStoryBanner />);
+    expect(screen.getByTestId("live-story-banner").textContent).toContain("节");
+
+    await act(async () => {
+      await i18next.changeLanguage("en");
+    });
+    expect(screen.getByTestId("live-story-banner").textContent).toContain("kn");
+
+    act(() => {
+      useAppStore.getState().setSpeedUnit("mps");
+    });
+    expect(screen.getByTestId("live-story-banner").textContent).toContain("m/s");
+
+    act(() => {
+      useAppStore.getState().setSpeedUnit("kmh");
+    });
+    expect(screen.getByTestId("live-story-banner").textContent).toContain("km/h");
+  });
+
+  it("localizes ShortcutHelpModal Space keycaps as 空格 in zh-CN and Space in en", async () => {
+    useAppStore.getState().setShortcutHelpOpen(true);
+
+    await i18next.changeLanguage("zh-CN");
+    renderWithI18n(<ShortcutHelpModal />);
+    const zhModal = screen.getByTestId("shortcut-help-modal");
+    expect(zhModal.textContent).toContain("空格");
+    expect(zhModal.textContent).not.toContain("Space");
+
+    await act(async () => {
+      await i18next.changeLanguage("en");
+    });
+    const enModal = screen.getByTestId("shortcut-help-modal");
+    expect(enModal.textContent).toContain("Space");
+    expect(enModal.textContent).not.toContain("空格");
+  });
+
+  it("renders localized LiveConnectModal error messages from liveStats.lastErrorDetail", async () => {
+    useAppStore.getState().setLiveStats({
+      lastError: 'Unsupported WebSocket scheme "http:" (expected ws:// or wss://).',
+      lastErrorDetail: {
+        code: "unsupported-scheme",
+        params: { scheme: "http:" },
+      },
+    });
+
+    await i18next.changeLanguage("zh-CN");
+    renderWithI18n(<LiveConnectModal onClose={vi.fn()} />);
+    const zhBanner = screen.getByTestId("live-error-banner");
+    expect(zhBanner.textContent).toContain("不支持的 WebSocket 协议");
+    expect(zhBanner.textContent).toContain("http:");
+
+    await act(async () => {
+      await i18next.changeLanguage("en");
+    });
+    const enBanner = screen.getByTestId("live-error-banner");
+    expect(enBanner.textContent).toContain('Unsupported WebSocket scheme "http:"');
   });
 });

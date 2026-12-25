@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import { normalizeLocale, type AppLocale, type SpeedUnit } from "@/contracts";
 import {
   computePointPolarMetrics,
   evaluateSailingNarrative,
@@ -8,6 +9,7 @@ import {
   type SailingNarrative,
 } from "@/domain";
 import { telemetryChannel, useAppStore } from "@/store";
+import { formatSpeedWithUnit } from "../format";
 
 const STORY_POLL_MS = 500;
 
@@ -28,37 +30,44 @@ function formatStoryHeadline(t: TFunction, narrative: SailingNarrative): string 
   }
 }
 
-function formatStoryDetail(t: TFunction, narrative: SailingNarrative): string {
+function formatStoryDetail(
+  t: TFunction,
+  narrative: SailingNarrative,
+  speedUnit: SpeedUnit,
+  locale: AppLocale,
+): string {
   const p = narrative.params;
   const polarText = p.polarPct === null ? t("hud.polarNa") : `${p.polarPct}%`;
+  const tws = formatSpeedWithUnit(p.twsMps, speedUnit, 1, locale);
+  const sog = formatSpeedWithUnit(p.sogMps, speedUnit, 1, locale);
   switch (narrative.detailKey) {
     case "story.detail.calm":
-      return t("story.detail.calm", { twsKt: p.twsKt });
+      return t("story.detail.calm", { tws });
     case "story.detail.irons":
       return t("story.detail.irons", { noGoDeg: p.noGoDeg });
     case "story.detail.heavyHeel":
-      return t("story.detail.heavyHeel", { heelDeg: p.heelDeg, sogKt: p.sogKt });
+      return t("story.detail.heavyHeel", { heelDeg: p.heelDeg, sog });
     case "story.detail.peak":
       return t("story.detail.peak", {
-        sogKt: p.sogKt,
+        sog,
         polarText,
         twaDeg: p.twaDeg,
       });
     case "story.detail.good":
       return t("story.detail.good", {
-        sogKt: p.sogKt,
+        sog,
         polarText,
         twaDeg: p.twaDeg,
         heelDeg: p.heelDeg,
       });
     case "story.detail.moderate":
       return t("story.detail.moderate", {
-        sogKt: p.sogKt,
+        sog,
         polarText,
         twaDeg: p.twaDeg,
       });
     default:
-      return t("story.detail.stalled", { sogKt: p.sogKt });
+      return t("story.detail.stalled", { sog });
   }
 }
 
@@ -107,10 +116,12 @@ function computeNarrativeSnapshot(
  * Polls `evaluateSailingNarrative` at ~2 Hz with hysteresis to keep commentary smooth and readable.
  */
 export function LiveStoryBanner() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
   const mode = useAppStore((state) => state.mode);
   const vesselProfileId = useAppStore((state) => state.vesselProfileId);
   const activeCourse = useAppStore((state) => state.activeCourse);
+  const speedUnit = useAppStore((state) => state.speedUnit);
   const showcaseTourActive = useAppStore((state) => state.showcaseTourActive);
 
   const prevRef = useRef<SailingNarrative | null>(null);
@@ -134,7 +145,7 @@ export function LiveStoryBanner() {
   if (showcaseTourActive) return null;
 
   const headline = formatStoryHeadline(t, narrative);
-  const detail = formatStoryDetail(t, narrative);
+  const detail = formatStoryDetail(t, narrative, speedUnit, locale);
   const hint = formatStoryHint(t, narrative);
 
   return (

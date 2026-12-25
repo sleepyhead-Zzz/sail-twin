@@ -23,7 +23,7 @@ import {
   type TelemetryDataset,
 } from "@/contracts";
 import { createBuiltinTrackGenerator } from "@/adapters";
-import { deriveSeaStateFromWind } from "@/domain";
+import { deriveSeaStateFromWind, getCoursePreset } from "@/domain";
 import { collisionChannel, telemetryChannel, useAppStore } from "@/store";
 import { HudRoot } from "../HudRoot";
 import { CollisionNotice } from "../components/CollisionNotice";
@@ -646,5 +646,89 @@ describe("RecordBar empty recording guard", () => {
     const html = renderHtml(createElement(RecordBar));
     expect(html).toMatch(/data-testid="btn-replay-recorded"[^>]*disabled/);
     expect(html).toMatch(/data-testid="btn-export-json"[^>]*disabled/);
+  });
+});
+
+describe("i18n regression: CollisionNotice and TelemetryHud bilingual rendering", () => {
+  it("localizes boundary, buoy, and harbor obstacle collisions in zh-CN and en without raw IDs", async () => {
+    useAppStore.getState().enterSimulation({ mode: "simulation" });
+    useAppStore.getState().setActiveCourse(getCoursePreset("windward-leeward"));
+
+    // Boundary collision on course-windward-leeward
+    collisionChannel.pushFields("boundary", "course-windward-leeward", 3.6, 20, 0, -430);
+
+    await i18next.changeLanguage("zh-CN");
+    const zhBoundaryHtml = renderHtml(createElement(CollisionNotice));
+    expect(zhBoundaryHtml).toContain("上下风赛道");
+    expect(zhBoundaryHtml).toContain("边界");
+    expect(zhBoundaryHtml).toContain("节");
+    expect(zhBoundaryHtml).not.toContain("course-windward-leeward");
+    expect(zhBoundaryHtml).not.toContain("kn");
+
+    await i18next.changeLanguage("en");
+    const enBoundaryHtml = renderHtml(createElement(CollisionNotice));
+    expect(enBoundaryHtml).toContain("Windward-Leeward");
+    expect(enBoundaryHtml).toContain("kn");
+    expect(enBoundaryHtml).not.toContain("course-windward-leeward");
+
+    // Buoy collision on wl-windward
+    collisionChannel.pushFields("buoy", "wl-windward", 2.5, 22, 0, -140);
+
+    await i18next.changeLanguage("zh-CN");
+    const zhBuoyHtml = renderHtml(createElement(CollisionNotice));
+    expect(zhBuoyHtml).toContain("上风标");
+    expect(zhBuoyHtml).not.toContain("wl-windward");
+    expect(zhBuoyHtml).not.toContain("Windward Mark");
+
+    await i18next.changeLanguage("en");
+    const enBuoyHtml = renderHtml(createElement(CollisionNotice));
+    expect(enBuoyHtml).toContain("Windward Mark");
+    expect(enBuoyHtml).not.toContain("wl-windward");
+
+    // Harbor obstacle collision on bw-west
+    useAppStore.getState().setActiveCourse(getCoursePreset("nearshore-harbor"));
+    collisionChannel.pushFields("breakwater", "bw-west", 1.8, 25, -88, 0);
+
+    await i18next.changeLanguage("zh-CN");
+    const zhObsHtml = renderHtml(createElement(CollisionNotice));
+    expect(zhObsHtml).toContain("西防波堤");
+    expect(zhObsHtml).not.toContain("bw-west");
+    expect(zhObsHtml).not.toContain("West Breakwater");
+
+    await i18next.changeLanguage("en");
+    const enObsHtml = renderHtml(createElement(CollisionNotice));
+    expect(enObsHtml).toContain("West Breakwater");
+    expect(enObsHtml).not.toContain("bw-west");
+  });
+
+  it("renders localized compass cardinals and knot units in TelemetryHud for zh-CN and en", async () => {
+    useAppStore.getState().setViewMode("pro");
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({
+        headingRad: 45 * DEG_TO_RAD,
+        sogMps: 4.5,
+        trueWindSpeedMps: 7.0,
+        trueWindDirRad: 0,
+      }),
+    );
+
+    await i18next.changeLanguage("zh-CN");
+    const zhHtml = renderHtml(createElement(TelemetryHud));
+    for (const cardinal of ["北", "东", "南", "西"]) {
+      expect(zhHtml).toContain(`>${cardinal}<`);
+    }
+    expect(zhHtml).toContain("节");
+    expect(zhHtml).not.toContain(">N<");
+    expect(zhHtml).not.toContain(">E<");
+    expect(zhHtml).not.toContain(">S<");
+    expect(zhHtml).not.toContain(">W<");
+
+    await i18next.changeLanguage("en");
+    const enHtml = renderHtml(createElement(TelemetryHud));
+    for (const cardinal of ["N", "E", "S", "W"]) {
+      expect(enHtml).toContain(`>${cardinal}<`);
+    }
+    expect(enHtml).toContain("kn");
+    expect(enHtml).not.toContain(">北<");
   });
 });

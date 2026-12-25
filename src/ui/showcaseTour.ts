@@ -1,5 +1,7 @@
 import { createDemoComparisonTrack } from "@/adapters";
+import { resolveDatasetDisplayName } from "@/contracts";
 import { useAppStore } from "@/store";
+import { getActiveLocale } from "./i18n";
 import { liveController } from "./liveController";
 import { selectTrackDataset, switchMode } from "./recording";
 import { trainingController } from "./trainingController";
@@ -113,7 +115,7 @@ export function createShowcaseTourController() {
       next.setComparisonTracks([
         {
           datasetId: rival.meta.id,
-          label: rival.meta.name,
+          label: resolveDatasetDisplayName(rival.meta, getActiveLocale()),
           color: "#f59e0b",
           alignment: "timestamp",
           isGhost: true,

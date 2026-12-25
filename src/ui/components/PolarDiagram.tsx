@@ -5,6 +5,8 @@ import {
   KNOTS_TO_MPS,
   MPS_TO_KNOTS,
   RAD_TO_DEG,
+  normalizeLocale,
+  resolveDatasetDisplayName,
   type CanonicalTelemetryFrame,
   type VesselProfile,
 } from "@/contracts";
@@ -99,6 +101,7 @@ export function PolarDiagram({
   comparisonPoints,
   comparisonColor = "#f59e0b",
   comparisonLabel,
+  comparisonDatasetId,
   compact = false,
 }: {
   vessel: VesselProfile;
@@ -107,12 +110,49 @@ export function PolarDiagram({
   comparisonPoints?: readonly VoyageAnalyticsPoint[];
   comparisonColor?: string;
   comparisonLabel?: string;
+  comparisonDatasetId?: string;
   compact?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
   const speedUnit = useAppStore((state) => state.speedUnit);
+  const datasetRegistry = useAppStore((state) => state.datasetRegistry);
+  const comparisonTracks = useAppStore((state) => state.comparisonTracks);
+  const ghostDatasetId = useAppStore((state) => state.ghostDatasetId);
   const svgContainerRef = useRef<HTMLDivElement>(null);
   const [hoverTwaRad, setHoverTwaRad] = useState<number | null>(null);
+
+  const resolvedComparisonLabel = useMemo(() => {
+    if (!comparisonDatasetId && !comparisonLabel) return undefined;
+    const matched = comparisonDatasetId
+      ? datasetRegistry.find((ds) => ds.meta.id === comparisonDatasetId)
+      : comparisonLabel
+        ? (() => {
+            const trackByLabel = comparisonTracks.find((tr) => tr.label === comparisonLabel);
+            if (trackByLabel) {
+              return datasetRegistry.find((ds) => ds.meta.id === trackByLabel.datasetId);
+            }
+            const byName = datasetRegistry.find((ds) => ds.meta.name === comparisonLabel);
+            if (byName) return byName;
+            if (ghostDatasetId) {
+              const ghost = datasetRegistry.find((ds) => ds.meta.id === ghostDatasetId);
+              if (ghost && ghost.meta.name === comparisonLabel) return ghost;
+            }
+            return undefined;
+          })()
+        : undefined;
+    if (matched) {
+      return resolveDatasetDisplayName(matched.meta, locale);
+    }
+    return comparisonLabel;
+  }, [
+    comparisonDatasetId,
+    comparisonLabel,
+    comparisonTracks,
+    datasetRegistry,
+    ghostDatasetId,
+    locale,
+  ]);
 
   const maxKn = useMemo(() => maxVesselSpeedKnots(vessel), [vessel]);
   const maxSpeedMps = maxKn * KNOTS_TO_MPS;
@@ -286,7 +326,7 @@ export function PolarDiagram({
                 />
                 <text x="3" y={-r + 9} className="fill-slate-500 font-mono" fontSize="7.5">
                   {formatSpeed(kn * KNOTS_TO_MPS, speedUnit, 0)}
-                  {speedUnitLabel(speedUnit)}
+                  {speedUnitLabel(speedUnit, locale)}
                 </text>
               </g>
             );
@@ -460,7 +500,7 @@ export function PolarDiagram({
           {hoverTwaRad !== null && hoverSpeedMps !== null
             ? t("polar.hoverReadout", {
                 twa: Math.round(Math.abs(hoverTwaRad * RAD_TO_DEG)),
-                speed: formatSpeedWithUnit(hoverSpeedMps, speedUnit),
+                speed: formatSpeedWithUnit(hoverSpeedMps, speedUnit, 1, locale),
               })
             : null}
         </ViewportPopover>
@@ -491,12 +531,14 @@ export function PolarDiagram({
         <div className="flex justify-between">
           <span className="text-slate-400">{t("polar.target")}</span>
           <span>
-            {hasWind ? formatSpeedWithUnit(metrics.targetSpeedMps, speedUnit) : t("polar.noWind")}
+            {hasWind
+              ? formatSpeedWithUnit(metrics.targetSpeedMps, speedUnit, 1, locale)
+              : t("polar.noWind")}
           </span>
         </div>
         <div className="flex justify-between">
           <span className="text-slate-400">{t("polar.actual")}</span>
-          <span>{formatSpeedWithUnit(frame.sogMps, speedUnit)}</span>
+          <span>{formatSpeedWithUnit(frame.sogMps, speedUnit, 1, locale)}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-amber-300/90">{t("polar.upwindVmg")}</span>
@@ -506,7 +548,7 @@ export function PolarDiagram({
           <span className="text-sky-300/90">{t("polar.downwindVmg")}</span>
           <span>{Math.round(optimal.downwindTwaRad * RAD_TO_DEG)}°</span>
         </div>
-        {comparisonLabel && (
+        {resolvedComparisonLabel && (
           <div
             data-testid="polar-comparison-legend"
             className="col-span-2 flex items-center gap-1.5 truncate pt-0.5 text-[10px] text-slate-300"
@@ -516,7 +558,9 @@ export function PolarDiagram({
               style={{ backgroundColor: comparisonColor }}
             />
             <span className="truncate">
-              {t("polar.comparison")}: {comparisonLabel}
+              {t("polar.comparison")}
+              {t("common.colon")}
+              {resolvedComparisonLabel}
             </span>
           </div>
         )}

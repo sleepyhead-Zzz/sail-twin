@@ -18,10 +18,12 @@ export type HeelStatus = "flat" | "balanced" | "heavy";
 
 export interface SailingNarrativeParams {
   readonly twaDeg: number;
+  readonly sogMps: number;
   readonly sogKt: number;
   readonly polarPct: number | null;
   readonly heelDeg: number;
   readonly vmgKt: number;
+  readonly twsMps: number;
   readonly twsKt: number;
   readonly noGoDeg: number;
   readonly targetUpwindDeg: number;
@@ -256,6 +258,7 @@ export function evaluateSailingNarrative(
     actionHintKey: resolveActionHintKey(pointOfSail, efficiencyTier, heelStatus, isCalm, mode),
     params: {
       twaDeg: Math.round(absTwaDeg),
+      sogMps: frame.sogMps,
       sogKt: round1(frame.sogMps * MPS_TO_KNOTS),
       polarPct:
         polarMetrics.polarEfficiencyPct === null
@@ -263,6 +266,7 @@ export function evaluateSailingNarrative(
           : Math.round(polarMetrics.polarEfficiencyPct),
       heelDeg: Math.round(absHeelDeg),
       vmgKt: round1(polarMetrics.vmgMps * MPS_TO_KNOTS),
+      twsMps: frame.trueWindSpeedMps,
       twsKt: round1(frame.trueWindSpeedMps * MPS_TO_KNOTS),
       noGoDeg: Math.round(noGoDeg),
       targetUpwindDeg: Math.round(polarMetrics.optimalUpwindTwaRad * RAD_TO_DEG),

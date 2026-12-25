@@ -13,6 +13,7 @@ import {
   type LiveFrameListener,
   type LiveProtocol,
   type LiveStatusListener,
+  type LiveStreamErrorDetail,
   type LiveStreamStats,
   type LiveStreamStatus,
   type SeaStateParams,
@@ -78,20 +79,47 @@ function parseIsoMs(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function validateWsUrl(url: string): string | null {
+interface ValidatedUrlError {
+  readonly message: string;
+  readonly detail: LiveStreamErrorDetail;
+}
+
+function validateWsUrl(url: string): ValidatedUrlError | null {
   const trimmed = url.trim();
-  if (!trimmed) return "WebSocket URL is required";
+  if (!trimmed) {
+    return {
+      message: "WebSocket URL is required",
+      detail: { code: "url-required" },
+    };
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
-      return `Unsupported WebSocket scheme "${parsed.protocol}" (expected ws:// or wss://)`;
+      return {
+        message: `Unsupported WebSocket scheme "${parsed.protocol}" (expected ws:// or wss://)`,
+        detail: { code: "unsupported-scheme", params: { scheme: parsed.protocol } },
+      };
     }
     return null;
   } catch (error) {
-    return error instanceof Error
-      ? `Invalid WebSocket URL: ${error.message}`
-      : "Invalid WebSocket URL";
+    const detailText = error instanceof Error ? error.message : "Invalid WebSocket URL";
+    return {
+      message:
+        error instanceof Error
+          ? `Invalid WebSocket URL: ${error.message}`
+          : "Invalid WebSocket URL",
+      detail: { code: "invalid-url", params: { detail: detailText } },
+    };
   }
+}
+
+function cloneErrorDetail(
+  detail: LiveStreamErrorDetail | null | undefined,
+): LiveStreamErrorDetail | null {
+  if (!detail) return null;
+  return detail.params
+    ? { code: detail.code, params: { ...detail.params } }
+    : { code: detail.code };
 }
 
 interface LiveAccumulator {
@@ -790,8 +818,15 @@ export function createLiveStreamClient(options: LiveStreamClientOptions = {}): T
   let lastStatusEmitMs = 0;
   const rxTimestampsMs: number[] = [];
 
+  function snapshotStats(): LiveStreamStats {
+    return {
+      ...stats,
+      lastErrorDetail: cloneErrorDetail(stats.lastErrorDetail),
+    };
+  }
+
   function notifyStatus(): void {
-    const snapshot: LiveStreamStats = { ...stats };
+    const snapshot = snapshotStats();
     for (const listener of statusListeners) {
       listener(status, snapshot);
     }
@@ -823,6 +858,7 @@ export function createLiveStreamClient(options: LiveStreamClientOptions = {}): T
         stats = {
           ...stats,
           lastError: error instanceof Error ? error.message : "Failed to close WebSocket cleanly",
+          lastErrorDetail: { code: "ws-close-failed" },
         };
       }
     }
@@ -853,7 +889,7 @@ export function createLiveStreamClient(options: LiveStreamClientOptions = {}): T
     }, intervalMs);
   }
 
-  function scheduleReconnect(reason: string): void {
+  function scheduleReconnect(reason: string, errorDetail: LiveStreamErrorDetail): void {
     if (intentionallyDisconnected || !activeConfig) return;
     clearTimers();
     const baseMs = Math.max(100, activeConfig.reconnectBaseDelayMs ?? DEFAULT_RECONNECT_BASE_MS);
@@ -866,6 +902,7 @@ export function createLiveStreamClient(options: LiveStreamClientOptions = {}): T
       rxHz: 0,
       reconnectAttempts: attempt,
       lastError: reason,
+      lastErrorDetail: errorDetail,
     };
     notifyStatus();
     reconnectTimer = setTimeoutFn(() => {
@@ -878,7 +915,11 @@ export function createLiveStreamClient(options: LiveStreamClientOptions = {}): T
     if (intentionallyDisconnected || !activeConfig) return;
     if (!wsFactory) {
       status = "error";
-      stats = { ...stats, lastError: "WebSocket is not available in this environment" };
+      stats = {
+        ...stats,
+        lastError: "WebSocket is not available in this environment",
+        lastErrorDetail: { code: "ws-unavailable" },
+      };
       notifyStatus();
       return;
     }
@@ -887,7 +928,11 @@ export function createLiveStreamClient(options: LiveStreamClientOptions = {}): T
     const protocol = config.protocol;
     if (protocol === "simulated") {
       status = "error";
-      stats = { ...stats, lastError: 'Use createSimulatedVesselFeed() for "simulated" protocol' };
+      stats = {
+        ...stats,
+        lastError: 'Use createSimulatedVesselFeed() for "simulated" protocol',
+        lastErrorDetail: { code: "simulated-protocol-mismatch" },
+      };
       notifyStatus();
       return;
     }
@@ -897,7 +942,7 @@ export function createLiveStreamClient(options: LiveStreamClientOptions = {}): T
       socket = wsFactory(config.url);
     } catch (error) {
       const detail = error instanceof Error ? error.message : "Failed to construct WebSocket";
-      scheduleReconnect(detail);
+      scheduleReconnect(detail, { code: "ws-construct-failed" });
       return;
     }
 
@@ -915,6 +960,7 @@ export function createLiveStreamClient(options: LiveStreamClientOptions = {}): T
         ...stats,
         reconnectAttempts: 0,
         lastError: null,
+        lastErrorDetail: null,
       };
       notifyStatus();
       startHeartbeatMonitor(degradedTimeoutMs);
@@ -971,6 +1017,7 @@ export function createLiveStreamClient(options: LiveStreamClientOptions = {}): T
       stats = {
         ...stats,
         lastError: stats.lastError ?? "WebSocket transport error",
+        lastErrorDetail: stats.lastErrorDetail ?? { code: "transport-error" },
       };
     };
 
@@ -981,7 +1028,11 @@ export function createLiveStreamClient(options: LiveStreamClientOptions = {}): T
         event?.reason && event.reason.trim() !== ""
           ? event.reason
           : `Connection closed${event?.code !== undefined ? ` (${event.code})` : ""}`;
-      scheduleReconnect(detail);
+      const errorDetail: LiveStreamErrorDetail =
+        event?.code !== undefined
+          ? { code: "connection-closed", params: { code: event.code } }
+          : { code: "connection-closed" };
+      scheduleReconnect(detail, errorDetail);
     };
   }
 
@@ -992,12 +1043,16 @@ export function createLiveStreamClient(options: LiveStreamClientOptions = {}): T
       decoder.reset();
       rxTimestampsMs.length = 0;
       lastStatusEmitMs = 0;
-      stats = { ...DEFAULT_LIVE_STREAM_STATS };
+      stats = { ...DEFAULT_LIVE_STREAM_STATS, lastError: null, lastErrorDetail: null };
 
       if (config.protocol === "simulated") {
         intentionallyDisconnected = true;
         status = "error";
-        stats = { ...stats, lastError: 'Use createSimulatedVesselFeed() for "simulated" protocol' };
+        stats = {
+          ...stats,
+          lastError: 'Use createSimulatedVesselFeed() for "simulated" protocol',
+          lastErrorDetail: { code: "simulated-protocol-mismatch" },
+        };
         notifyStatus();
         return;
       }
@@ -1006,7 +1061,11 @@ export function createLiveStreamClient(options: LiveStreamClientOptions = {}): T
       if (urlError !== null) {
         intentionallyDisconnected = true;
         status = "error";
-        stats = { ...stats, lastError: urlError };
+        stats = {
+          ...stats,
+          lastError: urlError.message,
+          lastErrorDetail: urlError.detail,
+        };
         notifyStatus();
         return;
       }
@@ -1034,7 +1093,7 @@ export function createLiveStreamClient(options: LiveStreamClientOptions = {}): T
     },
 
     getStats(): LiveStreamStats {
-      return { ...stats };
+      return snapshotStats();
     },
 
     onFrame(listener: LiveFrameListener): () => void {

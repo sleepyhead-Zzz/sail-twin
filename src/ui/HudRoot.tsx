@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createDemoComparisonTrack } from "@/adapters";
-import type { ViewMode, WeatherPresetId } from "@/contracts";
+import {
+  normalizeLocale,
+  resolveDatasetDisplayName,
+  type ViewMode,
+  type WeatherPresetId,
+} from "@/contracts";
 import { computePointPolarMetrics, getVesselProfile } from "@/domain";
 import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { CollisionNotice } from "./components/CollisionNotice";
@@ -29,7 +34,7 @@ import { formatBearingWithRef, formatSpeedWithUnit } from "./format";
 import { useBootstrapBuiltinTrack } from "./hooks/useBootstrapBuiltinTrack";
 import { useVoyageLibrary } from "./hooks/useVoyageLibrary";
 import { useWorkbenchShortcuts } from "./hooks/useWorkbenchShortcuts";
-import { setAppLocale } from "./i18n";
+import { getActiveLocale, setAppLocale } from "./i18n";
 import { Z_LAYER } from "./layers";
 import { liveController } from "./liveController";
 import { selectTrackDataset, switchMode } from "./recording";
@@ -94,7 +99,7 @@ export function launchDemoPack(pack: DemoPackId): void {
     next.setComparisonTracks([
       {
         datasetId: rival.meta.id,
-        label: rival.meta.name,
+        label: resolveDatasetDisplayName(rival.meta, getActiveLocale()),
         color: "#f59e0b",
         alignment: "timestamp",
         isGhost: true,
@@ -385,7 +390,7 @@ function MoreMenu({
   const settingsModalOpen = useAppStore((state) => state.settingsModalOpen);
   const setSettingsModalOpen = useAppStore((state) => state.setSettingsModalOpen);
   const mode = useAppStore((state) => state.mode);
-  const chinese = i18n.language === "zh-CN";
+  const chinese = normalizeLocale(i18n.language) === "zh-CN";
 
   const itemClass = `flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white ${FOCUS_RING}`;
 
@@ -518,9 +523,8 @@ function MoreMenu({
             className={itemClass}
           >
             <span>{t("settings.language")}</span>
-            <span className="font-mono text-[11px]">
-              <span className={chinese ? "text-cyan-200" : "text-slate-400"}>中</span> /{" "}
-              <span className={!chinese ? "text-cyan-200" : "text-slate-400"}>EN</span>
+            <span className="font-mono text-[11px] text-cyan-200">
+              {t("header.switchLocaleShort")}
             </span>
           </button>
         </div>
@@ -628,7 +632,8 @@ function PhysicsEngineStatusPill() {
 
 /** Ultra-minimal corner telemetry watermark shown in full-bleed Presentation / Kiosk Mode. */
 function PresentationOverlay() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
   const frame = useThrottledTelemetry(telemetryChannel, 12);
   const speedUnit = useAppStore((state) => state.speedUnit);
   const magVarDeg = useAppStore((state) => state.magneticVariationDeg);
@@ -660,14 +665,14 @@ function PresentationOverlay() {
           <div>
             <span className="block font-sans text-[10px] text-slate-400">{t("hud.speed")}</span>
             <span className="text-xl font-semibold text-slate-50">
-              {formatSpeedWithUnit(frame.sogMps, speedUnit)}
+              {formatSpeedWithUnit(frame.sogMps, speedUnit, 1, locale)}
             </span>
           </div>
           <div className="h-6 w-px bg-white/10" />
           <div>
             <span className="block font-sans text-[10px] text-slate-400">{t("hud.heading")}</span>
             <span className="text-xl font-semibold text-slate-50">
-              {formatBearingWithRef(frame.headingRad, magVarDeg)}
+              {formatBearingWithRef(frame.headingRad, magVarDeg, locale)}
             </span>
           </div>
           <div className="h-6 w-px bg-white/10" />

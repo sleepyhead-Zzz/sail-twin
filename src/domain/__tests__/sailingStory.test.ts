@@ -71,6 +71,8 @@ describe("evaluateSailingNarrative", () => {
     expect(closeStory.heelStatus).toBe("balanced");
     expect(closeStory.headlineKey).toBe("story.headline.closeHauled");
     expect(closeStory.params.twaDeg).toBe(45);
+    expect(closeStory.params.sogMps).toBeCloseTo(3.4, 6);
+    expect(closeStory.params.twsMps).toBeCloseTo(8, 6);
     expect(closeStory.params.courseName).toBe(DEFAULT_COURSE_SPEC.name);
 
     // Beam reach port tack (TWA = -90° <= 110°).

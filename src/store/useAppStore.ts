@@ -659,9 +659,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const state = get();
     const existing = state.datasetRegistry.find((entry) => entry.meta.id === id);
     if (!existing) return false;
+    const { autoName: _removed, ...restMeta } = existing.meta;
     const renamed: TelemetryDataset = {
       ...existing,
-      meta: { ...existing.meta, name: trimmed },
+      meta: { ...restMeta, name: trimmed },
     };
     set((current) => ({
       datasetRegistry: upsertDataset(current.datasetRegistry, renamed),

@@ -2,15 +2,20 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { exportScorecardHtml, exportScorecardJson } from "@/adapters";
 import {
+  DEFAULT_COURSE_SPEC,
   RAD_TO_DEG,
-  createDefaultFieldProvenance,
+  normalizeLocale,
+  resolveCollisionTargetLabel,
+  resolveGradeLabel,
+  type AppLocale,
+  type CourseSpec,
   type MissionGrade,
   type MissionScorecard,
-  type TelemetryDataset,
+  type SpeedUnit,
 } from "@/contracts";
 import { COURSE_PRESETS, computeVoyageAnalytics, getVesselProfile } from "@/domain";
 import { useAppStore } from "@/store";
-import { formatClock, formatDuration } from "../format";
+import { formatClock, formatDuration, formatMeters } from "../format";
 import { useSafeDialogBackdrop } from "../layers";
 import { trainingController } from "../trainingController";
 import { formatPolarEfficiency } from "./TelemetryHud";
@@ -47,42 +52,40 @@ function gradeBadgeClass(grade: MissionGrade): string {
   }
 }
 
-function emptyDatasetForScorecard(scorecard: MissionScorecard): TelemetryDataset {
-  return {
-    meta: {
-      id: scorecard.datasetId ?? scorecard.id,
-      name: scorecard.missionId,
-      source: "recorded",
-      durationSec: scorecard.durationSec,
-      frameCount: 0,
-      originGeo: null,
-    },
-    fieldProvenance: createDefaultFieldProvenance("measured"),
-    frames: [],
-  };
+function resolveScorecardCourse(
+  courseId: string,
+  activeCourse: CourseSpec,
+  customCourses: readonly CourseSpec[],
+): CourseSpec | null {
+  if (activeCourse.id === courseId) return activeCourse;
+  return (
+    customCourses.find((c) => c.id === courseId) ??
+    Object.values(COURSE_PRESETS).find((c) => c.id === courseId) ??
+    (DEFAULT_COURSE_SPEC.id === courseId ? DEFAULT_COURSE_SPEC : null)
+  );
 }
 
 /** Builds a self-contained offline HTML5 printable scorecard report using the linked run dataset. */
 export function buildScorecardHtmlReport(
   scorecard: MissionScorecard,
-  locale: "en" | "zh-CN",
+  locale: AppLocale,
   missionTitle?: string,
+  speedUnit?: SpeedUnit,
 ): string {
   const state = useAppStore.getState();
-  const linked =
-    (scorecard.datasetId
-      ? state.datasetRegistry.find((d) => d.meta.id === scorecard.datasetId)
-      : null) ?? emptyDatasetForScorecard(scorecard);
+  const linked = scorecard.datasetId
+    ? (state.datasetRegistry.find((d) => d.meta.id === scorecard.datasetId) ?? null)
+    : null;
   const vessel = getVesselProfile(scorecard.vesselProfileId);
-  const analytics = computeVoyageAnalytics(linked, vessel);
-  const course =
-    state.activeCourse.id === scorecard.courseId
-      ? state.activeCourse
-      : (state.customCourses.find((c) => c.id === scorecard.courseId) ??
-        Object.values(COURSE_PRESETS).find((c) => c.id === scorecard.courseId) ??
-        state.activeCourse);
+  const analytics = linked ? computeVoyageAnalytics(linked, vessel) : null;
+  const course = resolveScorecardCourse(
+    scorecard.courseId,
+    state.activeCourse,
+    state.customCourses,
+  );
   return exportScorecardHtml(scorecard, linked, analytics, locale, {
     course,
+    speedUnit: speedUnit ?? state.speedUnit,
     ...(missionTitle !== undefined ? { missionTitle } : {}),
   });
 }
@@ -98,10 +101,11 @@ function triggerFileDownload(content: string, mimeType: string, filename: string
 
 export function downloadScorecardHtml(
   scorecard: MissionScorecard,
-  locale: "en" | "zh-CN",
+  locale: AppLocale,
   missionTitle?: string,
+  speedUnit?: SpeedUnit,
 ): void {
-  const html = buildScorecardHtmlReport(scorecard, locale, missionTitle);
+  const html = buildScorecardHtmlReport(scorecard, locale, missionTitle, speedUnit);
   const stamp = new Date(scorecard.completedAtMs).toISOString().replaceAll(":", "-").slice(0, 19);
   triggerFileDownload(
     html,
@@ -127,6 +131,9 @@ export function ScorecardModal() {
   const setOpen = useAppStore((state) => state.setScorecardModalOpen);
   const scorecard = useAppStore((state) => state.activeScorecard);
   const datasetRegistry = useAppStore((state) => state.datasetRegistry);
+  const speedUnit = useAppStore((state) => state.speedUnit);
+  const activeCourse = useAppStore((state) => state.activeCourse);
+  const customCourses = useAppStore((state) => state.customCourses);
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
   const backdropHandlers = useSafeDialogBackdrop(handleClose);
 
@@ -148,9 +155,10 @@ export function ScorecardModal() {
 
   if (!open || !scorecard) return null;
 
-  const locale: "en" | "zh-CN" = i18n.language === "zh-CN" ? "zh-CN" : "en";
+  const locale = normalizeLocale(i18n.language);
   const missionTitle = t(`training.mission.${scorecard.missionId}`);
   const isComplete = scorecard.completionStatus === "completed";
+  const scorecardCourse = resolveScorecardCourse(scorecard.courseId, activeCourse, customCourses);
 
   return (
     <dialog
@@ -195,7 +203,7 @@ export function ScorecardModal() {
                 data-testid="scorecard-grade"
                 className={`grid min-w-16 place-items-center rounded-xl border px-3 py-2 font-mono text-2xl font-bold ${gradeBadgeClass(scorecard.grade)}`}
               >
-                {scorecard.grade}
+                {resolveGradeLabel(scorecard.grade, locale)}
               </div>
               <div>
                 <div
@@ -216,15 +224,20 @@ export function ScorecardModal() {
 
             <div className="grid grid-cols-2 gap-x-5 gap-y-1 font-mono text-xs tabular-nums">
               <div className="text-slate-400">
-                {t("analytics.kpiDuration")}:{" "}
-                <span className="text-slate-100">{formatDuration(scorecard.durationSec)}</span>
+                {t("analytics.kpiDuration")}
+                {t("common.colon")}
+                <span className="text-slate-100">
+                  {formatDuration(scorecard.durationSec, locale)}
+                </span>
               </div>
               <div className="text-slate-400">
-                {t("analytics.kpiDistance")}:{" "}
-                <span className="text-slate-100">{Math.round(scorecard.distanceM)} m</span>
+                {t("analytics.kpiDistance")}
+                {t("common.colon")}
+                <span className="text-slate-100">{formatMeters(scorecard.distanceM, locale)}</span>
               </div>
               <div className="text-slate-400">
-                {t("analytics.kpiAvgPolar")}:{" "}
+                {t("analytics.kpiAvgPolar")}
+                {t("common.colon")}
                 <span className="text-slate-100">
                   {scorecard.meanPolarEfficiencyPct === null
                     ? t("hud.polarNa")
@@ -232,7 +245,8 @@ export function ScorecardModal() {
                 </span>
               </div>
               <div className="text-slate-400">
-                {t("analytics.kpiMaxHeel")}:{" "}
+                {t("analytics.kpiMaxHeel")}
+                {t("common.colon")}
                 <span className="text-slate-100">
                   {(scorecard.maxAbsRollRad * RAD_TO_DEG).toFixed(1)}°
                 </span>
@@ -305,37 +319,45 @@ export function ScorecardModal() {
                 <p className="text-xs text-emerald-300/90">{t("scorecard.noPenalties")}</p>
               ) : (
                 <ul data-testid="scorecard-penalties" className="space-y-1.5 text-xs">
-                  {scorecard.penalties.map((pen) => (
-                    <li
-                      key={pen.id}
-                      className="flex items-center justify-between gap-2 rounded-md bg-amber-500/10 px-2 py-1"
-                    >
-                      <span className="truncate text-amber-100">
-                        {t(`training.penaltyKind.${pen.kind}`)}{" "}
-                        <span className="font-mono text-[10px] text-amber-200/80">
-                          @{formatClock(pen.timestampSec)}
+                  {scorecard.penalties.map((pen) => {
+                    const targetLabel = pen.targetId
+                      ? resolveCollisionTargetLabel(pen.kind, pen.targetId, scorecardCourse, locale)
+                      : "";
+                    return (
+                      <li
+                        key={pen.id}
+                        className="flex items-center justify-between gap-2 rounded-md bg-amber-500/10 px-2 py-1"
+                      >
+                        <span className="truncate text-amber-100">
+                          {t(`training.penaltyKind.${pen.kind}`)}
+                          {targetLabel ? ` · ${targetLabel}` : ""}{" "}
+                          <span className="font-mono text-[10px] text-amber-200/80">
+                            @{formatClock(pen.timestampSec)}
+                          </span>
                         </span>
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="font-mono text-[11px] text-amber-300">−{pen.points}</span>
-                        {linkedDataset && (
-                          <button
-                            type="button"
-                            data-testid={`btn-penalty-inspect-${pen.id}`}
-                            onClick={() =>
-                              trainingController.inspectScorecardInReplay(
-                                scorecard,
-                                Math.max(0, pen.timestampSec - 2),
-                              )
-                            }
-                            className={`h-5 cursor-pointer rounded bg-white/10 px-1.5 text-[10px] text-slate-100 hover:bg-white/20 ${FOCUS_RING}`}
-                          >
-                            {t("scorecard.jumpToReplay")}
-                          </button>
-                        )}
-                      </div>
-                    </li>
-                  ))}
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="font-mono text-[11px] text-amber-300">
+                            −{pen.points}
+                          </span>
+                          {linkedDataset && (
+                            <button
+                              type="button"
+                              data-testid={`btn-penalty-inspect-${pen.id}`}
+                              onClick={() =>
+                                trainingController.inspectScorecardInReplay(
+                                  scorecard,
+                                  Math.max(0, pen.timestampSec - 2),
+                                )
+                              }
+                              className={`h-5 cursor-pointer rounded bg-white/10 px-1.5 text-[10px] text-slate-100 hover:bg-white/20 ${FOCUS_RING}`}
+                            >
+                              {t("scorecard.jumpToReplay")}
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>
@@ -401,7 +423,7 @@ export function ScorecardModal() {
             <button
               type="button"
               data-testid="btn-scorecard-export-html"
-              onClick={() => downloadScorecardHtml(scorecard, locale, missionTitle)}
+              onClick={() => downloadScorecardHtml(scorecard, locale, missionTitle, speedUnit)}
               className={`h-8 cursor-pointer rounded-lg border border-cyan-300/35 bg-cyan-400/15 px-3 text-xs font-medium text-cyan-100 transition-colors hover:bg-cyan-400/25 ${FOCUS_RING}`}
             >
               {t("scorecard.printReport")}

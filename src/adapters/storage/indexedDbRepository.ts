@@ -2,6 +2,7 @@ import {
   TELEMETRY_FIELD_KEYS,
   isFiniteTelemetryFrame,
   type CourseSpec,
+  type DatasetAutoName,
   type MissionScorecard,
   type StoredScorecardRecord,
   type StoredVoyageRecord,
@@ -44,10 +45,23 @@ export interface ResilientVoyageRepository extends VoyageRepository, TrainingPer
   getLastError(): string | null;
 }
 
+function cloneAutoName(autoName: DatasetAutoName | undefined): DatasetAutoName | undefined {
+  return autoName ? { ...autoName } : undefined;
+}
+
+function stripAutoName<T extends { readonly autoName?: DatasetAutoName }>(
+  record: T,
+): Omit<T, "autoName"> {
+  const { autoName: _removed, ...rest } = record;
+  void _removed;
+  return rest;
+}
+
 function cloneDataset(dataset: TelemetryDataset): TelemetryDataset {
   const originGeo = dataset.meta.originGeo ? { ...dataset.meta.originGeo } : null;
   const metaSeaState = dataset.meta.seaState ? { ...dataset.meta.seaState } : undefined;
   const datasetSeaState = dataset.seaState ? { ...dataset.seaState } : undefined;
+  const autoName = cloneAutoName(dataset.meta.autoName);
   return {
     meta: {
       id: dataset.meta.id,
@@ -57,6 +71,7 @@ function cloneDataset(dataset: TelemetryDataset): TelemetryDataset {
       frameCount: dataset.frames.length,
       originGeo,
       ...(metaSeaState !== undefined && { seaState: metaSeaState }),
+      ...(autoName !== undefined && { autoName }),
     },
     fieldProvenance: { ...dataset.fieldProvenance },
     frames: dataset.frames.map((frame) => ({ ...frame })),
@@ -134,6 +149,7 @@ function buildSummary(
     : dataset.seaState
       ? { ...dataset.seaState }
       : undefined;
+  const autoName = cloneAutoName(dataset.meta.autoName);
   return {
     id: dataset.meta.id,
     name: dataset.meta.name,
@@ -142,16 +158,20 @@ function buildSummary(
     frameCount: dataset.frames.length,
     originGeo,
     ...(seaState !== undefined && { seaState }),
+    ...(autoName !== undefined && { autoName }),
     savedAtMs: existingSavedAtMs ?? nowMs,
     updatedAtMs: nowMs,
   };
 }
 
 function cloneSummary(summary: VoyageSummaryMeta): VoyageSummaryMeta {
+  const base = stripAutoName(summary);
+  const autoName = cloneAutoName(summary.autoName);
   return {
-    ...summary,
+    ...base,
     originGeo: summary.originGeo ? { ...summary.originGeo } : null,
     ...(summary.seaState !== undefined && { seaState: { ...summary.seaState } }),
+    ...(autoName !== undefined && { autoName }),
   };
 }
 
@@ -300,10 +320,10 @@ export function createMemoryVoyageRepository(
       const nowMs = now();
       const updatedDataset: TelemetryDataset = {
         ...existing.dataset,
-        meta: { ...existing.dataset.meta, name: trimmed },
+        meta: { ...stripAutoName(existing.dataset.meta), name: trimmed },
       };
       const updatedSummary: VoyageSummaryMeta = {
-        ...existing.summary,
+        ...stripAutoName(existing.summary),
         name: trimmed,
         updatedAtMs: nowMs,
       };
@@ -564,13 +584,13 @@ export function createIndexedDbVoyageRepository(
                   return;
                 }
                 const nextSummary: VoyageSummaryMeta = {
-                  ...existingSummary,
+                  ...stripAutoName(existingSummary),
                   name: trimmed,
                   updatedAtMs: now(),
                 };
                 const nextDataset: TelemetryDataset = {
                   ...existingRow.dataset,
-                  meta: { ...existingRow.dataset.meta, name: trimmed },
+                  meta: { ...stripAutoName(existingRow.dataset.meta), name: trimmed },
                 };
                 updated = nextSummary;
                 try {

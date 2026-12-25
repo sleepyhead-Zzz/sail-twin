@@ -3,8 +3,11 @@ import { useTranslation } from "react-i18next";
 import {
   DEFAULT_SEA_STATE,
   RAD_TO_DEG,
+  SHARED_UNIT_LABELS,
   TELEMETRY_FIELD_KEYS,
   getDatasetSeaState,
+  normalizeLocale,
+  type AppLocale,
   type AppMode,
   type CanonicalTelemetryFrame,
   type SeaStateParams,
@@ -22,6 +25,7 @@ import {
   formatSignedDeg,
   formatSpeed,
   formatSpeedWithUnit,
+  getCompassCardinals,
   speedUnitLabel,
 } from "../format";
 import { DerivedBadge } from "./DerivedBadge";
@@ -86,12 +90,6 @@ function hasAnyDerivedField(mode: AppMode, dataset: TelemetryDataset | null): bo
 }
 
 const COMPASS_TICKS = Array.from({ length: 36 }, (_, i) => i * 10);
-const CARDINALS = [
-  { label: "N", deg: 0 },
-  { label: "E", deg: 90 },
-  { label: "S", deg: 180 },
-  { label: "W", deg: 270 },
-];
 
 const HEEL_LIMIT_DEG = 45;
 const HEEL_TICKS = [-45, -30, -15, 0, 15, 30, 45];
@@ -113,16 +111,19 @@ function Unit({ children }: { children: ReactNode }) {
 function CompassRose({
   frame,
   waveDirRad,
+  locale,
   compact = false,
 }: {
   frame: CanonicalTelemetryFrame;
   waveDirRad: number;
+  locale: AppLocale;
   compact?: boolean;
 }) {
   const headingDeg = frame.headingRad * RAD_TO_DEG;
   const trueWindDeg = frame.trueWindDirRad * RAD_TO_DEG - headingDeg;
   const apparentWindDeg = frame.apparentWindAngleRad * RAD_TO_DEG;
   const waveDeg = waveDirRad * RAD_TO_DEG - headingDeg;
+  const cardinals = getCompassCardinals(locale);
   return (
     <svg
       viewBox="-50 -50 100 100"
@@ -141,9 +142,9 @@ function CompassRose({
             strokeWidth="1"
           />
         ))}
-        {CARDINALS.map(({ label, deg }) => (
+        {cardinals.map(({ label, deg }) => (
           <text
-            key={label}
+            key={deg}
             y="-21"
             transform={`rotate(${deg})`}
             textAnchor="middle"
@@ -237,6 +238,7 @@ function WindRow({
   swatchClass,
   speedMps,
   speedUnit,
+  locale,
   speedField,
   directionField,
   children,
@@ -245,6 +247,7 @@ function WindRow({
   swatchClass: string;
   speedMps: number;
   speedUnit: SpeedUnit;
+  locale: AppLocale;
   speedField: TelemetryFieldKey;
   directionField: TelemetryFieldKey;
   children: ReactNode;
@@ -258,7 +261,7 @@ function WindRow({
       <dd className="flex flex-col items-end font-mono text-base leading-5">
         <span>
           {formatSpeed(speedMps, speedUnit)}
-          <Unit>{speedUnitLabel(speedUnit)}</Unit>
+          <Unit>{speedUnitLabel(speedUnit, locale)}</Unit>
         </span>
         <DerivedBadge field={speedField} />
       </dd>
@@ -293,7 +296,9 @@ function RigReadout({
 }
 
 export function TelemetryHud() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
+  const units = SHARED_UNIT_LABELS[locale];
   const visible = useAppStore((state) => state.layers.hud);
   const viewMode = useAppStore((state) => state.viewMode);
   const mode = useAppStore((state) => state.mode);
@@ -306,7 +311,7 @@ export function TelemetryHud() {
   const frame = useThrottledTelemetry(telemetryChannel, 12);
   const heel = formatSidedDeg(frame.rollRad);
   const vmg = formatVmgInUnit(frame, speedUnit);
-  const unitLabel = speedUnitLabel(speedUnit);
+  const unitLabel = speedUnitLabel(speedUnit, locale);
   const polar = computePointPolarMetrics(frame, getVesselProfile(vesselProfileId));
   const polarPctClamped =
     polar.polarEfficiencyPct === null ? 0 : Math.max(0, Math.min(115, polar.polarEfficiencyPct));
@@ -379,11 +384,11 @@ export function TelemetryHud() {
             <div data-testid="hud-heading" className="flex items-baseline gap-1.5 text-xs">
               <span className="text-slate-400">{t("hud.heading")}</span>
               <span className="font-mono font-medium tabular-nums text-slate-100">
-                {formatBearingWithRef(frame.headingRad, magneticVariationDeg)}
+                {formatBearingWithRef(frame.headingRad, magneticVariationDeg, locale)}
               </span>
             </div>
           </div>
-          <CompassRose frame={frame} waveDirRad={seaState.waveDirRad} compact />
+          <CompassRose frame={frame} waveDirRad={seaState.waveDirRad} locale={locale} compact />
         </div>
 
         {/* 2. Wind Speed & Direction */}
@@ -402,7 +407,7 @@ export function TelemetryHud() {
                 <span className="ml-0.5 text-[10px] text-slate-400">{unitLabel}</span>
               </div>
               <div className="text-[10px] text-slate-400">
-                {formatBearingWithRef(frame.trueWindDirRad, magneticVariationDeg)}
+                {formatBearingWithRef(frame.trueWindDirRad, magneticVariationDeg, locale)}
               </div>
             </div>
             <div className="rounded-lg bg-white/[0.04] px-2 py-1">
@@ -464,7 +469,7 @@ export function TelemetryHud() {
           {polar.targetSpeedMps >= 0.25 && (
             <div className="mt-1 flex justify-end font-mono text-[10px] tabular-nums text-slate-400">
               {t("hud.polarTarget", {
-                speed: formatSpeedWithUnit(polar.targetSpeedMps, speedUnit),
+                speed: formatSpeedWithUnit(polar.targetSpeedMps, speedUnit, 1, locale),
               })}
             </div>
           )}
@@ -505,18 +510,18 @@ export function TelemetryHud() {
               </dd>
               <dd className="font-mono text-xs tabular-nums text-slate-400">
                 {speedUnit === "mps"
-                  ? formatSpeedWithUnit(frame.sogMps, "knots")
+                  ? formatSpeedWithUnit(frame.sogMps, "knots", 1, locale)
                   : `${frame.sogMps.toFixed(2)} m/s`}
               </dd>
             </div>
             <div data-testid="hud-heading">
               <FieldLabel label={t("hud.heading")} field="headingRad" />
               <dd className="font-mono text-2xl leading-tight font-medium tabular-nums">
-                {formatBearingWithRef(frame.headingRad, magneticVariationDeg)}
+                {formatBearingWithRef(frame.headingRad, magneticVariationDeg, locale)}
               </dd>
             </div>
           </dl>
-          <CompassRose frame={frame} waveDirRad={seaState.waveDirRad} />
+          <CompassRose frame={frame} waveDirRad={seaState.waveDirRad} locale={locale} />
         </div>
         <dl className="mt-2 border-t border-white/5 pt-1.5">
           <div data-testid="hud-vmg" className="flex items-baseline justify-between">
@@ -552,7 +557,7 @@ export function TelemetryHud() {
               {polar.targetSpeedMps >= 0.25 && (
                 <span className="text-[10px] font-normal text-slate-400">
                   {t("hud.polarTarget", {
-                    speed: formatSpeedWithUnit(polar.targetSpeedMps, speedUnit),
+                    speed: formatSpeedWithUnit(polar.targetSpeedMps, speedUnit, 1, locale),
                   })}
                 </span>
               )}
@@ -597,8 +602,9 @@ export function TelemetryHud() {
             swatchClass="bg-amber-500"
             speedMps={frame.trueWindSpeedMps}
             speedUnit={speedUnit}
+            locale={locale}
           >
-            {formatBearingWithRef(frame.trueWindDirRad, magneticVariationDeg)}
+            {formatBearingWithRef(frame.trueWindDirRad, magneticVariationDeg, locale)}
           </WindRow>
           <WindRow
             label={t("hud.apparentWind")}
@@ -607,6 +613,7 @@ export function TelemetryHud() {
             swatchClass="bg-sky-400"
             speedMps={frame.apparentWindSpeedMps}
             speedUnit={speedUnit}
+            locale={locale}
           >
             <SidedAngle rad={frame.apparentWindAngleRad} fractionDigits={0} />
           </WindRow>
@@ -621,17 +628,17 @@ export function TelemetryHud() {
             <dd className="flex flex-col items-end font-mono text-base leading-5">
               <span>
                 {seaState.waveHeightM.toFixed(2)}
-                <Unit>m</Unit>
+                <Unit>{units.distanceM}</Unit>
               </span>
               <span className="font-mono text-[10px] leading-tight text-slate-400">
-                {formatSignedMeters(frame.waveHeightM)} m
+                {formatSignedMeters(frame.waveHeightM)} {units.distanceM}
               </span>
               <DerivedBadge field="waveHeightM" />
             </dd>
             <dd className="flex flex-col items-end font-mono text-base leading-5">
-              <span>{formatBearingWithRef(seaState.waveDirRad, magneticVariationDeg)}</span>
+              <span>{formatBearingWithRef(seaState.waveDirRad, magneticVariationDeg, locale)}</span>
               <span className="font-mono text-[10px] leading-tight text-slate-400">
-                {seaState.wavePeriodSec.toFixed(1)} s
+                {seaState.wavePeriodSec.toFixed(1)} {units.seconds}
               </span>
             </dd>
           </div>

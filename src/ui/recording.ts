@@ -1,6 +1,8 @@
 import {
   getDatasetSeaState,
+  resolveDatasetDisplayName,
   type AppMode,
+  type DatasetAutoName,
   type DatasetSeaState,
   type SailboatPoseSnapshot,
   type TelemetryDataset,
@@ -9,6 +11,7 @@ import {
 import { buildRecordedDataset, createTelemetryExporter } from "@/adapters";
 import { deriveSeaStateFromWind } from "@/domain";
 import { collisionChannel, recordingBuffer, telemetryChannel, useAppStore } from "@/store";
+import { getActiveLocale } from "./i18n";
 import { persistVoyage } from "./voyageLibrary";
 
 let autoStopUnsubscribe: (() => void) | null = null;
@@ -108,12 +111,22 @@ export function finishRecording(): void {
   setRecording(false);
   if (frames.length === 0) return;
   datasetIdCounter++;
+  const id = `recorded-${Date.now()}-${datasetIdCounter}`;
   const stamp = new Date().toISOString().slice(11, 19);
-  const recorded = buildRecordedDataset(frames, {
-    id: `recorded-${Date.now()}-${datasetIdCounter}`,
-    name: `Recorded simulation ${stamp}`,
+  const autoName: DatasetAutoName = { kind: "recorded", stamp };
+  const name = resolveDatasetDisplayName(
+    { id, name: "", source: "recorded", autoName },
+    getActiveLocale(),
+  );
+  const base = buildRecordedDataset(frames, {
+    id,
+    name,
     originGeo: activeDataset?.meta.originGeo ?? null,
   });
+  const recorded: TelemetryDataset = {
+    ...base,
+    meta: { ...base.meta, autoName },
+  };
   setRecordedDataset(recorded);
   void persistVoyage(recorded);
 }

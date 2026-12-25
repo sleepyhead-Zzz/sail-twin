@@ -1,9 +1,10 @@
 import i18next from "i18next";
 import { initReactI18next } from "react-i18next";
+import { normalizeLocale, type AppLocale } from "@/contracts";
 import { en } from "./locales/en";
 import { zhCN } from "./locales/zh-CN";
 
-export type AppLocale = "zh-CN" | "en";
+export type { AppLocale };
 
 declare module "i18next" {
   interface CustomTypeOptions {
@@ -31,6 +32,16 @@ export function resolveInitialLocale(): AppLocale {
   return "zh-CN";
 }
 
+export function getActiveLocale(): AppLocale {
+  return normalizeLocale(i18next.language);
+}
+
+function syncDocumentMetadata(locale: AppLocale): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.lang = locale;
+  document.title = i18next.t("app.title", { lng: locale });
+}
+
 export function setAppLocale(locale: AppLocale): void {
   void i18next.changeLanguage(locale);
   if (typeof window === "undefined") return;
@@ -43,7 +54,7 @@ export function setAppLocale(locale: AppLocale): void {
 }
 
 i18next.on("languageChanged", (locale) => {
-  if (typeof document !== "undefined") document.documentElement.lang = locale;
+  syncDocumentMetadata(normalizeLocale(locale));
 });
 
 // Bundled dictionaries make this synchronous, so the first render is already translated.
@@ -53,5 +64,7 @@ void i18next.use(initReactI18next).init({
   fallbackLng: "en",
   interpolation: { escapeValue: false },
 });
+
+syncDocumentMetadata(getActiveLocale());
 
 export { i18next };

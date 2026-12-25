@@ -8,16 +8,33 @@ import {
   type TelemetryDatasetMeta,
   type TelemetryExporter,
 } from "@/contracts";
+import { MISSION_IDS } from "@/domain";
 
 export type { TelemetryExporter } from "@/contracts";
 
+const RECORDING_ROOT_KEYS = new Set(["meta", "fieldProvenance", "frames", "seaState"]);
+const RECORDING_META_KEYS = new Set([
+  "id",
+  "name",
+  "source",
+  "originGeo",
+  "frameCount",
+  "durationSec",
+  "seaState",
+  "autoName",
+]);
+const VALID_MISSION_IDS = new Set<string>(MISSION_IDS);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function isRecord(value: unknown, size: number): value is Record<string, unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.keys(value).length === size
-  );
+  return isPlainObject(value) && Object.keys(value).length === size;
+}
+
+function hasOnlyKeys(value: Record<string, unknown>, allowed: ReadonlySet<string>): boolean {
+  return Object.keys(value).every((key) => allowed.has(key));
 }
 
 function validOrigin(origin: unknown): boolean {
@@ -29,6 +46,37 @@ function validOrigin(origin: unknown): boolean {
       typeof origin.lonDeg === "number" &&
       Math.abs(origin.lonDeg) <= 180)
   );
+}
+
+function validSeaState(seaState: unknown): boolean {
+  return (
+    isRecord(seaState, 3) &&
+    typeof seaState.waveHeightM === "number" &&
+    Number.isFinite(seaState.waveHeightM) &&
+    seaState.waveHeightM >= 0 &&
+    typeof seaState.wavePeriodSec === "number" &&
+    Number.isFinite(seaState.wavePeriodSec) &&
+    seaState.wavePeriodSec > 0 &&
+    typeof seaState.waveDirRad === "number" &&
+    Number.isFinite(seaState.waveDirRad) &&
+    isBearing(seaState.waveDirRad)
+  );
+}
+
+function validAutoName(autoName: unknown): boolean {
+  if (!isPlainObject(autoName)) return false;
+  if (typeof autoName.stamp !== "string" || !autoName.stamp.trim()) return false;
+  if (autoName.kind === "recorded" || autoName.kind === "live") {
+    return Object.keys(autoName).length === 2;
+  }
+  if (autoName.kind === "mission") {
+    return (
+      Object.keys(autoName).length === 3 &&
+      typeof autoName.missionId === "string" &&
+      VALID_MISSION_IDS.has(autoName.missionId)
+    );
+  }
+  return false;
 }
 
 function isFrame(value: unknown): value is CanonicalTelemetryFrame {
@@ -56,18 +104,26 @@ function isBearing(rad: number): boolean {
 }
 
 function assertRecording(value: unknown): asserts value is TelemetryDataset {
-  if (!isRecord(value, 3)) throw new Error("Invalid recording");
-  const { meta, fieldProvenance, frames } = value;
+  if (!isPlainObject(value) || !hasOnlyKeys(value, RECORDING_ROOT_KEYS)) {
+    throw new Error("Invalid recording");
+  }
+  const { meta, fieldProvenance, frames, seaState } = value;
+  if (seaState !== undefined && !validSeaState(seaState)) {
+    throw new Error("Invalid recording");
+  }
   if (!Array.isArray(frames)) throw new Error("Invalid recording frames");
   if (
-    !isRecord(meta, 6) ||
+    !isPlainObject(meta) ||
+    !hasOnlyKeys(meta, RECORDING_META_KEYS) ||
     meta.source !== "recorded" ||
     typeof meta.id !== "string" ||
     !meta.id.trim() ||
     typeof meta.name !== "string" ||
     !meta.name.trim() ||
     !validOrigin(meta.originGeo) ||
-    meta.frameCount !== frames.length
+    meta.frameCount !== frames.length ||
+    (meta.seaState !== undefined && !validSeaState(meta.seaState)) ||
+    (meta.autoName !== undefined && !validAutoName(meta.autoName))
   ) {
     throw new Error("Invalid recording metadata");
   }
@@ -94,7 +150,11 @@ export function buildRecordedDataset(
     id = "recorded",
     name = "Recorded simulation",
     originGeo = null,
-  }: Partial<Pick<TelemetryDatasetMeta, "id" | "name" | "originGeo">> = {},
+    seaState,
+    autoName,
+  }: Partial<
+    Pick<TelemetryDatasetMeta, "id" | "name" | "originGeo" | "seaState" | "autoName">
+  > = {},
 ): TelemetryDataset {
   const start = frames[0]?.timestampSec ?? 0;
   const normalized = frames.map((frame) => {
@@ -109,6 +169,8 @@ export function buildRecordedDataset(
       originGeo,
       frameCount: normalized.length,
       durationSec: normalized.at(-1)?.timestampSec ?? 0,
+      ...(seaState !== undefined ? { seaState: { ...seaState } } : {}),
+      ...(autoName !== undefined ? { autoName: { ...autoName } } : {}),
     },
     fieldProvenance: createDefaultFieldProvenance("measured"),
     frames: normalized,

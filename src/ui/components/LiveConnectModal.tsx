@@ -1,10 +1,43 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { LiveProtocol, LiveStreamStatus } from "@/contracts";
+import type { LiveProtocol, LiveStreamErrorDetail, LiveStreamStatus } from "@/contracts";
 import { useAppStore } from "@/store";
 import { liveController } from "../liveController";
 import { useSafeDialogBackdrop } from "../layers";
 import { FOCUS_RING, SegmentedControl } from "./controls";
+
+type TranslateFn = ReturnType<typeof useTranslation>["t"];
+
+function formatLiveErrorDetail(detail: LiveStreamErrorDetail, t: TranslateFn): string {
+  switch (detail.code) {
+    case "url-required":
+      return t("live.error.url-required");
+    case "unsupported-scheme":
+      return t("live.error.unsupported-scheme", {
+        scheme: String(detail.params?.scheme ?? ""),
+      });
+    case "invalid-url":
+      return t("live.error.invalid-url", {
+        detail: String(detail.params?.detail ?? ""),
+      });
+    case "ws-unavailable":
+      return t("live.error.ws-unavailable");
+    case "simulated-protocol-mismatch":
+      return t("live.error.simulated-protocol-mismatch");
+    case "ws-construct-failed":
+      return t("live.error.ws-construct-failed");
+    case "ws-close-failed":
+      return t("live.error.ws-close-failed");
+    case "transport-error":
+      return t("live.error.transport-error");
+    case "connection-closed": {
+      const code = detail.params?.code;
+      return code === undefined
+        ? t("live.error.connection-closed-unknown")
+        : t("live.error.connection-closed", { code });
+    }
+  }
+}
 
 const PROTOCOLS: readonly {
   readonly value: LiveProtocol;
@@ -77,6 +110,9 @@ export function LiveConnectModal({ onClose }: { onClose: () => void }) {
   }, []);
 
   const isActive = liveStatus !== "disconnected";
+  const errorMessage = liveStats.lastErrorDetail
+    ? formatLiveErrorDetail(liveStats.lastErrorDetail, t)
+    : liveStats.lastError;
 
   function handleConnect() {
     liveController.connect({
@@ -204,13 +240,13 @@ export function LiveConnectModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
-          {liveStats.lastError && (
+          {errorMessage && (
             <div
               role="alert"
               data-testid="live-error-banner"
               className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs text-amber-100"
             >
-              {liveStats.lastError}
+              {errorMessage}
             </div>
           )}
         </div>

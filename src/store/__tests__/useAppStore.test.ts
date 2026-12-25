@@ -5,6 +5,7 @@ import {
   DEFAULT_LIVE_CONNECTION_CONFIG,
   DEFAULT_LIVE_STREAM_STATS,
   DEFAULT_PLAYBACK_STATE,
+  DEFAULT_SEA_STATE,
   DEFAULT_WIND_VARIATION,
   createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
@@ -744,5 +745,62 @@ describe("useAppStore", () => {
     getState().setTrainingHudCollapsed(true);
     getState().setMode("replay");
     expect(getState().trainingHudCollapsed).toBe(false);
+  });
+
+  it("strips meta.autoName from datasetRegistry, activeDataset, activeDatasetMeta, and recordedDataset on renameDataset", () => {
+    const activeAuto: TelemetryDataset = {
+      ...dataset("recorded", 30, "rec-auto-active"),
+      meta: {
+        ...dataset("recorded", 30, "rec-auto-active").meta,
+        name: "Recorded simulation 12:34:56",
+        seaState: DEFAULT_SEA_STATE,
+        autoName: { kind: "recorded", stamp: "12:34:56" },
+      },
+    };
+    const inactiveAuto: TelemetryDataset = {
+      ...dataset("recorded", 45, "mission-auto-inactive"),
+      meta: {
+        ...dataset("recorded", 45, "mission-auto-inactive").meta,
+        name: "Windward-Leeward 14:20:00",
+        autoName: { kind: "mission", missionId: "windward-leeward", stamp: "14:20:00" },
+      },
+    };
+
+    getState().registerDataset(inactiveAuto);
+    getState().setActiveDataset(activeAuto);
+
+    expect(getState().activeDatasetMeta?.autoName).toEqual({
+      kind: "recorded",
+      stamp: "12:34:56",
+    });
+
+    expect(getState().renameDataset("rec-auto-active", "  Harbor Sunset Run  ")).toBe(true);
+    const activeEntry = getState().datasetRegistry.find((d) => d.meta.id === "rec-auto-active");
+    expect(activeEntry?.meta.name).toBe("Harbor Sunset Run");
+    expect(activeEntry?.meta.autoName).toBeUndefined();
+    expect("autoName" in (activeEntry?.meta ?? {})).toBe(false);
+    expect(activeEntry?.meta.seaState).toEqual(DEFAULT_SEA_STATE);
+
+    expect(getState().activeDataset?.meta.name).toBe("Harbor Sunset Run");
+    expect(getState().activeDataset?.meta.autoName).toBeUndefined();
+    expect("autoName" in (getState().activeDataset?.meta ?? {})).toBe(false);
+
+    expect(getState().activeDatasetMeta?.name).toBe("Harbor Sunset Run");
+    expect(getState().activeDatasetMeta?.autoName).toBeUndefined();
+    expect("autoName" in (getState().activeDatasetMeta ?? {})).toBe(false);
+
+    expect(getState().recordedDataset?.meta.name).toBe("Harbor Sunset Run");
+    expect(getState().recordedDataset?.meta.autoName).toBeUndefined();
+    expect("autoName" in (getState().recordedDataset?.meta ?? {})).toBe(false);
+
+    // Renaming an inactive auto-named dataset strips autoName in registry without disturbing activeDataset.
+    expect(getState().renameDataset("mission-auto-inactive", "Coach Benchmark")).toBe(true);
+    const inactiveEntry = getState().datasetRegistry.find(
+      (d) => d.meta.id === "mission-auto-inactive",
+    );
+    expect(inactiveEntry?.meta.name).toBe("Coach Benchmark");
+    expect(inactiveEntry?.meta.autoName).toBeUndefined();
+    expect("autoName" in (inactiveEntry?.meta ?? {})).toBe(false);
+    expect(getState().activeDatasetId).toBe("rec-auto-active");
   });
 });

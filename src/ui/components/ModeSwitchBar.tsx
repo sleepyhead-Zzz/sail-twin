@@ -1,20 +1,17 @@
 import { useTranslation } from "react-i18next";
-import type { AppMode, DatasetSourceKind, TelemetryDatasetMeta } from "@/contracts";
+import {
+  normalizeLocale,
+  resolveDatasetDisplayName,
+  type AppLocale,
+  type AppMode,
+  type TelemetryDatasetMeta,
+} from "@/contracts";
 import { useAppStore } from "@/store";
 import { formatDuration } from "../format";
 import { selectTrackDataset, switchMode } from "../recording";
 import { FOCUS_RING, SegmentedControl } from "./controls";
 
 const MODES: readonly AppMode[] = ["replay", "simulation", "training", "live"];
-
-function isImportedSource(source: DatasetSourceKind): boolean {
-  return (
-    source === "imported-csv" ||
-    source === "imported-json" ||
-    source === "imported-nmea" ||
-    source === "imported-gpx"
-  );
-}
 
 export function ModeSwitchBar() {
   const { t } = useTranslation();
@@ -33,44 +30,32 @@ export function ModeSwitchBar() {
   );
 }
 
+function shouldShowDatasetName(meta: TelemetryDatasetMeta): boolean {
+  return !(meta.source === "builtin" && meta.id.startsWith("builtin"));
+}
+
 function formatDatasetOption(
   meta: TelemetryDatasetMeta,
   sourceLabel: string,
-  includeName: boolean,
+  colon: string,
+  locale: AppLocale,
 ): string {
-  const duration = formatDuration(meta.durationSec);
-  if (includeName && meta.name.trim().length > 0) {
-    return `${sourceLabel}: ${meta.name} · ${duration}`;
+  const duration = formatDuration(meta.durationSec, locale);
+  const displayName = resolveDatasetDisplayName(meta, locale).trim();
+  if (shouldShowDatasetName(meta) && displayName.length > 0) {
+    return `${sourceLabel}${colon}${displayName} · ${duration}`;
   }
   return `${sourceLabel} · ${duration}`;
 }
 
-function isPrimaryBuiltinMeta(meta: TelemetryDatasetMeta | null | undefined): boolean {
-  return (
-    meta !== null &&
-    meta !== undefined &&
-    meta.source === "builtin" &&
-    meta.id.startsWith("builtin")
-  );
-}
-
-function shouldShowDatasetName(meta: TelemetryDatasetMeta): boolean {
-  return (
-    isImportedSource(meta.source) || (meta.source === "builtin" && !meta.id.startsWith("builtin"))
-  );
-}
-
 export function DatasetSourceBadge() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
   const meta = useAppStore((state) => state.activeDatasetMeta);
   const activeDatasetId = useAppStore((state) => state.activeDatasetId);
   const registry = useAppStore((state) => state.datasetRegistry);
-  // Primary built-in & recorded tracks use localized titles; imported, rival, and coach tracks keep their names.
-  const title = isPrimaryBuiltinMeta(meta)
-    ? t("source.builtinTitle")
-    : meta?.source === "recorded"
-      ? t("source.recordedTitle")
-      : meta?.name;
+  const title = meta ? resolveDatasetDisplayName(meta, locale) : undefined;
+  const colon = t("common.colon");
 
   if (registry.length > 1) {
     return (
@@ -92,11 +77,7 @@ export function DatasetSourceBadge() {
         >
           {registry.map(({ meta: entry }) => (
             <option key={entry.id} value={entry.id} className="bg-slate-900 text-slate-100">
-              {formatDatasetOption(
-                entry,
-                t(`source.${entry.source}`),
-                shouldShowDatasetName(entry),
-              )}
+              {formatDatasetOption(entry, t(`source.${entry.source}`), colon, locale)}
             </option>
           ))}
         </select>
@@ -122,7 +103,7 @@ export function DatasetSourceBadge() {
       className="block w-full truncate rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1 text-xs text-slate-200"
     >
       {meta
-        ? `${t(`source.${meta.source}`)} · ${formatDuration(meta.durationSec)}`
+        ? `${t(`source.${meta.source}`)} · ${formatDuration(meta.durationSec, locale)}`
         : t("source.none")}
     </span>
   );

@@ -9,10 +9,13 @@ import {
   DEFAULT_CONTROL_INPUTS,
   DEFAULT_CURRENT_PARAMS,
   DEFAULT_WIND_VARIATION,
+  resolveDatasetDisplayName,
   type CollisionEvent,
   type CourseSpec,
+  type DatasetAutoName,
   type MissionId,
   type MissionScorecard,
+  type TelemetryDataset,
 } from "@/contracts";
 import {
   createMissionRuntime,
@@ -30,6 +33,7 @@ import {
   telemetryChannel,
   useAppStore,
 } from "@/store";
+import { getActiveLocale } from "./i18n";
 import {
   ensureRecordingAutoStopSync,
   finishRecording,
@@ -246,12 +250,22 @@ export function createTrainingController(
       const nowMs = Date.now();
       let linkedDatasetId: string | undefined;
       if (frames.length > 0) {
+        const id = `mission-${spec.id}-${nowMs}-${missionRunCounter}`;
         const stamp = new Date(nowMs).toISOString().slice(11, 19);
-        const missionDataset = buildRecordedDataset(frames, {
-          id: `mission-${spec.id}-${nowMs}-${missionRunCounter}`,
-          name: `${spec.id} ${stamp}`,
+        const autoName: DatasetAutoName = { kind: "mission", missionId: spec.id, stamp };
+        const name = resolveDatasetDisplayName(
+          { id, name: "", source: "recorded", autoName },
+          getActiveLocale(),
+        );
+        const base = buildRecordedDataset(frames, {
+          id,
+          name,
           originGeo: state.builtinDataset?.meta.originGeo ?? null,
         });
+        const missionDataset: TelemetryDataset = {
+          ...base,
+          meta: { ...base.meta, autoName },
+        };
         useAppStore.getState().upsertPersistedDataset(missionDataset);
         linkedDatasetId = missionDataset.meta.id;
         await persistVoyage(missionDataset, repoFactory());

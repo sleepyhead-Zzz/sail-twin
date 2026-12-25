@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import type {
-  CoachingCue,
-  MissionDifficulty,
-  MissionId,
-  MissionObjectiveProgress,
-  MissionScorecard,
+import {
+  normalizeLocale,
+  resolveGradeLabel,
+  type AppLocale,
+  type CoachingCue,
+  type MissionDifficulty,
+  type MissionId,
+  type MissionObjectiveProgress,
+  type MissionScorecard,
+  type SpeedUnit,
 } from "@/contracts";
 import { MISSION_IDS, getMissionSpec } from "@/domain";
 import { useAppStore } from "@/store";
-import { formatClock } from "../format";
+import { formatClock, formatMeters, formatSpeedWithUnit } from "../format";
 import { useSafeDialogBackdrop } from "../layers";
 import { trainingController } from "../trainingController";
 import { FOCUS_RING } from "./controls";
@@ -67,6 +71,26 @@ function cueToneClass(cue: CoachingCue): string {
   }
 }
 
+function formatCoachingCueValue(
+  cue: CoachingCue,
+  speedUnit: SpeedUnit,
+  locale: AppLocale,
+): string | null {
+  if (cue.value === undefined) return null;
+  switch (cue.code) {
+    case "excessive-heel":
+    case "pinching-too-high":
+    case "sail-closer-to-wind":
+      return `${cue.value}°`;
+    case "boundary-warning":
+      return formatMeters(cue.value, locale);
+    case "harbor-slow-approach":
+      return formatSpeedWithUnit(cue.value, speedUnit, 1, locale);
+    default:
+      return String(cue.value);
+  }
+}
+
 function bestScoreForMission(
   history: readonly MissionScorecard[],
   missionId: MissionId,
@@ -87,7 +111,8 @@ function bestScoreForMission(
  * and allows clean dismissal into the training preview sandbox even before a mission starts.
  */
 export function MissionSelectionHallModal() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const mode = useAppStore((state) => state.mode);
   const activeMissionId = useAppStore((state) => state.activeMissionId);
@@ -203,7 +228,7 @@ export function MissionSelectionHallModal() {
                       {best
                         ? t("training.bestScore", {
                             score: best.totalScore.toFixed(1),
-                            grade: best.grade,
+                            grade: resolveGradeLabel(best.grade, locale),
                           })
                         : t("training.noAttempts")}
                     </span>
@@ -224,8 +249,10 @@ export function MissionSelectionHallModal() {
  * `SimControlPanel` and `TacticalChart2D`.
  */
 export function TrainingMissionHud() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
   const mode = useAppStore((state) => state.mode);
+  const speedUnit = useAppStore((state) => state.speedUnit);
   const activeMissionId = useAppStore((state) => state.activeMissionId);
   const missionStatus = useAppStore((state) => state.missionStatus);
   const setTrainingPanelOpen = useAppStore((state) => state.setTrainingPanelOpen);
@@ -297,7 +324,8 @@ export function TrainingMissionHud() {
             </span>
             <span>·</span>
             <span className={penaltyPoints > 0 ? "text-amber-300" : "text-slate-400"}>
-              {t("training.penaltiesCount")}:{" "}
+              {t("training.penaltiesCount")}
+              {t("common.colon")}
               {penaltyPoints > 0 ? t("training.penaltyDeduct", { points: penaltyPoints }) : "0"}
             </span>
           </div>
@@ -361,24 +389,29 @@ export function TrainingMissionHud() {
 
       {cues.length > 0 && (
         <div className="space-y-1">
-          {cues.map((cue) => (
-            <div
-              key={cue.id}
-              role="status"
-              data-testid={`coaching-cue-${cue.code}`}
-              className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${cueToneClass(cue)}`}
-            >
-              <div className="flex items-center justify-between gap-2 font-medium">
-                <span>{t(`training.cue.${cue.code}`)}</span>
-                {cue.value !== undefined && (
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums">{cue.value}</span>
-                )}
+          {cues.map((cue) => {
+            const formattedValue = formatCoachingCueValue(cue, speedUnit, locale);
+            return (
+              <div
+                key={cue.id}
+                role="status"
+                data-testid={`coaching-cue-${cue.code}`}
+                className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${cueToneClass(cue)}`}
+              >
+                <div className="flex items-center justify-between gap-2 font-medium">
+                  <span>{t(`training.cue.${cue.code}`)}</span>
+                  {formattedValue !== null && (
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums">
+                      {formattedValue}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 text-[10px] opacity-85">
+                  {t(`training.cueHint.${cue.code}`)}
+                </div>
               </div>
-              <div className="mt-0.5 text-[10px] opacity-85">
-                {t(`training.cueHint.${cue.code}`)}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

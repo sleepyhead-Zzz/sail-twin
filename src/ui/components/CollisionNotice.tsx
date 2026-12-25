@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { CollisionEvent } from "@/contracts";
+import { normalizeLocale, resolveCollisionTargetLabel, type CollisionEvent } from "@/contracts";
 import { collisionChannel, useAppStore, type CollisionChannel } from "@/store";
 import { formatSpeedWithUnit } from "../format";
 import { FOCUS_RING } from "./controls";
@@ -75,7 +75,8 @@ export function CollisionNotice({
 }: {
   readonly channel?: CollisionChannel;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
   const mode = useAppStore((state) => state.mode);
   const activeCourse = useAppStore((state) => state.activeCourse);
   const speedUnit = useAppStore((state) => state.speedUnit);
@@ -86,10 +87,7 @@ export function CollisionNotice({
   }
 
   const { event, totalCount } = collision;
-  const targetLabel =
-    activeCourse.marks.find((mark) => mark.id === event.targetId)?.label ??
-    activeCourse.obstacles.find((obstacle) => obstacle.id === event.targetId)?.label ??
-    event.targetId;
+  const targetLabel = resolveCollisionTargetLabel(event.kind, event.targetId, activeCourse, locale);
 
   return (
     <div
@@ -111,7 +109,7 @@ export function CollisionNotice({
           <span className="font-medium text-amber-100">{t(`collisionKind.${event.kind}`)}</span>
           <span className="font-mono text-[11px] tabular-nums text-amber-200">
             {t("hud.collisionImpact", {
-              speed: formatSpeedWithUnit(event.impactSpeedMps, speedUnit),
+              speed: formatSpeedWithUnit(event.impactSpeedMps, speedUnit, 1, locale),
             })}
           </span>
         </div>

@@ -3,6 +3,9 @@ import { useTranslation } from "react-i18next";
 import {
   DEG_TO_RAD,
   MPS_TO_KNOTS,
+  SHARED_UNIT_LABELS,
+  normalizeLocale,
+  resolveMarkLabel,
   type AppMode,
   type CanonicalTelemetryFrame,
   type ComparisonTrackConfig,
@@ -21,6 +24,7 @@ import {
   type VoyageAnalyticsPoint,
 } from "@/domain";
 import { multiVesselChannel, telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
+import { formatMeters } from "../format";
 import { FOCUS_RING } from "./controls";
 
 export type ChartOrientation = "north-up" | "head-up";
@@ -350,6 +354,7 @@ function drawWindCompassArrow(
   width: number,
   trueWindDirRad: number,
   rotationRad: number,
+  northLabel: string,
 ) {
   const cx = width - 24;
   const cy = 24;
@@ -369,7 +374,7 @@ function drawWindCompassArrow(
   ctx.fillStyle = "rgba(226, 232, 240, 0.8)";
   ctx.font = "600 8px ui-monospace, monospace";
   ctx.textAlign = "center";
-  ctx.fillText("N", 0, -6.5);
+  ctx.fillText(northLabel, 0, -6.5);
   ctx.restore();
 
   // Wind arrow showing direction wind comes FROM -> blowing across circle.
@@ -391,7 +396,8 @@ function drawWindCompassArrow(
 }
 
 export function TacticalChart2D() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
   const open = useAppStore((state) => state.tacticalChartOpen);
   const expanded = useAppStore((state) => state.tacticalChartExpanded);
   const setOpen = useAppStore((state) => state.setTacticalChartOpen);
@@ -862,14 +868,13 @@ export function TacticalChart2D() {
       ctx.stroke();
 
       if (mp.x < -12 || mp.x > width + 12 || mp.y < -12 || mp.y > height + 12) continue;
+      const markLabel = resolveMarkLabel(mark, locale);
       ctx.fillStyle = "rgba(226, 232, 240, 0.92)";
       ctx.font = "500 9px ui-sans-serif, system-ui, sans-serif";
       ctx.textAlign = "left";
-      const measuredW = ctx.measureText
-        ? ctx.measureText(mark.label).width
-        : mark.label.length * 5.5;
+      const measuredW = ctx.measureText ? ctx.measureText(markLabel).width : markLabel.length * 5.5;
       const labelPos = clampCanvasLabelPosition(mp.x, mp.y, measuredW, width, height);
-      ctx.fillText(mark.label, labelPos.x, labelPos.y);
+      ctx.fillText(markLabel, labelPos.x, labelPos.y);
     }
 
     // Live ghost & comparison boat chevrons from multiVesselChannel.
@@ -896,7 +901,13 @@ export function TacticalChart2D() {
     ctx.stroke();
 
     drawBoatGlyph(ctx, boatPt.x, boatPt.y, frame.headingRad + viewport.rotationRad);
-    drawWindCompassArrow(ctx, width, frame.trueWindDirRad, viewport.rotationRad);
+    drawWindCompassArrow(
+      ctx,
+      width,
+      frame.trueWindDirRad,
+      viewport.rotationRad,
+      SHARED_UNIT_LABELS[locale].cardinals.N,
+    );
 
     // Dynamic scale bar in bottom-left corner.
     const barM = pickScaleBarMeters(pixelsPerMeter);
@@ -913,7 +924,7 @@ export function TacticalChart2D() {
     ctx.stroke();
     ctx.fillStyle = "rgba(226, 232, 240, 0.85)";
     ctx.font = "500 9px ui-monospace, monospace";
-    ctx.fillText(`${barM} m`, bx + 2, by - 6);
+    ctx.fillText(formatMeters(barM, locale), bx + 2, by - 6);
   }, [
     open,
     width,
@@ -925,6 +936,7 @@ export function TacticalChart2D() {
     overlayDatasets,
     colorMode,
     frame,
+    locale,
     mode,
     pixelsPerMeter,
     showLaylines,

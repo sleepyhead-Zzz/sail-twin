@@ -1,8 +1,27 @@
+import {
+  SHARED_COLLISION_KIND_LABELS,
+  SHARED_COURSE_PRESET_NAMES,
+  SHARED_DIMENSION_LABELS,
+  SHARED_MISSION_DESCS,
+  SHARED_MISSION_DIFFICULTY,
+  SHARED_MISSION_TITLES,
+  SHARED_OBJECTIVE_LABELS,
+  SHARED_PENALTY_LABELS,
+  SHARED_VESSEL_LABELS,
+} from "@/contracts";
+
 /** Source dictionary: its keys and placeholders define what every other locale must provide. */
 export const en = {
+  app: {
+    title: "vela-sim — Sailing Digital Twin",
+  },
+  common: {
+    colon: ": ",
+  },
   header: {
     import: "Import Data",
     switchLanguage: "Switch language to Chinese",
+    switchLocaleShort: "中",
     showHud: "Show HUD",
     enableAudio: "Enable ocean audio",
     muteAudio: "Mute ocean audio",
@@ -17,7 +36,6 @@ export const en = {
     exitPresentation: "Exit Presentation (P / Esc)",
     weather: "Weather",
     showcaseTour: "30s Showcase",
-    demoPacks: "Demos",
     demoPacksMenu: "Manual Demo Packs",
     demoRegatta: "Dual-Boat Regatta Debrief & Polar",
     demoRegattaDesc: "Built-in + comparison rival overlaid in 3D, 2D chart, Polar & SOG",
@@ -35,7 +53,6 @@ export const en = {
     chart: "2D Chart",
     courses: "Courses",
     missions: "Missions",
-    live: "Live",
     liveConnect: "Connect",
   },
   mode: {
@@ -58,8 +75,6 @@ export const en = {
     "imported-nmea": "NMEA",
     "imported-gpx": "GPX",
     none: "No track",
-    builtinTitle: "Tack, beam reach and mark rounding",
-    recordedTitle: "Recorded simulation",
     switchTrack: "Switch active track",
   },
   training: {
@@ -79,39 +94,10 @@ export const en = {
     elapsed: "Elapsed",
     penaltiesCount: "Penalties",
     penaltyDeduct: "−{{points}} pts",
-    difficulty: {
-      beginner: "Beginner",
-      intermediate: "Intermediate",
-      advanced: "Advanced",
-    },
-    mission: {
-      "tack-drill": "Upwind Tack Drill",
-      "gybe-trim": "Downwind Gybe & Trim",
-      "windward-leeward": "Windward-Leeward Race",
-      "heavy-weather": "Heavy Weather Control",
-      "harbor-approach": "Nearshore Harbor Approach",
-    },
-    missionDesc: {
-      "tack-drill":
-        "Execute 2 crisp close-hauled tacks in moderate breeze with minimal speed loss.",
-      "gybe-trim": "Sail broad reach and execute 2 controlled downwind gybes with active trim.",
-      "windward-leeward": "Cross start gate, round windward and leeward marks to port, and finish.",
-      "heavy-weather": "Hold safe heel and avoid knockdown through 16.5 m/s gale gusts for 90s.",
-      "harbor-approach": "Enter the breakwater channel, round the basin mark, and exit safely.",
-    },
-    obj: {
-      completeTacks: "Complete upwind tacks",
-      completeGybes: "Complete downwind gybes",
-      maintainPace: "Maintain target %Polar pace",
-      crossStartGate: "Cross start gate",
-      roundWindward: "Round windward mark (port)",
-      roundLeeward: "Round leeward mark (port)",
-      crossFinishGate: "Cross finish gate",
-      heavyWeatherControl: "Hold controlled sailing in heavy sea",
-      enterHarborChannel: "Enter breakwater channel gate",
-      roundBasinMark: "Round harbor basin mark (starboard)",
-      approachBerthGate: "Clear harbor finish gate",
-    },
+    difficulty: SHARED_MISSION_DIFFICULTY.en,
+    mission: SHARED_MISSION_TITLES.en,
+    missionDesc: SHARED_MISSION_DESCS.en,
+    obj: SHARED_OBJECTIVE_LABELS.en,
     cue: {
       "sail-closer-to-wind": "Head up closer to optimal upwind angle",
       "pinching-too-high": "Pinching too high — bear away slightly",
@@ -146,13 +132,7 @@ export const en = {
       "boundary-warning": "Turn back toward the dashed course circle",
       "mission-complete": "Click Finish & Score to generate your report",
     },
-    penaltyKind: {
-      buoy: "Buoy contact",
-      dock: "Pier / dock impact",
-      breakwater: "Breakwater impact",
-      boundary: "Course boundary breach",
-      "irons-stall": "In-irons stall (>8s)",
-    },
+    penaltyKind: SHARED_PENALTY_LABELS.en,
   },
   scorecard: {
     title: "Mission Assessment Scorecard",
@@ -170,13 +150,7 @@ export const en = {
     debriefReplay: "Debrief in Replay",
     printReport: "Print / Export HTML",
     exportJson: "Export JSON",
-    dim: {
-      courseCompletion: "Course Completion",
-      polarEfficiency: "Polar Efficiency",
-      vmgTactics: "VMG & Pacing",
-      safetyTrim: "Safety & Heel Control",
-      maneuverQuality: "Maneuver Quality",
-    },
+    dim: SHARED_DIMENSION_LABELS.en,
   },
   course: {
     title: "Course & Harbor Editor",
@@ -184,14 +158,11 @@ export const en = {
     presets: "Built-in Venues",
     customCourses: "Saved Custom Courses",
     noCustom: "No custom courses saved yet.",
-    presetName: {
-      "windward-leeward": "Windward-Leeward",
-      "triangle-regatta": "Olympic Triangle",
-      "nearshore-harbor": "Nearshore Harbor",
-      custom: "Custom Course",
-    },
+    presetName: SHARED_COURSE_PRESET_NAMES.en,
     courseName: "Course name",
-    marks: "Course Marks",
+    marksCount: "{{count}} marks",
+    defaultMarkLabel: "Mark {{index}}",
+    defaultCustomName: "Custom Course {{index}}",
     addMark: "Add Mark",
     removeMark: "Remove",
     markLabel: "Label",
@@ -241,11 +212,7 @@ export const en = {
     collisionDismiss: "Dismiss collision notice",
     collisionImpact: "{{speed}}",
   },
-  vessel: {
-    "trainer-7m": "7m Training Keelboat",
-    "racer-11m": "11m Racing Keelboat",
-    "cruiser-13m": "13m Offshore Cruiser",
-  },
+  vessel: SHARED_VESSEL_LABELS.en,
   glossary: {
     whatLabel: "What it is",
     howLabel: "How to read it",
@@ -307,7 +274,6 @@ export const en = {
     tackingActive: "Tacking… (Cancel)",
     gybingActive: "Gybing… (Cancel)",
     physicsLab: "Physics Lab",
-    keyHint: "Drag wheel or press A / D to steer · Space centers",
   },
   tour: {
     badge: "30s Showcase Tour",
@@ -331,7 +297,6 @@ export const en = {
   },
   story: {
     region: "Live sailing commentary",
-    liveBadge: "LIVE",
     tack: {
       port: "Port Tack",
       starboard: "Starboard Tack",
@@ -346,14 +311,13 @@ export const en = {
       running: "Running Deep Downwind",
     },
     detail: {
-      calm: "Wind {{twsKt}} kn — gentle breeze across the water.",
+      calm: "Wind {{tws}} — gentle breeze across the water.",
       irons: "Bow inside ±{{noGoDeg}}° head-to-wind — sails luffing without forward lift.",
-      heavyHeel: "Heeling {{heelDeg}}° at {{sogKt}} kn — strong side pressure on the rig.",
-      peak: "{{sogKt}} kn (Polar {{polarText}}) · TWA {{twaDeg}}° — razor-sharp pro trim!",
-      good: "{{sogKt}} kn (Polar {{polarText}}) · TWA {{twaDeg}}° · Heel {{heelDeg}}°.",
-      moderate:
-        "{{sogKt}} kn (Polar {{polarText}}) · TWA {{twaDeg}}° — room to squeeze more speed.",
-      stalled: "{{sogKt}} kn · building momentum through the breeze.",
+      heavyHeel: "Heeling {{heelDeg}}° at {{sog}} — strong side pressure on the rig.",
+      peak: "{{sog}} (Polar {{polarText}}) · TWA {{twaDeg}}° — razor-sharp pro trim!",
+      good: "{{sog}} (Polar {{polarText}}) · TWA {{twaDeg}}° · Heel {{heelDeg}}°.",
+      moderate: "{{sog}} (Polar {{polarText}}) · TWA {{twaDeg}}° — room to squeeze more speed.",
+      stalled: "{{sog}} · building momentum through the breeze.",
     },
     hint: {
       bearAway: "Press D to bear away or click 1-Click Tack",
@@ -362,12 +326,7 @@ export const en = {
       optimizeTrim: "Aim near {{targetUpwindDeg}}° upwind or toggle Auto-Trim",
     },
   },
-  collisionKind: {
-    buoy: "Buoy contact",
-    dock: "Dock contact",
-    breakwater: "Breakwater contact",
-    boundary: "Boundary contact",
-  },
+  collisionKind: SHARED_COLLISION_KIND_LABELS.en,
   side: {
     port: "PORT",
     starboard: "STBD",
@@ -387,10 +346,8 @@ export const en = {
     forceVectors: "Forces",
     bowArc: "No-Go Arc",
     track: "Track",
-    wind: "Wind",
     laylines: "3D Laylines",
     course: "Course",
-    hud: "HUD",
   },
   timeline: {
     region: "Playback controls",
@@ -466,6 +423,7 @@ export const en = {
     title: "Voyage Library",
     close: "Close voyage library",
     count: "{{count}} tracks",
+    framesCount: "{{count}} frames",
     empty: "No saved voyages yet. Import or record a track.",
     active: "Active",
     load: "Load",
@@ -514,6 +472,18 @@ export const en = {
     reconnects: "Retries",
     simulatedHint:
       "Runs an offline 3D vessel telemetry generator through the live stream pipeline — zero external hardware required.",
+    error: {
+      "url-required": "WebSocket URL is required.",
+      "unsupported-scheme": 'Unsupported WebSocket scheme "{{scheme}}" (expected ws:// or wss://).',
+      "invalid-url": "Invalid WebSocket URL: {{detail}}",
+      "ws-unavailable": "WebSocket is unavailable in this environment.",
+      "simulated-protocol-mismatch": "Simulated vessel protocol cannot use a WebSocket transport.",
+      "ws-construct-failed": "Failed to open WebSocket connection.",
+      "ws-close-failed": "Failed to close WebSocket connection cleanly.",
+      "transport-error": "WebSocket transport error.",
+      "connection-closed": "Connection closed (code {{code}}).",
+      "connection-closed-unknown": "Connection closed.",
+    },
   },
   record: {
     region: "Recording controls",
@@ -588,6 +558,14 @@ export const en = {
     fileTooLarge: "File exceeds the 50 MB limit.",
     readError: "Could not read file: {{message}}",
     columnUnitDefault: "Default",
+    columnUnitAria: "{{label}} unit",
+    workerError: {
+      "worker-error": "Telemetry parser worker encountered an error.",
+      "worker-deserialization": "Failed to deserialize message from telemetry parser worker.",
+      "worker-post-failed": "Failed to send data to telemetry parser worker.",
+      "worker-disposed": "Telemetry parser worker was stopped before completion.",
+      "worker-parse-failed": "Telemetry file could not be parsed by the background worker.",
+    },
     formatDetected: "Format: {{format}}",
     directFormatNote:
       "{{format}} files are parsed automatically into SI telemetry without manual column mapping.",
@@ -682,7 +660,6 @@ export const en = {
     waveHeightM: "wave field elevation at (x, z, t)",
   },
   weather: {
-    label: "Weather & time of day",
     midday: "Midday",
     golden: "Golden",
     squall: "Squall",
@@ -713,7 +690,10 @@ export const en = {
     gamepad: "Gamepad controller",
     gamepadConnected: "Connected: {{name}}",
     gamepadDisconnected: "No gamepad detected",
+    gamepadFallback: "Gamepad",
     language: "Interface language",
+    localeZh: "中文",
+    localeEn: "English",
     storage: "Local storage",
     clearLocalData: "Clear Saved Voyages & Reset Settings",
     clearedNotice: "Saved voyages and settings cleared.",
@@ -738,11 +718,16 @@ export const en = {
     helmMain: "Trim mainsail in / out",
     helmJib: "Trim jib in / out",
     helmReef: "Cycle sail reefing (Full → Reef 1 → Reef 2)",
+    keySpace: "Space",
   },
   scene: {
     unavailableTitle: "3D view unavailable",
     unavailableBody:
       "The scene could not start, most often because WebGL 2 is off. Turn on hardware acceleration, or open the page in a current version of Chrome, Edge, Firefox or Safari. Telemetry still works.",
+    contextLostTitle: "WebGL context lost",
+    contextLostBody:
+      "Waiting for the browser to restore the 3D view automatically. If it does not resume shortly, reload the renderer below.",
+    reload3d: "Reload 3D view",
   },
 } as const;
 

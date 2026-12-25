@@ -4,6 +4,7 @@ import { getDefaultVoyageRepository } from "@/adapters";
 import {
   MAX_MAGNETIC_VARIATION_DEG,
   MIN_MAGNETIC_VARIATION_DEG,
+  normalizeLocale,
   type AudioStatus,
   type GraphicsQuality,
   type SpeedUnit,
@@ -243,7 +244,10 @@ export function SettingsModal() {
                   : "bg-white/5 text-slate-300"
               }`}
             >
-              <span className="font-medium">{t("settings.audioStatusLabel")}: </span>
+              <span className="font-medium">
+                {t("settings.audioStatusLabel")}
+                {t("common.colon")}
+              </span>
               <span>{t(audioStatusTextKey(audioStatus))}</span>
             </div>
           </div>
@@ -264,7 +268,9 @@ export function SettingsModal() {
                 />
                 <span className="truncate">
                   {gamepadConnected
-                    ? t("settings.gamepadConnected", { name: gamepadName ?? "Gamepad" })
+                    ? t("settings.gamepadConnected", {
+                        name: gamepadName ?? t("settings.gamepadFallback"),
+                      })
                     : t("settings.gamepadDisconnected")}
                 </span>
               </div>
@@ -276,7 +282,7 @@ export function SettingsModal() {
               </span>
               <div className="grid grid-cols-2 gap-1.5">
                 {(["en", "zh-CN"] as const).map((locale) => {
-                  const active = i18n.language === locale;
+                  const active = normalizeLocale(i18n.language) === locale;
                   return (
                     <button
                       key={locale}
@@ -290,7 +296,7 @@ export function SettingsModal() {
                           : "bg-white/5 text-slate-300 hover:bg-white/10"
                       }`}
                     >
-                      {locale === "en" ? "English" : "中文"}
+                      {locale === "en" ? t("settings.localeEn") : t("settings.localeZh")}
                     </button>
                   );
                 })}

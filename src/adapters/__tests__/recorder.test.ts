@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_SEA_STATE,
   TELEMETRY_FIELD_KEYS,
   createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
+  type DatasetAutoName,
+  type TelemetryDataset,
   type TelemetryExporter,
 } from "@/contracts";
 import {
@@ -81,6 +84,45 @@ describe("telemetry recording", () => {
     expect(dataset.meta).toMatchObject({ source: "recorded", frameCount: 0, durationSec: 0 });
     expect(parseRecordedJson(exportJson(dataset))).toStrictEqual(dataset);
   });
+
+  it("exports and round-trips recorded, live, and mission datasets carrying meta.autoName and optional seaState", () => {
+    const cases: readonly DatasetAutoName[] = [
+      { kind: "recorded", stamp: "12:34:56" },
+      { kind: "live", stamp: "13:45:01" },
+      { kind: "mission", missionId: "windward-leeward", stamp: "14:56:02" },
+    ];
+    const frames = [
+      createNeutralTelemetryFrame({ timestampSec: 10 }),
+      createNeutralTelemetryFrame({ timestampSec: 11.5 }),
+    ];
+
+    for (const autoName of cases) {
+      const base = buildRecordedDataset(frames, {
+        id: `take-${autoName.kind}`,
+        name: `Auto ${autoName.kind} ${autoName.stamp}`,
+      });
+      const withAutoName: TelemetryDataset = {
+        ...base,
+        meta: { ...base.meta, autoName },
+      };
+      const json = exportJson(withAutoName);
+      expect(JSON.parse(json)).toStrictEqual(withAutoName);
+      expect(parseRecordedJson(json)).toStrictEqual(withAutoName);
+
+      const withSeaAndAuto: TelemetryDataset = {
+        ...buildRecordedDataset(frames, {
+          id: `sea-${autoName.kind}`,
+          name: `Auto sea ${autoName.kind} ${autoName.stamp}`,
+          seaState: DEFAULT_SEA_STATE,
+          autoName,
+        }),
+        seaState: DEFAULT_SEA_STATE,
+      };
+      const seaJson = exportJson(withSeaAndAuto);
+      expect(JSON.parse(seaJson)).toStrictEqual(withSeaAndAuto);
+      expect(parseRecordedJson(seaJson)).toStrictEqual(withSeaAndAuto);
+    }
+  });
 });
 
 describe("recorded JSON validation", () => {
@@ -100,6 +142,40 @@ describe("recorded JSON validation", () => {
       { meta: { ...meta, source: "builtin" } },
       { meta: { ...meta, frameCount: 2 } },
       { meta: { ...meta, durationSec: 1 } },
+      { meta: { ...meta, extraKey: true } },
+      { meta: { ...meta, autoName: null } },
+      { meta: { ...meta, autoName: { kind: "recorded", stamp: "   " } } },
+      { meta: { ...meta, autoName: { kind: "live", stamp: 123 } } },
+      { meta: { ...meta, autoName: { kind: "recorded", stamp: "12:00:00", extra: 1 } } },
+      { meta: { ...meta, autoName: { kind: "mission", stamp: "12:00:00" } } },
+      {
+        meta: {
+          ...meta,
+          autoName: { kind: "mission", missionId: "unknown-mission", stamp: "12:00:00" },
+        },
+      },
+      { meta: { ...meta, autoName: { kind: "unknown", stamp: "12:00:00" } } },
+      { meta: { ...meta, seaState: null } },
+      {
+        meta: {
+          ...meta,
+          seaState: { waveHeightM: -0.1, wavePeriodSec: 5, waveDirRad: 0 },
+        },
+      },
+      {
+        meta: {
+          ...meta,
+          seaState: { waveHeightM: 1, wavePeriodSec: 0, waveDirRad: 0 },
+        },
+      },
+      {
+        meta: {
+          ...meta,
+          seaState: { waveHeightM: 1, wavePeriodSec: 5, waveDirRad: 2 * Math.PI },
+        },
+      },
+      { seaState: { waveHeightM: 1, wavePeriodSec: -2, waveDirRad: 0 } },
+      { extraRoot: true },
       { fieldProvenance: { ...fieldProvenance, x: undefined } },
       { fieldProvenance: { ...fieldProvenance, x: "unknown" } },
       { fieldProvenance: { ...fieldProvenance, x: "derived" } },

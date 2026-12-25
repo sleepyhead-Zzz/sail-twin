@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ExportFormat, TelemetryDataset } from "@/contracts";
+import {
+  normalizeLocale,
+  resolveDatasetDisplayName,
+  type ExportFormat,
+  type TelemetryDataset,
+} from "@/contracts";
 import { useAppStore } from "@/store";
 import { formatDuration } from "../format";
 import { selectTrackDataset } from "../recording";
@@ -29,19 +34,19 @@ function VoyageRow({
   comparisonColor: string | null;
   isGhost: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = normalizeLocale(i18n.language);
   const toggleComparisonTrack = useAppStore((state) => state.toggleComparisonTrack);
   const setGhostDatasetId = useAppStore((state) => state.setGhostDatasetId);
   const { meta } = dataset;
-  const isPrimaryBuiltin = meta.source === "builtin" && meta.id.startsWith("builtin");
   const isBuiltin = meta.source === "builtin";
-  const displayName = isPrimaryBuiltin ? t("source.builtinTitle") : meta.name;
+  const displayName = resolveDatasetDisplayName(meta, locale);
   const [editing, setEditing] = useState(false);
-  const [draftName, setDraftName] = useState(meta.name);
+  const [draftName, setDraftName] = useState(displayName);
 
   function submitRename() {
     const trimmed = draftName.trim();
-    if (trimmed && trimmed !== meta.name) {
+    if (trimmed && trimmed !== displayName) {
       void renameVoyage(meta.id, trimmed);
     }
     setEditing(false);
@@ -80,7 +85,7 @@ function VoyageRow({
               <button
                 type="button"
                 onClick={() => {
-                  setDraftName(meta.name);
+                  setDraftName(displayName);
                   setEditing(false);
                 }}
                 className={MINI_BTN}
@@ -103,9 +108,9 @@ function VoyageRow({
           <div className="mt-0.5 flex items-center gap-2 font-mono text-[10px] tabular-nums text-slate-400">
             <span>{t(`source.${meta.source}`)}</span>
             <span>·</span>
-            <span>{formatDuration(meta.durationSec)}</span>
+            <span>{formatDuration(meta.durationSec, locale)}</span>
             <span>·</span>
-            <span>{meta.frameCount}f</span>
+            <span>{t("voyages.framesCount", { count: meta.frameCount })}</span>
           </div>
         </div>
       </div>
@@ -162,7 +167,7 @@ function VoyageRow({
               type="button"
               data-testid={`btn-voyage-rename-${meta.id}`}
               onClick={() => {
-                setDraftName(meta.name);
+                setDraftName(displayName);
                 setEditing(true);
               }}
               className={MINI_BTN}
