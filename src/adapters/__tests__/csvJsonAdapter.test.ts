@@ -8,6 +8,7 @@ import {
   TELEMETRY_FIELD_KEYS,
   createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
+  isFiniteTelemetryFrame,
   type CanonicalTelemetryFrame,
   type FieldMappingSpec,
   type TelemetryDataset,
@@ -1024,5 +1025,47 @@ describe("M2 CSV upgrades: delimiters, comments, per-column units, antimeridian,
     expect(tooLargeParse.issues).toEqual([
       { severity: "error", code: "file-too-large", rows: 0, firstRow: 0 },
     ]);
+  });
+
+  it("preserves null gaps on sparse SOG/COG/Heading rows and derives finite kinematics without NaN", () => {
+    const csv = [
+      "t,x,z,sog,cog,hdg",
+      "0,0,0,5,90,88",
+      "1,5,0,,,",
+      "2,10,0,5,,90",
+      "3,10,0,4,,",
+    ].join("\n");
+    const table = extractRawTable(csv, "csv");
+    const report = flat.parseWithIssues(csv, "csv", {
+      columns: {
+        timestampSec: "t",
+        x: "x",
+        z: "z",
+        sogMps: "sog",
+        cogRad: "cog",
+        headingRad: "hdg",
+      },
+      units: { speed: "mps", angle: "deg", time: "sec" },
+    });
+    expect(table.rows).toHaveLength(4);
+    const dataset = accept(report);
+    expect(dataset.frames).toHaveLength(4);
+    expect(dataset.frames.every(isFiniteTelemetryFrame)).toBe(true);
+    expect(dataset.fieldProvenance).toMatchObject({
+      sogMps: "derived",
+      cogRad: "derived",
+      headingRad: "derived",
+    });
+    // Row 2 has missing sog/cog/hdg: velocity & COG derive cleanly from eastbound displacement (5 m/s, 90 deg)
+    expect(dataset.frames[1]!.sogMps).toBeCloseTo(5, 6);
+    expect(dataset.frames[1]!.cogRad).toBeCloseTo(Math.PI / 2, 6);
+    expect(dataset.frames[1]!.headingRad).toBeCloseTo(Math.PI / 2, 6);
+    // Row 3 has measured sog (5) & hdg (90 deg) but missing cog: projects along eastbound track displacement
+    expect(dataset.frames[2]!.sogMps).toBeCloseTo(5, 6);
+    expect(dataset.frames[2]!.vx).toBeCloseTo(5, 6);
+    expect(dataset.frames[2]!.vz).toBeCloseTo(0, 6);
+    // Row 4 is stationary with measured sog (4) and missing cog/hdg: falls back cleanly without NaN
+    expect(dataset.frames[3]!.sogMps).toBeCloseTo(4, 6);
+    expect(dataset.frames[3]!.cogRad).toBeCloseTo(0, 6);
   });
 });

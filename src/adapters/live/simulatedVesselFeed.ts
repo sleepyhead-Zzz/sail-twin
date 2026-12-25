@@ -1,9 +1,9 @@
 import {
-  BOAT_RIG_DIMENSIONS,
   DEFAULT_LIVE_STREAM_STATS,
   DEFAULT_SEA_STATE,
   DEFAULT_WIND_PARAMS,
   DEFAULT_WIND_VARIATION,
+  DEG_TO_RAD,
   MAX_RUDDER_RAD,
   createNeutralTelemetryFrame,
   type CanonicalTelemetryFrame,
@@ -17,6 +17,7 @@ import {
   type WindFieldParams,
 } from "@/contracts";
 import {
+  clamp,
   createWaveFieldSampler,
   createWindModel,
   evaluateWindAt,
@@ -24,7 +25,16 @@ import {
   headingToStarboardXZ,
   normalizeAngle2Pi,
   shortestAngleDelta,
+  smoothStep,
 } from "@/domain";
+import {
+  HEEL_PER_WAVE_SLOPE,
+  HEEL_PER_WIND_PRESSURE_RAD,
+  MIN_STEERAGE_MPS,
+  REFERENCE_WIND_MPS,
+  RUDDER_PER_YAW_M,
+} from "../frameSynthesizer";
+import { computeRxHz } from "./wsTransport";
 
 export interface SimulatedVesselFeedOptions {
   readonly seaState?: SeaStateParams;
@@ -38,13 +48,8 @@ const DEFAULT_SIMULATED_HZ = 5;
 const MIN_SIMULATED_HZ = 1;
 const MAX_SIMULATED_HZ = 20;
 const CYCLE_SEC = 120;
-const MAX_HEEL_RAD = 32 * (Math.PI / 180);
+const MAX_HEEL_RAD = 32 * DEG_TO_RAD;
 const STATUS_STATS_EMIT_INTERVAL_MS = 250;
-
-function smoothStep(t: number, start: number, end: number): number {
-  const u = Math.min(1, Math.max(0, (t - start) / (end - start)));
-  return u * u * (3 - 2 * u);
-}
 
 /**
  * Computes target relative sailing angle (vs mean wind direction) and SOG for a continuous
@@ -70,30 +75,30 @@ function evaluateSailingLeg(elapsedSec: number): {
     relAngle = 0.82;
     speed = 3.2 + 0.15 * Math.sin(0.5 * phase);
   } else if (phase < 32) {
-    const u = smoothStep(phase, 20, 32);
+    const u = smoothStep(20, 32, phase);
     relAngle = 0.82 * (1 - 2 * u);
     const dip = Math.sin(Math.PI * u);
     speed = 3.2 - 1.05 * dip;
   } else if (phase < 52) {
-    const u = smoothStep(phase, 32, 46);
+    const u = smoothStep(32, 46, phase);
     relAngle = -0.82 - 0.75 * u;
     speed = 3.2 + 1.35 * u + 0.12 * Math.sin(0.4 * phase);
   } else if (phase < 72) {
-    const u = smoothStep(phase, 52, 64);
+    const u = smoothStep(52, 64, phase);
     relAngle = -1.57 - 0.78 * u;
     speed = 4.55 - 0.45 * u + 0.15 * Math.sin(0.35 * phase);
   } else if (phase < 86) {
-    const u = smoothStep(phase, 72, 86);
+    const u = smoothStep(72, 86, phase);
     // Shortest path downwind through +/-pi: -2.35 -> -pi -> -3.93 (== +2.35)
     relAngle = -2.35 - (2 * Math.PI - 4.7) * u;
     const dip = Math.sin(Math.PI * u);
     speed = 4.1 - 0.55 * dip;
   } else if (phase < 108) {
-    const u = smoothStep(phase, 86, 100);
+    const u = smoothStep(86, 100, phase);
     relAngle = 2.35 - 0.85 * u;
     speed = 4.1 + 0.35 * Math.sin(Math.PI * u);
   } else {
-    const u = smoothStep(phase, 108, 120);
+    const u = smoothStep(108, 120, phase);
     relAngle = 1.5 - 0.68 * u;
     speed = 4.1 - 0.9 * u;
   }
@@ -157,17 +162,6 @@ export function createSimulatedVesselFeed(
     }
   }
 
-  function updateRxHz(nowMs: number): number {
-    rxTimestampsMs.push(nowMs);
-    const cutoff = nowMs - 2000;
-    while (rxTimestampsMs.length > 0 && rxTimestampsMs[0]! < cutoff) {
-      rxTimestampsMs.shift();
-    }
-    if (rxTimestampsMs.length < 2) return 1 / stepSec;
-    const spanSec = (rxTimestampsMs.at(-1)! - rxTimestampsMs[0]!) / 1000;
-    return spanSec > 0 ? (rxTimestampsMs.length - 1) / spanSec : 1 / stepSec;
-  }
-
   function computeNextFrame(): CanonicalTelemetryFrame {
     const t = elapsedSec;
     const { relWindAngleRad, sogMps } = evaluateSailingLeg(t);
@@ -199,19 +193,20 @@ export function createSimulatedVesselFeed(
     const trim = windModel.computeAutoSailTrim(apparent.apparentWindAngleRad);
 
     const side = Math.sin(apparent.apparentWindAngleRad);
-    const windPressure = (apparent.apparentWindSpeedMps / 8) ** 2;
-    const rawRoll = -side * 0.39 * windPressure - Math.abs(side) * 0.4 * crossSlope;
-    const rollRad = Math.max(-MAX_HEEL_RAD, Math.min(MAX_HEEL_RAD, rawRoll));
-    const pitchRad = Math.max(
+    const windPressure = (apparent.apparentWindSpeedMps / REFERENCE_WIND_MPS) ** 2;
+    const rawRoll =
+      -side * HEEL_PER_WIND_PRESSURE_RAD * windPressure -
+      Math.abs(side) * HEEL_PER_WAVE_SLOPE * crossSlope;
+    const rollRad = clamp(rawRoll, -MAX_HEEL_RAD, MAX_HEEL_RAD);
+    const pitchRad = clamp(
+      Math.atan(bowSlope) + 0.01 * Math.sin(1.4 * t),
       -Math.PI / 4,
-      Math.min(Math.PI / 4, Math.atan(bowSlope) + 0.01 * Math.sin(1.4 * t)),
+      Math.PI / 4,
     );
-    const rudderAngleRad = Math.max(
+    const rudderAngleRad = clamp(
+      Math.atan((RUDDER_PER_YAW_M * yawRate) / Math.max(sogMps, MIN_STEERAGE_MPS)),
       -MAX_RUDDER_RAD,
-      Math.min(
-        MAX_RUDDER_RAD,
-        Math.atan((0.65 * BOAT_RIG_DIMENSIONS.loaM * yawRate) / Math.max(sogMps, 0.5)),
-      ),
+      MAX_RUDDER_RAD,
     );
 
     prevY = wave.elevationM;
@@ -247,7 +242,7 @@ export function createSimulatedVesselFeed(
     if (status !== "connected") return;
     const receivedAtMs = now();
     const frame = computeNextFrame();
-    const rxHz = updateRxHz(receivedAtMs);
+    const rxHz = computeRxHz(rxTimestampsMs, receivedAtMs, 1 / stepSec);
     stats = {
       ...stats,
       rxHz,
@@ -279,7 +274,7 @@ export function createSimulatedVesselFeed(
       stopTimer();
       const rawHz = config.simulatedHz ?? DEFAULT_SIMULATED_HZ;
       const hz = Number.isFinite(rawHz)
-        ? Math.min(MAX_SIMULATED_HZ, Math.max(MIN_SIMULATED_HZ, rawHz))
+        ? clamp(rawHz, MIN_SIMULATED_HZ, MAX_SIMULATED_HZ)
         : DEFAULT_SIMULATED_HZ;
       stepSec = 1 / hz;
       elapsedSec = 0;

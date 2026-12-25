@@ -1,4 +1,4 @@
-import type { TelemetryImportReport } from "./csvJsonAdapter";
+import type { TelemetryImportReport } from "./csv";
 import {
   inspectTelemetrySync,
   isTelemetryInputTooLarge,

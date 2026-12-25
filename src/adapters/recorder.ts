@@ -195,9 +195,3 @@ export function exportJson(dataset: TelemetryDataset): string {
 export function createTelemetryExporter(): TelemetryExporter {
   return { exportJson };
 }
-
-export function parseRecordedJson(json: string): TelemetryDataset {
-  const dataset: unknown = JSON.parse(json);
-  assertRecording(dataset);
-  return dataset;
-}

@@ -12,7 +12,7 @@ import {
   type TelemetryFieldKey,
 } from "@/contracts";
 import { createGeoProjector, headingToForwardXZ } from "@/domain";
-import { normalizeRawTelemetryRows, type TelemetryImportReport } from "./csvJsonAdapter";
+import { normalizeRawTelemetryRows, type TelemetryImportReport } from "./csv";
 import { exportJson } from "./recorder";
 
 export interface GpxParserOptions {
@@ -208,14 +208,6 @@ export function parseGpx(text: string, options: GpxParserOptions = {}): Telemetr
     name: options.name ?? embeddedName ?? "Imported GPX voyage",
     seaState: options.seaState ?? DEFAULT_SEA_STATE,
   });
-}
-
-export function createGpxParser(options: GpxParserOptions = {}) {
-  return {
-    parseWithIssues(text: string): TelemetryImportReport {
-      return parseGpx(text, options);
-    },
-  };
 }
 
 // Exporters (GPX 1.1 & RFC 4180 CSV & unified dispatcher)

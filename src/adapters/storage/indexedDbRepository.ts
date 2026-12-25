@@ -1,15 +1,37 @@
-import {
-  TELEMETRY_FIELD_KEYS,
-  isFiniteTelemetryFrame,
-  type CourseSpec,
-  type DatasetAutoName,
-  type MissionScorecard,
-  type StoredScorecardRecord,
-  type StoredVoyageRecord,
-  type TelemetryDataset,
-  type VoyageRepository,
-  type VoyageSummaryMeta,
+import type {
+  CourseSpec,
+  MissionScorecard,
+  StoredScorecardRecord,
+  TelemetryDataset,
+  VoyageSummaryMeta,
 } from "@/contracts";
+import { createMemoryVoyageRepository } from "./memoryRepository";
+import {
+  buildSummary,
+  cloneCourse,
+  cloneDataset,
+  cloneStoredScorecard,
+  cloneSummary,
+  isValidCourseSpec,
+  isValidStoredDataset,
+  isValidStoredScorecard,
+  isValidSummary,
+  normalizeError,
+  sortCourses,
+  sortScorecards,
+  sortSummaries,
+  stripAutoName,
+  toStoredScorecard,
+  type IndexedDbVoyageRepositoryOptions,
+  type ResilientVoyageRepository,
+} from "./validators";
+
+export { createMemoryVoyageRepository } from "./memoryRepository";
+export type {
+  IndexedDbVoyageRepositoryOptions,
+  ResilientVoyageRepository,
+  TrainingPersistencePort,
+} from "./validators";
 
 const DEFAULT_DB_NAME = "vela-sim-voyages";
 const DB_VERSION = 2;
@@ -17,357 +39,6 @@ const STORE_SUMMARIES = "summaries";
 const STORE_DATASETS = "datasets";
 const STORE_SCORECARDS = "scorecards";
 const STORE_COURSES = "courses";
-
-export interface IndexedDbVoyageRepositoryOptions {
-  readonly dbName?: string;
-  /** Override IndexedDB factory for tests (pass `null` to force memory fallback). */
-  readonly indexedDB?: IDBFactory | null;
-  /** Clock override for deterministic `savedAtMs` / `updatedAtMs` timestamps in tests. */
-  readonly now?: () => number;
-  /** Optional hook invoked when IndexedDB fails and the repository falls back to memory. */
-  readonly onFallback?: (error: Error) => void;
-}
-
-/** Async persistence port for training scorecards and user-defined custom courses. */
-export interface TrainingPersistencePort {
-  saveScorecard(scorecard: MissionScorecard): Promise<StoredScorecardRecord>;
-  listScorecards(): Promise<readonly StoredScorecardRecord[]>;
-  deleteScorecard(id: string): Promise<boolean>;
-  saveCourse(course: CourseSpec): Promise<CourseSpec>;
-  listCourses(): Promise<readonly CourseSpec[]>;
-  deleteCourse(id: string): Promise<boolean>;
-}
-
-export interface ResilientVoyageRepository extends VoyageRepository, TrainingPersistencePort {
-  /** True when backed by IndexedDB; false if degraded to in-memory storage. */
-  isPersistent(): boolean;
-  /** Most recent storage error that triggered fallback, or null if healthy. */
-  getLastError(): string | null;
-}
-
-function cloneAutoName(autoName: DatasetAutoName | undefined): DatasetAutoName | undefined {
-  return autoName ? { ...autoName } : undefined;
-}
-
-function stripAutoName<T extends { readonly autoName?: DatasetAutoName }>(
-  record: T,
-): Omit<T, "autoName"> {
-  const { autoName: _removed, ...rest } = record;
-  void _removed;
-  return rest;
-}
-
-function cloneDataset(dataset: TelemetryDataset): TelemetryDataset {
-  const originGeo = dataset.meta.originGeo ? { ...dataset.meta.originGeo } : null;
-  const metaSeaState = dataset.meta.seaState ? { ...dataset.meta.seaState } : undefined;
-  const autoName = cloneAutoName(dataset.meta.autoName);
-  return {
-    meta: {
-      id: dataset.meta.id,
-      name: dataset.meta.name,
-      source: dataset.meta.source,
-      durationSec: dataset.meta.durationSec,
-      frameCount: dataset.frames.length,
-      originGeo,
-      ...(metaSeaState !== undefined && { seaState: metaSeaState }),
-      ...(autoName !== undefined && { autoName }),
-      ...(dataset.meta.courseId !== undefined && { courseId: dataset.meta.courseId }),
-    },
-    fieldProvenance: { ...dataset.fieldProvenance },
-    frames: dataset.frames.map((frame) => ({ ...frame })),
-  };
-}
-
-function cloneScorecard(scorecard: MissionScorecard): MissionScorecard {
-  return {
-    ...scorecard,
-    dimensions: scorecard.dimensions.map((d) => ({ ...d })),
-    penalties: scorecard.penalties.map((p) => ({ ...p })),
-    objectives: scorecard.objectives.map((o) => ({ ...o })),
-  };
-}
-
-function toStoredScorecard(scorecard: MissionScorecard): StoredScorecardRecord {
-  const cloned = cloneScorecard(scorecard);
-  return {
-    id: cloned.id,
-    missionId: cloned.missionId,
-    completedAtMs: cloned.completedAtMs,
-    totalScore: cloned.totalScore,
-    grade: cloned.grade,
-    scorecard: cloned,
-  };
-}
-
-function cloneStoredScorecard(record: StoredScorecardRecord): StoredScorecardRecord {
-  return {
-    id: record.id,
-    missionId: record.missionId,
-    completedAtMs: record.completedAtMs,
-    totalScore: record.totalScore,
-    grade: record.grade,
-    scorecard: cloneScorecard(record.scorecard),
-  };
-}
-
-function cloneCourse(course: CourseSpec): CourseSpec {
-  return {
-    ...course,
-    marks: course.marks.map((m) => ({ ...m })),
-    obstacles: course.obstacles.map((o) => ({
-      ...o,
-      center: { ...o.center },
-      halfExtents: { ...o.halfExtents },
-    })),
-    ...(course.startGate !== undefined && {
-      startGate: {
-        port: { ...course.startGate.port },
-        starboard: { ...course.startGate.starboard },
-      },
-    }),
-    ...(course.finishGate !== undefined && {
-      finishGate: {
-        port: { ...course.finishGate.port },
-        starboard: { ...course.finishGate.starboard },
-      },
-    }),
-    ...(course.boundary !== undefined && { boundary: { ...course.boundary } }),
-    ...(course.spawnPose !== undefined && { spawnPose: { ...course.spawnPose } }),
-  };
-}
-
-function buildSummary(
-  dataset: TelemetryDataset,
-  nowMs: number,
-  existingSavedAtMs?: number,
-): VoyageSummaryMeta {
-  const originGeo = dataset.meta.originGeo ? { ...dataset.meta.originGeo } : null;
-  const seaState = dataset.meta.seaState ? { ...dataset.meta.seaState } : undefined;
-  const autoName = cloneAutoName(dataset.meta.autoName);
-  return {
-    id: dataset.meta.id,
-    name: dataset.meta.name,
-    source: dataset.meta.source,
-    durationSec: dataset.meta.durationSec,
-    frameCount: dataset.frames.length,
-    originGeo,
-    ...(seaState !== undefined && { seaState }),
-    ...(autoName !== undefined && { autoName }),
-    ...(dataset.meta.courseId !== undefined && { courseId: dataset.meta.courseId }),
-    savedAtMs: existingSavedAtMs ?? nowMs,
-    updatedAtMs: nowMs,
-  };
-}
-
-function cloneSummary(summary: VoyageSummaryMeta): VoyageSummaryMeta {
-  const base = stripAutoName(summary);
-  const autoName = cloneAutoName(summary.autoName);
-  return {
-    ...base,
-    originGeo: summary.originGeo ? { ...summary.originGeo } : null,
-    ...(summary.seaState !== undefined && { seaState: { ...summary.seaState } }),
-    ...(autoName !== undefined && { autoName }),
-  };
-}
-
-function isValidStoredDataset(value: unknown): value is TelemetryDataset {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const record = value as Record<string, unknown>;
-  const meta = record.meta as Record<string, unknown> | undefined;
-  const provenance = record.fieldProvenance as Record<string, unknown> | undefined;
-  const frames = record.frames;
-  if (
-    typeof meta !== "object" ||
-    meta === null ||
-    typeof meta.id !== "string" ||
-    meta.id.trim() === "" ||
-    typeof meta.name !== "string" ||
-    typeof meta.durationSec !== "number" ||
-    !Number.isFinite(meta.durationSec) ||
-    !Array.isArray(frames) ||
-    typeof provenance !== "object" ||
-    provenance === null
-  ) {
-    return false;
-  }
-  if (
-    !TELEMETRY_FIELD_KEYS.every(
-      (key) => provenance[key] === "measured" || provenance[key] === "derived",
-    )
-  ) {
-    return false;
-  }
-  return frames.every(
-    (frame) =>
-      typeof frame === "object" &&
-      frame !== null &&
-      isFiniteTelemetryFrame(frame as TelemetryDataset["frames"][number]),
-  );
-}
-
-function isValidSummary(value: unknown): value is VoyageSummaryMeta {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const s = value as Record<string, unknown>;
-  return (
-    typeof s.id === "string" &&
-    s.id.trim() !== "" &&
-    typeof s.name === "string" &&
-    typeof s.source === "string" &&
-    typeof s.durationSec === "number" &&
-    Number.isFinite(s.durationSec) &&
-    typeof s.frameCount === "number" &&
-    Number.isFinite(s.frameCount) &&
-    typeof s.savedAtMs === "number" &&
-    typeof s.updatedAtMs === "number"
-  );
-}
-
-function isValidStoredScorecard(value: unknown): value is StoredScorecardRecord {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const r = value as Record<string, unknown>;
-  const sc = r.scorecard as Record<string, unknown> | undefined;
-  return (
-    typeof r.id === "string" &&
-    r.id.trim() !== "" &&
-    typeof r.missionId === "string" &&
-    typeof r.completedAtMs === "number" &&
-    Number.isFinite(r.completedAtMs) &&
-    typeof r.totalScore === "number" &&
-    Number.isFinite(r.totalScore) &&
-    typeof r.grade === "string" &&
-    typeof sc === "object" &&
-    sc !== null &&
-    Array.isArray(sc.dimensions) &&
-    Array.isArray(sc.penalties) &&
-    Array.isArray(sc.objectives)
-  );
-}
-
-function isValidCourseSpec(value: unknown): value is CourseSpec {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const c = value as Record<string, unknown>;
-  return (
-    typeof c.id === "string" &&
-    c.id.trim() !== "" &&
-    typeof c.name === "string" &&
-    c.name.trim() !== "" &&
-    typeof c.presetId === "string" &&
-    Array.isArray(c.marks) &&
-    Array.isArray(c.obstacles)
-  );
-}
-
-function sortSummaries(summaries: VoyageSummaryMeta[]): VoyageSummaryMeta[] {
-  return summaries.toSorted((a, b) => b.updatedAtMs - a.updatedAtMs || a.id.localeCompare(b.id));
-}
-
-function sortScorecards(records: StoredScorecardRecord[]): StoredScorecardRecord[] {
-  return records.toSorted((a, b) => b.completedAtMs - a.completedAtMs || a.id.localeCompare(b.id));
-}
-
-function sortCourses(courses: CourseSpec[]): CourseSpec[] {
-  return courses.toSorted((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-}
-
-function normalizeError(err: unknown): Error {
-  if (err instanceof Error) return err;
-  return new Error(typeof err === "string" ? err : "IndexedDB storage error");
-}
-
-/** Pure in-memory repository for unit tests, headless runners, and private-mode fallback. */
-export function createMemoryVoyageRepository(
-  now: () => number = () => Date.now(),
-): ResilientVoyageRepository {
-  const records = new Map<string, StoredVoyageRecord>();
-  const scorecards = new Map<string, StoredScorecardRecord>();
-  const courses = new Map<string, CourseSpec>();
-
-  return {
-    isPersistent: () => false,
-    getLastError: () => null,
-
-    async list(): Promise<readonly VoyageSummaryMeta[]> {
-      const summaries = [...records.values()].map((entry) => cloneSummary(entry.summary));
-      return sortSummaries(summaries);
-    },
-
-    async get(id: string): Promise<TelemetryDataset | null> {
-      const entry = records.get(id);
-      return entry ? cloneDataset(entry.dataset) : null;
-    },
-
-    async save(dataset: TelemetryDataset): Promise<VoyageSummaryMeta> {
-      const id = dataset.meta.id.trim();
-      if (!id) throw new Error("Voyage dataset id must be non-empty");
-      const nowMs = now();
-      const existing = records.get(id);
-      const cloned = cloneDataset(dataset);
-      const summary = buildSummary(cloned, nowMs, existing?.summary.savedAtMs);
-      records.set(id, { summary, dataset: cloned });
-      return cloneSummary(summary);
-    },
-
-    async rename(id: string, name: string): Promise<VoyageSummaryMeta | null> {
-      const trimmed = name.trim();
-      if (!trimmed) return null;
-      const existing = records.get(id);
-      if (!existing) return null;
-      const nowMs = now();
-      const updatedDataset: TelemetryDataset = {
-        ...existing.dataset,
-        meta: { ...stripAutoName(existing.dataset.meta), name: trimmed },
-      };
-      const updatedSummary: VoyageSummaryMeta = {
-        ...stripAutoName(existing.summary),
-        name: trimmed,
-        updatedAtMs: nowMs,
-      };
-      records.set(id, { summary: updatedSummary, dataset: updatedDataset });
-      return cloneSummary(updatedSummary);
-    },
-
-    async delete(id: string): Promise<boolean> {
-      return records.delete(id);
-    },
-
-    async clear(): Promise<void> {
-      records.clear();
-    },
-
-    async saveScorecard(scorecard: MissionScorecard): Promise<StoredScorecardRecord> {
-      const id = scorecard.id.trim();
-      if (!id) throw new Error("Scorecard id must be non-empty");
-      const stored = toStoredScorecard(scorecard);
-      scorecards.set(id, stored);
-      return cloneStoredScorecard(stored);
-    },
-
-    async listScorecards(): Promise<readonly StoredScorecardRecord[]> {
-      return sortScorecards([...scorecards.values()].map(cloneStoredScorecard));
-    },
-
-    async deleteScorecard(id: string): Promise<boolean> {
-      return scorecards.delete(id);
-    },
-
-    async saveCourse(course: CourseSpec): Promise<CourseSpec> {
-      const id = course.id.trim();
-      const name = course.name.trim();
-      if (!id || !name) throw new Error("Course id and name must be non-empty");
-      const cloned = cloneCourse({ ...course, id, name });
-      courses.set(id, cloned);
-      return cloneCourse(cloned);
-    },
-
-    async listCourses(): Promise<readonly CourseSpec[]> {
-      return sortCourses([...courses.values()].map(cloneCourse));
-    },
-
-    async deleteCourse(id: string): Promise<boolean> {
-      return courses.delete(id);
-    },
-  };
-}
 
 interface DatasetRow {
   readonly id: string;
@@ -418,6 +89,30 @@ function openDatabase(factory: IDBFactory, dbName: string): Promise<IDBDatabase>
     request.onerror = () => reject(normalizeError(request.error));
     request.onblocked = () => reject(new Error("IndexedDB open blocked by another tab"));
   });
+}
+
+async function deleteKeyIfPresent(
+  db: IDBDatabase,
+  storeName: string,
+  id: string,
+): Promise<boolean> {
+  const tx = db.transaction(storeName, "readwrite");
+  const done = transactionDone(tx);
+  const store = tx.objectStore(storeName);
+  const existed = await new Promise<boolean>((resolve, reject) => {
+    const getReq = store.get(id);
+    getReq.onerror = () => reject(normalizeError(getReq.error));
+    getReq.onsuccess = () => {
+      if (getReq.result !== undefined) {
+        store.delete(id);
+        resolve(true);
+        return;
+      }
+      resolve(false);
+    };
+  });
+  await done;
+  return existed;
 }
 
 /**
@@ -524,8 +219,7 @@ export function createIndexedDbVoyageRepository(
           const summaryStore = tx.objectStore(STORE_SUMMARIES);
           const datasetStore = tx.objectStore(STORE_DATASETS);
           const getReq = summaryStore.get(id);
-          let savedSummary: VoyageSummaryMeta | null = null;
-          await new Promise<void>((resolve, reject) => {
+          const savedSummary = await new Promise<VoyageSummaryMeta | null>((resolve, reject) => {
             getReq.onsuccess = () => {
               const existing = getReq.result as VoyageSummaryMeta | undefined;
               const summary = buildSummary(
@@ -533,11 +227,10 @@ export function createIndexedDbVoyageRepository(
                 now(),
                 isValidSummary(existing) ? existing.savedAtMs : undefined,
               );
-              savedSummary = summary;
               try {
                 summaryStore.put(summary);
                 datasetStore.put({ id, dataset: cloned } satisfies DatasetRow);
-                resolve();
+                resolve(summary);
               } catch (error) {
                 reject(normalizeError(error));
               }
@@ -545,7 +238,10 @@ export function createIndexedDbVoyageRepository(
             getReq.onerror = () => reject(normalizeError(getReq.error));
           });
           await done;
-          return cloneSummary(savedSummary!);
+          if (savedSummary === null) {
+            throw new Error("Failed to persist voyage summary");
+          }
+          return cloneSummary(savedSummary);
         },
         () => fallback.save(cloned),
       );
@@ -560,14 +256,13 @@ export function createIndexedDbVoyageRepository(
           const done = transactionDone(tx);
           const summaryStore = tx.objectStore(STORE_SUMMARIES);
           const datasetStore = tx.objectStore(STORE_DATASETS);
-          let updated: VoyageSummaryMeta | null = null;
-          await new Promise<void>((resolve, reject) => {
+          const updated = await new Promise<VoyageSummaryMeta | null>((resolve, reject) => {
             const sumReq = summaryStore.get(id);
             sumReq.onerror = () => reject(normalizeError(sumReq.error));
             sumReq.onsuccess = () => {
               const existingSummary = sumReq.result as VoyageSummaryMeta | undefined;
               if (!isValidSummary(existingSummary)) {
-                resolve();
+                resolve(null);
                 return;
               }
               const dsReq = datasetStore.get(id);
@@ -575,7 +270,7 @@ export function createIndexedDbVoyageRepository(
               dsReq.onsuccess = () => {
                 const existingRow = dsReq.result as DatasetRow | undefined;
                 if (!existingRow) {
-                  resolve();
+                  resolve(null);
                   return;
                 }
                 const nextSummary: VoyageSummaryMeta = {
@@ -587,11 +282,10 @@ export function createIndexedDbVoyageRepository(
                   ...existingRow.dataset,
                   meta: { ...stripAutoName(existingRow.dataset.meta), name: trimmed },
                 };
-                updated = nextSummary;
                 try {
                   summaryStore.put(nextSummary);
                   datasetStore.put({ id, dataset: nextDataset } satisfies DatasetRow);
-                  resolve();
+                  resolve(nextSummary);
                 } catch (error) {
                   reject(normalizeError(error));
                 }
@@ -612,17 +306,17 @@ export function createIndexedDbVoyageRepository(
           const done = transactionDone(tx);
           const summaryStore = tx.objectStore(STORE_SUMMARIES);
           const datasetStore = tx.objectStore(STORE_DATASETS);
-          let existed = false;
-          await new Promise<void>((resolve, reject) => {
+          const existed = await new Promise<boolean>((resolve, reject) => {
             const getReq = summaryStore.get(id);
             getReq.onerror = () => reject(normalizeError(getReq.error));
             getReq.onsuccess = () => {
               if (getReq.result !== undefined) {
-                existed = true;
                 summaryStore.delete(id);
                 datasetStore.delete(id);
+                resolve(true);
+                return;
               }
-              resolve();
+              resolve(false);
             };
           });
           await done;
@@ -677,25 +371,7 @@ export function createIndexedDbVoyageRepository(
 
     async deleteScorecard(id: string): Promise<boolean> {
       return withDb(
-        async (db) => {
-          const tx = db.transaction(STORE_SCORECARDS, "readwrite");
-          const done = transactionDone(tx);
-          const store = tx.objectStore(STORE_SCORECARDS);
-          let existed = false;
-          await new Promise<void>((resolve, reject) => {
-            const getReq = store.get(id);
-            getReq.onerror = () => reject(normalizeError(getReq.error));
-            getReq.onsuccess = () => {
-              if (getReq.result !== undefined) {
-                existed = true;
-                store.delete(id);
-              }
-              resolve();
-            };
-          });
-          await done;
-          return existed;
-        },
+        (db) => deleteKeyIfPresent(db, STORE_SCORECARDS, id),
         () => fallback.deleteScorecard(id),
       );
     },
@@ -733,25 +409,7 @@ export function createIndexedDbVoyageRepository(
 
     async deleteCourse(id: string): Promise<boolean> {
       return withDb(
-        async (db) => {
-          const tx = db.transaction(STORE_COURSES, "readwrite");
-          const done = transactionDone(tx);
-          const store = tx.objectStore(STORE_COURSES);
-          let existed = false;
-          await new Promise<void>((resolve, reject) => {
-            const getReq = store.get(id);
-            getReq.onerror = () => reject(normalizeError(getReq.error));
-            getReq.onsuccess = () => {
-              if (getReq.result !== undefined) {
-                existed = true;
-                store.delete(id);
-              }
-              resolve();
-            };
-          });
-          await done;
-          return existed;
-        },
+        (db) => deleteKeyIfPresent(db, STORE_COURSES, id),
         () => fallback.deleteCourse(id),
       );
     },

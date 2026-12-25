@@ -8,12 +8,7 @@ import {
   type TelemetryDataset,
   type TelemetryExporter,
 } from "@/contracts";
-import {
-  buildRecordedDataset,
-  createTelemetryExporter,
-  exportJson,
-  parseRecordedJson,
-} from "../index";
+import { buildRecordedDataset, createTelemetryExporter, exportJson } from "../index";
 
 describe("telemetry recording", () => {
   it("builds a recorded dataset and round-trips every field including negative zero", () => {
@@ -41,10 +36,10 @@ describe("telemetry recording", () => {
     });
     expect(dataset.fieldProvenance).toStrictEqual(createDefaultFieldProvenance("measured"));
     const json = exporter.exportJson(dataset);
-    expect(JSON.parse(json)).toStrictEqual(dataset);
-    const restored = parseRecordedJson(json);
+    const restored = JSON.parse(json) as TelemetryDataset;
     expect(restored).toStrictEqual(dataset);
-    expect(restored.frames[0]!.vz).toBe(-0);
+    expect(Object.is(restored.frames[0]!.vz, -0)).toBe(true);
+    expect(exportJson(restored)).toBe(json);
   });
 
   it("normalizes timestamps without changing the input and preserves supplied metadata", () => {
@@ -66,7 +61,8 @@ describe("telemetry recording", () => {
       durationSec: 2,
     });
     expect(dataset.fieldProvenance).toStrictEqual(createDefaultFieldProvenance("measured"));
-    expect(parseRecordedJson(exportJson(dataset))).toStrictEqual(dataset);
+    const restored = JSON.parse(exportJson(dataset)) as TelemetryDataset;
+    expect(restored).toStrictEqual(dataset);
   });
 
   it("rejects invalid samples before they can be serialized as null", () => {
@@ -82,7 +78,7 @@ describe("telemetry recording", () => {
     const dataset = buildRecordedDataset([]);
     expect(dataset.frames).toStrictEqual([]);
     expect(dataset.meta).toMatchObject({ source: "recorded", frameCount: 0, durationSec: 0 });
-    expect(parseRecordedJson(exportJson(dataset))).toStrictEqual(dataset);
+    expect(JSON.parse(exportJson(dataset))).toStrictEqual(dataset);
   });
 
   it("exports and round-trips recorded, live, and mission datasets carrying meta.autoName and optional seaState", () => {
@@ -107,7 +103,6 @@ describe("telemetry recording", () => {
       };
       const json = exportJson(withAutoName);
       expect(JSON.parse(json)).toStrictEqual(withAutoName);
-      expect(parseRecordedJson(json)).toStrictEqual(withAutoName);
 
       const withSeaAndAuto: TelemetryDataset = buildRecordedDataset(frames, {
         id: `sea-${autoName.kind}`,
@@ -117,7 +112,6 @@ describe("telemetry recording", () => {
       });
       const seaJson = exportJson(withSeaAndAuto);
       expect(JSON.parse(seaJson)).toStrictEqual(withSeaAndAuto);
-      expect(parseRecordedJson(seaJson)).toStrictEqual(withSeaAndAuto);
     }
   });
 });
@@ -127,7 +121,7 @@ describe("recorded courseId", () => {
     const frames = [createNeutralTelemetryFrame()];
     const tagged = buildRecordedDataset(frames, { courseId: "course-nearshore-harbor" });
     expect(tagged.meta.courseId).toBe("course-nearshore-harbor");
-    expect(parseRecordedJson(exportJson(tagged))).toStrictEqual(tagged);
+    expect(JSON.parse(exportJson(tagged))).toStrictEqual(tagged);
     expect("courseId" in buildRecordedDataset(frames).meta).toBe(false);
   });
 
@@ -138,21 +132,15 @@ describe("recorded courseId", () => {
   });
 });
 
-describe("recorded JSON validation", () => {
-  it.each(["{", "null", "[]", "{}"])("rejects invalid input %s", (json) => {
-    expect(() => parseRecordedJson(json)).toThrow(Error);
-  });
-
+describe("recorded dataset validation on exportJson", () => {
   it("rejects corrupt metadata, provenance and frame structure", () => {
     const dataset = buildRecordedDataset([createNeutralTelemetryFrame()]);
     const { meta, fieldProvenance } = dataset;
     for (const patch of [
-      { meta: null },
       { meta: { ...meta, id: 1 } },
       { meta: { ...meta, name: " " } },
       { meta: { ...meta, originGeo: undefined } },
       { meta: { ...meta, originGeo: { latDeg: 91, lonDeg: 0 } } },
-      { meta: { ...meta, source: "builtin" } },
       { meta: { ...meta, frameCount: 2 } },
       { meta: { ...meta, durationSec: 1 } },
       { meta: { ...meta, extraKey: true } },
@@ -191,7 +179,6 @@ describe("recorded JSON validation", () => {
           seaState: { waveHeightM: 1, wavePeriodSec: 5, waveDirRad: 2 * Math.PI },
         },
       },
-      { seaState: { waveHeightM: 1, wavePeriodSec: -2, waveDirRad: 0 } },
       { extraRoot: true },
       { fieldProvenance: { ...fieldProvenance, x: undefined } },
       { fieldProvenance: { ...fieldProvenance, x: "unknown" } },
@@ -199,8 +186,8 @@ describe("recorded JSON validation", () => {
       { frames: {} },
       { frames: [null] },
     ]) {
-      const json = JSON.stringify({ ...dataset, ...patch });
-      expect(() => parseRecordedJson(json), JSON.stringify(patch)).toThrow(Error);
+      const candidate = { ...dataset, ...patch } as unknown as TelemetryDataset;
+      expect(() => exportJson(candidate), JSON.stringify(patch)).toThrow(Error);
     }
   });
 
@@ -208,14 +195,16 @@ describe("recorded JSON validation", () => {
     const samples = (times: number[]) =>
       times.map((timestampSec) => createNeutralTelemetryFrame({ timestampSec }));
     const dataset = buildRecordedDataset(samples([8, 9, 9, 10]));
-    expect(parseRecordedJson(exportJson(dataset)).frames).toStrictEqual(samples([0, 1, 1, 2]));
+    expect((JSON.parse(exportJson(dataset)) as TelemetryDataset).frames).toStrictEqual(
+      samples([0, 1, 1, 2]),
+    );
     expect(() => buildRecordedDataset(samples([8, 10, 9]))).toThrow(Error);
     for (const times of [
       [1, 1, 1, 2],
       [0, 1, 0.5, 2],
     ]) {
-      const json = JSON.stringify({ ...dataset, frames: samples(times) });
-      expect(() => parseRecordedJson(json)).toThrow(Error);
+      const candidate = { ...dataset, frames: samples(times) };
+      expect(() => exportJson(candidate)).toThrow(Error);
     }
   });
 
@@ -223,11 +212,12 @@ describe("recorded JSON validation", () => {
     const frame = createNeutralTelemetryFrame();
     const dataset = buildRecordedDataset([frame]);
     for (const key of TELEMETRY_FIELD_KEYS) {
-      for (const value of [undefined, null, "overflow"]) {
-        const json = JSON.stringify({ ...dataset, frames: [{ ...frame, [key]: value }] });
-        // A valid JSON number that overflows to Infinity when parsed.
-        const input = json.replace('"overflow"', "1e400");
-        expect(() => parseRecordedJson(input), `${key} = ${value}`).toThrow(Error);
+      for (const value of [undefined, null, Infinity]) {
+        const candidate = {
+          ...dataset,
+          frames: [{ ...frame, [key]: value }],
+        } as unknown as TelemetryDataset;
+        expect(() => exportJson(candidate), `${key} = ${String(value)}`).toThrow(Error);
       }
     }
   });
@@ -249,8 +239,8 @@ describe("recorded JSON validation", () => {
       { trueWindSpeedMps: -0.5 },
       { apparentWindSpeedMps: -0.1 },
     ]) {
-      const json = JSON.stringify({ ...dataset, frames: [{ ...frame, ...patch }] });
-      expect(() => parseRecordedJson(json), JSON.stringify(patch)).toThrow(Error);
+      const candidate = { ...dataset, frames: [{ ...frame, ...patch }] };
+      expect(() => exportJson(candidate), JSON.stringify(patch)).toThrow(Error);
     }
   });
 });

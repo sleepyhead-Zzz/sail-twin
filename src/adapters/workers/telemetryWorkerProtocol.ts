@@ -13,9 +13,9 @@ import {
   type CsvDelimiter,
   type ImportFormat,
   type TelemetryImportReport,
-} from "../csvJsonAdapter";
+} from "../csv";
 import { parseGpx } from "../gpxAdapter";
-import { parseNmea } from "../nmeaAdapter";
+import { parseNmea } from "../nmea";
 
 /** Hard file size guard (50 MiB) to keep browser parsing responsive and memory-bounded. */
 export const MAX_TELEMETRY_FILE_BYTES = 50 * 1024 * 1024;
@@ -81,9 +81,17 @@ export type TelemetryWorkerResponse =
       readonly error: string;
     };
 
+/** Expected input-parsing failure that should be reported as an `"unreadable"` import diagnostic. */
+export class TelemetryParseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TelemetryParseError";
+  }
+}
+
 const MAX_PREVIEW_ROWS = 20;
 
-export function estimateUtf8Bytes(text: string): number {
+function estimateUtf8Bytes(text: string): number {
   // Fast path: UTF-8 encodes at most 3 bytes per UTF-16 code unit (4 for surrogate pairs = 2 units).
   if (text.length * 3 <= MAX_TELEMETRY_FILE_BYTES) {
     return text.length;
@@ -228,11 +236,14 @@ export function parseTelemetrySync(request: ParseTelemetryRequest): TelemetryImp
       mapping = suggestFieldMapping(table.headers, table.rows.slice(0, MAX_PREVIEW_ROWS));
     }
     return parser.parseWithIssues(text, importFormat, mapping);
-  } catch {
-    return {
-      dataset: null,
-      issues: [{ severity: "error", code: "unreadable", rows: 0, firstRow: 0 }],
-      rowCount: 0,
-    };
+  } catch (error) {
+    if (error instanceof TelemetryParseError || error instanceof SyntaxError) {
+      return {
+        dataset: null,
+        issues: [{ severity: "error", code: "unreadable", rows: 0, firstRow: 0 }],
+        rowCount: 0,
+      };
+    }
+    throw error;
   }
 }

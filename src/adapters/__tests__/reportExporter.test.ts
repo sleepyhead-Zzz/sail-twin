@@ -14,9 +14,13 @@ import {
   getMissionSpec,
   getVesselProfile,
 } from "@/domain";
-import { createBuiltinTrackGenerator } from "../builtinTrack";
-import { createCoachReferenceTrack } from "../coachTracks";
-import { escapeHtml, exportScorecardHtml, exportScorecardJson } from "../reportExporter";
+import {
+  createBuiltinTrackGenerator,
+  createCoachReferenceTrack,
+  escapeHtml,
+  exportScorecardHtml,
+  exportScorecardJson,
+} from "../index";
 
 function createTestLocalizer(
   locale: AppLocale = "en",
