@@ -9,8 +9,9 @@ import {
   type Points,
   type Texture,
 } from "three";
-import type { CanonicalTelemetryFrame } from "@/contracts";
-import { telemetryChannel } from "@/store";
+import { BOAT_RIG_DIMENSIONS, type CanonicalTelemetryFrame } from "@/contracts";
+import { createWaveFieldSampler, type WaveSlopeTarget } from "@/domain";
+import { telemetryChannel, useAppStore } from "@/store";
 import { BLACK_TEXEL, TextureUniform } from "../TextureUniform";
 import { applyBoatPose } from "../boat/boatPose";
 import { WAVE_GLSL, oceanWaves } from "../ocean/waveUniforms";
@@ -20,9 +21,10 @@ import { computeSprayEmissionRate } from "./wakeMath";
 
 const WAKE_ROWS = 256;
 const WAKE_LIFE_SEC = 13;
-const SPRAY_CAPACITY = 160;
+const SPRAY_CAPACITY = 280;
 /** Matches the wake: anything longer is a seek or a reset, not a step. */
 const SEEK_GAP_SEC = 0.6;
+const BOW_SAMPLE_Z_M = BOAT_RIG_DIMENSIONS.bowZ + 0.35;
 
 /** Sunlit foam stays below the bloom threshold, so the wake never glows. */
 const FOAM_LIGHT_GLSL = /* glsl */ `
@@ -47,7 +49,7 @@ void main() {
   vAcross = aAcross;
   vStrength = aBirth.y;
   vec2 xz = position.xz + aSide.xy * aAcross * (1.25 + aSide.z * ageSec);
-  vWorld = vec3(xz.x, waveElevation(xz - uWaveCenter) + 0.06, xz.y);
+  vWorld = vec3(xz.x, waveElevation(xz - uWaveCenter) + 0.075, xz.y);
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }
 `;
@@ -151,9 +153,21 @@ function createEffects() {
 }
 
 function createSprayMotion() {
+  const bowWave: Required<WaveSlopeTarget> = {
+    elevationM: 0,
+    slopeX: 0,
+    slopeZ: 0,
+    orbitalVelocity: { x: 0, y: 0, z: 0 },
+    crestFactor: 0,
+  };
   return {
     boat: new Object3D(),
     point: new Vector3(),
+    bowPoint: new Vector3(),
+    waves: createWaveFieldSampler(),
+    bowWave,
+    prevBowY: 0,
+    hasPrevBowY: false,
     lastTimeSec: 0,
     /** Fraction of a droplet owed to the next frame. */
     owed: 0,
@@ -162,26 +176,34 @@ function createSprayMotion() {
 
 type SprayMotion = ReturnType<typeof createSprayMotion>;
 
-/** Throws droplets out and up from both sides of the stem, along the waterline. */
-function throwSpray(pool: SprayPool, motion: SprayMotion, frame: CanonicalTelemetryFrame): void {
-  const { boat, point } = motion;
-  const energy = 0.45 + 0.55 * Math.min(1, frame.sogMps / 4);
+/** Throws droplets out and up from both sides of the stem, boosted by bow wave slamming. */
+function throwSpray(
+  pool: SprayPool,
+  motion: SprayMotion,
+  frame: CanonicalTelemetryFrame,
+  bowSlamMps: number,
+): void {
+  const { boat, point, bowWave } = motion;
+  const slamBoost = Math.min(1, bowSlamMps / 2.2);
+  const energy = 0.45 + 0.55 * Math.min(1, frame.sogMps / 4) + 0.65 * slamBoost;
   const starboardX = Math.cos(frame.headingRad);
   const starboardZ = Math.sin(frame.headingRad);
+  const minEmitY = bowWave.elevationM + 0.08;
   for (; motion.owed >= 1; motion.owed--) {
     const side = Math.random() < 0.5 ? -1 : 1;
-    const aft = Math.random() ** 1.5 * 1.3;
+    const aft = Math.random() ** 1.5 * (1.3 + 0.55 * slamBoost);
     boat.localToWorld(point.set(side * (0.06 + 0.3 * aft), 0.18, -5.45 + aft));
-    const outward = side * energy * (0.5 + 1.2 * Math.random());
+    const emitY = Math.max(point.y, minEmitY);
+    const outward = side * energy * (0.55 + 1.35 * Math.random());
     pool.emit(
       point.x,
-      point.y,
+      emitY,
       point.z,
       frame.vx * 0.7 + starboardX * outward,
-      energy * (1.3 + 1.9 * Math.random()),
+      energy * (1.3 + 2.15 * Math.random()),
       frame.vz * 0.7 + starboardZ * outward,
-      0.4 + 0.45 * Math.random(),
-      0.06 + 0.16 * Math.random() ** 2,
+      0.42 + (0.45 + 0.32 * slamBoost) * Math.random(),
+      0.06 + (0.16 + 0.11 * slamBoost) * Math.random() ** 2,
     );
   }
 }
@@ -207,15 +229,35 @@ export function WakeAndSpray() {
     wake.update(frame);
     if (dtSec < 0 || dtSec > SEEK_GAP_SEC) {
       motion.owed = 0;
+      motion.hasPrevBowY = false;
       spray.clear();
       return;
     }
     spray.advance(dtSec);
-    motion.owed +=
-      dtSec * computeSprayEmissionRate(frame.sogMps, frame.waveHeightM, frame.pitchRad);
     applyBoatPose(motion.boat, frame);
     motion.boat.updateMatrixWorld();
-    throwSpray(spray, motion, frame);
+    motion.boat.localToWorld(motion.bowPoint.set(0, 0, BOW_SAMPLE_Z_M));
+
+    const bowVy =
+      motion.hasPrevBowY && dtSec > 1e-4 ? (motion.bowPoint.y - motion.prevBowY) / dtSec : frame.vy;
+    motion.prevBowY = motion.bowPoint.y;
+    motion.hasPrevBowY = true;
+
+    const { seaState } = useAppStore.getState();
+    motion.waves.sampleInto(
+      motion.bowWave,
+      motion.bowPoint.x,
+      motion.bowPoint.z,
+      frame.timestampSec,
+      seaState,
+    );
+    const bowImmersion = motion.bowWave.elevationM - motion.bowPoint.y;
+    const wetContact = Math.max(0, Math.min(1, (bowImmersion + 0.35) / 0.55));
+    const bowSlamMps = Math.max(0, motion.bowWave.orbitalVelocity.y - bowVy) * wetContact;
+
+    motion.owed +=
+      dtSec * computeSprayEmissionRate(frame.sogMps, frame.waveHeightM, frame.pitchRad, bowSlamMps);
+    throwSpray(spray, motion, frame, bowSlamMps);
   });
 
   return (

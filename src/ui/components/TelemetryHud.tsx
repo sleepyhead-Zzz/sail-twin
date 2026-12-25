@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { RAD_TO_DEG, type CanonicalTelemetryFrame, type TelemetryFieldKey } from "@/contracts";
+import { computeVmgMps } from "@/domain";
 import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import {
   formatBearing,
@@ -11,6 +12,26 @@ import {
 } from "../format";
 import { DerivedBadge } from "./DerivedBadge";
 import { Sparklines } from "./Sparklines";
+
+const MINUS = "\u2212";
+
+export type VmgDirection = "upwind" | "downwind" | "neutral";
+
+/** Formats velocity made good along the true wind axis into knots and upwind/downwind direction. */
+export function formatVmgReadout(
+  frame: Pick<CanonicalTelemetryFrame, "vx" | "vz" | "trueWindDirRad">,
+): { readonly knots: string; readonly direction: VmgDirection } {
+  const vmgMps = computeVmgMps(frame);
+  const knots = formatKnots(Math.abs(vmgMps));
+  if (Number(knots) === 0) return { knots, direction: "neutral" };
+  return { knots, direction: vmgMps > 0 ? "upwind" : "downwind" };
+}
+
+function formatSignedMeters(meters: number): string {
+  const magnitude = Math.abs(meters).toFixed(2);
+  if (Number(magnitude) === 0) return magnitude;
+  return `${meters < 0 ? MINUS : "+"}${magnitude}`;
+}
 
 const COMPASS_TICKS = Array.from({ length: 36 }, (_, i) => i * 10);
 const CARDINALS = [
@@ -36,11 +57,13 @@ function Unit({ children }: { children: ReactNode }) {
   return <span className="ml-1 text-xs text-slate-400">{children}</span>;
 }
 
-/** Heading-up card: the bow stays at 12 o'clock, so wind ticks read relative to the boat. */
+/** Heading-up card: the bow stays at 12 o'clock, so wind and wave ticks read relative to the boat. */
 function CompassRose({ frame }: { frame: CanonicalTelemetryFrame }) {
+  const waveDirRad = useAppStore((state) => state.seaState.waveDirRad);
   const headingDeg = frame.headingRad * RAD_TO_DEG;
   const trueWindDeg = frame.trueWindDirRad * RAD_TO_DEG - headingDeg;
   const apparentWindDeg = frame.apparentWindAngleRad * RAD_TO_DEG;
+  const waveDeg = waveDirRad * RAD_TO_DEG - headingDeg;
   return (
     <svg viewBox="-50 -50 100 100" className="size-28 shrink-0" aria-hidden="true">
       <circle r="47" className="fill-slate-900/60 stroke-white/15" strokeWidth="1" />
@@ -79,6 +102,15 @@ function CompassRose({ frame }: { frame: CanonicalTelemetryFrame }) {
         d="M-4.5 -46 H4.5 L0 -37.5 Z"
         transform={`rotate(${apparentWindDeg})`}
         className="fill-sky-400"
+      />
+      <path
+        data-testid="compass-wave-marker"
+        d="M-6.5 -43.5 L0 -36.5 L6.5 -43.5"
+        transform={`rotate(${waveDeg})`}
+        className="fill-none stroke-teal-400"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
       />
     </svg>
   );
@@ -194,8 +226,10 @@ function RigReadout({
 export function TelemetryHud() {
   const { t } = useTranslation();
   const visible = useAppStore((state) => state.layers.hud);
+  const seaState = useAppStore((state) => state.seaState);
   const frame = useThrottledTelemetry(telemetryChannel, 12);
   const heel = formatSidedDeg(frame.rollRad);
+  const vmg = formatVmgReadout(frame);
 
   return (
     <aside
@@ -233,6 +267,25 @@ export function TelemetryHud() {
           </dl>
           <CompassRose frame={frame} />
         </div>
+        <dl className="mt-2 border-t border-white/5 pt-1.5">
+          <div data-testid="hud-vmg" className="flex items-baseline justify-between">
+            <dt className="text-xs text-slate-300">{t("hud.vmg")}</dt>
+            <dd className="font-mono text-sm leading-tight font-medium">
+              {vmg.direction !== "neutral" && (
+                <span
+                  aria-label={t(vmg.direction === "upwind" ? "hud.vmgUpwind" : "hud.vmgDownwind")}
+                  className={
+                    vmg.direction === "upwind" ? "mr-1 text-emerald-300" : "mr-1 text-sky-300"
+                  }
+                >
+                  {vmg.direction === "upwind" ? "↑" : "↓"}
+                </span>
+              )}
+              {vmg.knots}
+              <Unit>kn</Unit>
+            </dd>
+          </div>
+        </dl>
       </Section>
 
       <Section title={t("hud.attitude")}>
@@ -255,7 +308,7 @@ export function TelemetryHud() {
       </Section>
 
       <Section title={t("hud.wind")}>
-        <dl className="space-y-1" data-testid="hud-wind">
+        <dl className="space-y-1.5" data-testid="hud-wind">
           <WindRow
             label={t("hud.trueWind")}
             speedField="trueWindSpeedMps"
@@ -274,6 +327,31 @@ export function TelemetryHud() {
           >
             <SidedAngle rad={frame.apparentWindAngleRad} fractionDigits={0} />
           </WindRow>
+          <div
+            data-testid="hud-sea"
+            className="grid grid-cols-[1fr_auto_4.5rem] items-baseline gap-x-2 border-t border-white/5 pt-1.5"
+          >
+            <dt className="flex items-center gap-2 text-xs text-slate-300">
+              <span className="size-2 rounded-full bg-teal-400" />
+              {t("hud.wave")}
+            </dt>
+            <dd className="flex flex-col items-end font-mono text-base leading-5">
+              <span>
+                {seaState.waveHeightM.toFixed(2)}
+                <Unit>m</Unit>
+              </span>
+              <span className="font-mono text-[10px] leading-tight text-slate-400">
+                {formatSignedMeters(frame.waveHeightM)} m
+              </span>
+              <DerivedBadge field="waveHeightM" />
+            </dd>
+            <dd className="flex flex-col items-end font-mono text-base leading-5">
+              <span>{formatBearing(seaState.waveDirRad)}°</span>
+              <span className="font-mono text-[10px] leading-tight text-slate-400">
+                {seaState.wavePeriodSec.toFixed(1)} s
+              </span>
+            </dd>
+          </div>
         </dl>
       </Section>
 

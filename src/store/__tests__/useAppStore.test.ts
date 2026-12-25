@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  DEFAULT_AUTOPILOT_STATE,
   DEFAULT_PLAYBACK_STATE,
   createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
@@ -138,5 +139,32 @@ describe("useAppStore", () => {
     expect(getState().simResetVersion).toBe(simResetVersion + 1);
     getState().requestSimReset();
     expect(getState().simResetVersion).toBe(simResetVersion + 2);
+  });
+
+  it("manages windWaveCoupled, audioEnabled, cockpit preset, and resets autopilot on replay/reset", () => {
+    expect(getState().windWaveCoupled).toBe(true);
+    expect(getState().audioEnabled).toBe(false);
+    expect(getState().autopilot).toEqual(DEFAULT_AUTOPILOT_STATE);
+
+    getState().setWindWaveCoupled(false);
+    getState().setAudioEnabled(true);
+    getState().setCameraPreset("cockpit");
+    getState().setAutopilot({ mode: "heading", targetRad: 1.25 });
+    expect(getState().windWaveCoupled).toBe(false);
+    expect(getState().audioEnabled).toBe(true);
+    expect(getState().cameraPreset).toBe("cockpit");
+    expect(getState().autopilot).toEqual({ mode: "heading", targetRad: 1.25 });
+
+    getState().setAutopilot({ targetRad: 1.4 });
+    expect(getState().autopilot).toEqual({ mode: "heading", targetRad: 1.4 });
+
+    getState().setMode("simulation");
+    getState().setAutopilot({ mode: "awa", targetRad: -0.9 });
+    getState().requestSimReset();
+    expect(getState().autopilot).toEqual(DEFAULT_AUTOPILOT_STATE);
+
+    getState().setAutopilot({ mode: "heading", targetRad: 2.1 });
+    getState().setMode("replay");
+    expect(getState().autopilot).toEqual(DEFAULT_AUTOPILOT_STATE);
   });
 });

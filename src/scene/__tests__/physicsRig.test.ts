@@ -178,6 +178,50 @@ describe("simulation start", () => {
     expect(recordingBuffer.getFrames()).toEqual(beforeReset);
     await rig.unmount();
   });
+
+  it("drives rudder smoothly via autopilot without mutating store controls", async () => {
+    const sailingFrame = createNeutralTelemetryFrame({
+      timestampSec: 10,
+      headingRad: 0,
+      vz: -4,
+      trueWindSpeedMps: 8,
+      trueWindDirRad: Math.PI / 4,
+    });
+    telemetryChannel.publishFrame(sailingFrame);
+    useAppStore.getState().setMode("simulation");
+    useAppStore.getState().setControls({ rudderAngleRad: 0 });
+    useAppStore.getState().setAutopilot({ mode: "heading", targetRad: Math.PI / 4 });
+
+    const rig = await mountRig();
+    await rig.load();
+
+    // First physics step blends toward starboard target without jumping straight to MAX_RUDDER_RAD.
+    await rig.advance(0.02);
+    const afterOneStep = telemetryChannel.getLiveFrame().rudderAngleRad;
+    expect(afterOneStep).toBeGreaterThan(0);
+    expect(afterOneStep).toBeLessThan(MAX_RUDDER_RAD * 0.5);
+    expect(useAppStore.getState().controls.rudderAngleRad).toBe(0);
+
+    // Continued stepping smoothly increases servo deflection while keeping Zustand untouched.
+    await rig.advance(0.15);
+    const afterServo = telemetryChannel.getLiveFrame().rudderAngleRad;
+    expect(afterServo).toBeGreaterThan(afterOneStep);
+    expect(afterServo).toBeLessThanOrEqual(MAX_RUDDER_RAD);
+    expect(useAppStore.getState().controls.rudderAngleRad).toBe(0);
+
+    // Switching to AWA hold with a wider starboard target steers port (< 0) smoothly.
+    useAppStore.getState().setAutopilot({ mode: "awa", targetRad: Math.PI / 2 });
+    await rig.advance(0.5);
+    expect(telemetryChannel.getLiveFrame().rudderAngleRad).toBeLessThan(0);
+    expect(useAppStore.getState().controls.rudderAngleRad).toBe(0);
+
+    // Disengaging autopilot immediately yields direct control back to manual controls.
+    useAppStore.getState().setAutopilot({ mode: "off" });
+    useAppStore.getState().setControls({ rudderAngleRad: -0.18 });
+    await rig.advance(0.52);
+    expect(telemetryChannel.getLiveFrame().rudderAngleRad).toBeCloseTo(-0.18, 10);
+    await rig.unmount();
+  });
 });
 
 describe("keyboard helm", () => {
@@ -256,6 +300,49 @@ describe("keyboard helm", () => {
       expect(space.rudderAngleRad).toBe(0.1);
       expect(space.preventDefault).not.toHaveBeenCalled();
       expect(press("d", {}, target).rudderAngleRad).toBeCloseTo(0.1 + Math.PI / 72, 10);
+    });
+
+    it.each(["heading", "awa"] as const)(
+      "disengages %s autopilot on helm key and steps seamlessly from live rudder",
+      (mode) => {
+        useAppStore.getState().setControls({ rudderAngleRad: 0 });
+        useAppStore.getState().setAutopilot({ mode, targetRad: Math.PI / 3 });
+        telemetryChannel.publishFrame(createNeutralTelemetryFrame({ rudderAngleRad: 0.24 }));
+
+        const starboard = press("d");
+        expect(useAppStore.getState().autopilot.mode).toBe("off");
+        expect(starboard.rudderAngleRad).toBeCloseTo(0.24 + Math.PI / 72, 10);
+        expect(starboard.preventDefault).toHaveBeenCalledOnce();
+
+        useAppStore.getState().setAutopilot({ mode, targetRad: Math.PI / 3 });
+        telemetryChannel.publishFrame(createNeutralTelemetryFrame({ rudderAngleRad: -0.2 }));
+        const port = press("ArrowLeft");
+        expect(useAppStore.getState().autopilot.mode).toBe("off");
+        expect(port.rudderAngleRad).toBeCloseTo(-0.2 - Math.PI / 72, 10);
+        expect(port.preventDefault).toHaveBeenCalledOnce();
+
+        useAppStore.getState().setAutopilot({ mode, targetRad: Math.PI / 3 });
+        telemetryChannel.publishFrame(createNeutralTelemetryFrame({ rudderAngleRad: 0.3 }));
+        const centered = press(" ");
+        expect(useAppStore.getState().autopilot.mode).toBe("off");
+        expect(centered.rudderAngleRad).toBe(0);
+        expect(centered.preventDefault).toHaveBeenCalledOnce();
+      },
+    );
+
+    it("keeps autopilot engaged on unrelated keys, browser shortcuts, and focused buttons", () => {
+      useAppStore.getState().setAutopilot({ mode: "heading", targetRad: 1.2 });
+      telemetryChannel.publishFrame(createNeutralTelemetryFrame({ rudderAngleRad: 0.25 }));
+
+      expect(press("w").preventDefault).not.toHaveBeenCalled();
+      expect(useAppStore.getState().autopilot.mode).toBe("heading");
+
+      expect(press("a", { ctrlKey: true }).preventDefault).not.toHaveBeenCalled();
+      expect(useAppStore.getState().autopilot.mode).toBe("heading");
+
+      const button = new FakeElement("BUTTON");
+      expect(press(" ", {}, button).preventDefault).not.toHaveBeenCalled();
+      expect(useAppStore.getState().autopilot.mode).toBe("heading");
     });
   });
 });

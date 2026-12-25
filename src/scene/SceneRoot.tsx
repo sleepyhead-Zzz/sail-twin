@@ -6,6 +6,7 @@ import { ToneMappingMode } from "postprocessing";
 import { useTranslation } from "react-i18next";
 import { NoToneMapping } from "three";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { OceanAudio } from "./audio/OceanAudio";
 import { SailboatRig } from "./boat/SailboatRig";
 import { BoatCameraRig } from "./camera/BoatCameraRig";
 import { ReplayDriver } from "./drivers/ReplayDriver";
@@ -82,6 +83,7 @@ export function SceneRoot() {
           <TrackLine />
           <WindVectors />
           <BoatCameraRig />
+          <OceanAudio />
 
           {/* The scene stays in linear HDR; tone mapping happens once, after bloom. */}
           <EffectComposer multisampling={4}>

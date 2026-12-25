@@ -17,6 +17,7 @@ import {
 } from "@/contracts";
 import {
   BOAT_INERTIA_DIAGONAL,
+  computeAutopilotRudder,
   createAttitudeConverter,
   createSailboatPhysicsModel,
   createWaveFieldSampler,
@@ -27,6 +28,7 @@ import { recordingBuffer, telemetryChannel, useAppStore, type AppState } from "@
 
 const STEP_SEC = 1 / 60;
 const TRIM_BLEND = 1 - Math.exp(-STEP_SEC / 0.4);
+const RUDDER_SERVO_BLEND = 1 - Math.exp(-STEP_SEC / 0.15);
 const ZERO = { x: 0, y: 0, z: 0 };
 const attitude = createAttitudeConverter();
 const windModel = createWindModel();
@@ -92,7 +94,7 @@ function createSimulation() {
     if (atOrigin) publish(body, state);
   }
 
-  function beforeStep(body: RapierRigidBody, { wind, seaState, controls }: AppState) {
+  function beforeStep(body: RapierRigidBody, { wind, seaState, controls, autopilot }: AppState) {
     const velocity = body.linvel();
     readPose(hull, body.translation(), body.rotation(), velocity);
     hull.angularVelocityWorld = body.angvel();
@@ -104,7 +106,12 @@ function createSimulation() {
       : controls;
     sheets.mainSailAngleRad += (target.mainSailAngleRad - sheets.mainSailAngleRad) * TRIM_BLEND;
     sheets.jibSailAngleRad += (target.jibSailAngleRad - sheets.jibSailAngleRad) * TRIM_BLEND;
-    sheets.rudderAngleRad = controls.rudderAngleRad;
+    if (autopilot.mode !== "off") {
+      const targetRudder = computeAutopilotRudder(hull, wind, autopilot);
+      sheets.rudderAngleRad += (targetRudder - sheets.rudderAngleRad) * RUDDER_SERVO_BLEND;
+    } else {
+      sheets.rudderAngleRad = controls.rudderAngleRad;
+    }
 
     const { forceWorld, torqueWorld } = physicsModel.computeForces(
       hull,

@@ -2,8 +2,10 @@ import type { Vec3 } from "./coordinates";
 import type { CanonicalTelemetryFrame } from "./telemetry";
 
 export type AppMode = "replay" | "simulation";
-export type CameraPreset = "chase" | "stern" | "overview";
+export type CameraPreset = "chase" | "stern" | "cockpit" | "overview";
 export type PlaybackSpeed = 0.5 | 1 | 2 | 4;
+export type SeaStatePresetId = "calm" | "moderate" | "fresh" | "storm";
+export type AutopilotMode = "off" | "heading" | "awa";
 
 export type WindParams = Pick<CanonicalTelemetryFrame, "trueWindSpeedMps" | "trueWindDirRad">;
 
@@ -12,6 +14,19 @@ export interface SeaStateParams {
   readonly wavePeriodSec: number;
   /** Meteorological COMING FROM bearing, clockwise from north in [0, 2π), like trueWindDirRad. */
   readonly waveDirRad: number;
+}
+
+export interface SeaStatePreset {
+  readonly id: SeaStatePresetId;
+  readonly trueWindSpeedMps: number;
+  readonly waveHeightM: number;
+  readonly wavePeriodSec: number;
+}
+
+export interface AutopilotState {
+  readonly mode: AutopilotMode;
+  /** Heading in [0, 2π) for heading mode, or apparent wind angle in [-π, π] for awa mode. */
+  readonly targetRad: number;
 }
 
 export interface ControlInputs {
@@ -46,11 +61,22 @@ export type SailboatPoseSnapshot = Pick<
   "x" | "y" | "z" | "headingRad" | "pitchRad" | "rollRad" | "vx" | "vy" | "vz"
 >;
 
+export const SEA_STATE_PRESETS: Readonly<Record<SeaStatePresetId, SeaStatePreset>> = {
+  calm: { id: "calm", trueWindSpeedMps: 3.5, waveHeightM: 0.45, wavePeriodSec: 4.5 },
+  moderate: { id: "moderate", trueWindSpeedMps: 7.5, waveHeightM: 1.35, wavePeriodSec: 5.8 },
+  fresh: { id: "fresh", trueWindSpeedMps: 12.5, waveHeightM: 2.3, wavePeriodSec: 6.8 },
+  storm: { id: "storm", trueWindSpeedMps: 18.5, waveHeightM: 3.3, wavePeriodSec: 7.6 },
+};
+
 export const DEFAULT_WIND_PARAMS: WindParams = { trueWindSpeedMps: 6, trueWindDirRad: Math.PI / 4 };
 export const DEFAULT_SEA_STATE: SeaStateParams = {
-  waveHeightM: 0.65,
-  wavePeriodSec: 6.5,
+  waveHeightM: 1.25,
+  wavePeriodSec: 5.8,
   waveDirRad: Math.PI / 4,
+};
+export const DEFAULT_AUTOPILOT_STATE: AutopilotState = {
+  mode: "off",
+  targetRad: 0,
 };
 export const DEFAULT_CONTROL_INPUTS: ControlInputs = {
   rudderAngleRad: 0,

@@ -9,8 +9,8 @@
 ```mermaid
 flowchart TD
   subgraph MA["Mode A: simulation（Rapier 驱动）"]
-    A1["src/store/useAppStore<br/>wind / seaState / controls"]
-    A2["src/domain 纯 TS<br/>波面高程 waveElevation(x,z,t)<br/>多点浮力 + 龙骨横向阻力<br/>+ 帆升力/阻力 + 舵力矩"]
+    A1["src/store/useAppStore<br/>wind / seaState / windWaveCoupled<br/>controls / autopilot / audioEnabled"]
+    A2["src/domain 纯 TS<br/>8 分量 Gerstner 波场 + 2D Newton 求逆 + 轨道速度<br/>多点浮力/波面法向推力 + 相对水流龙骨/舵<br/>+ 帆升力/阻力 + 自动舵 PD"]
     A3["src/scene/PhysicsRig<br/>Rapier RigidBody 6DOF<br/>addForce(N) / addTorque(N·m)"]
     A1 --> A2
     A2 -->|"ForceTorqueResult"| A3
@@ -26,6 +26,7 @@ flowchart TD
   end
   A4 --> TH["useThrottledTelemetry 10–15Hz"]
   B3 --> TH
+  A4 & B3 -.->|"60fps 只读零重渲染"| SC["BoatCameraRig / OceanAudio<br/>OceanSurface / WakeAndSpray"]
   TH --> UI["src/ui：HUD / 轨迹线 / 实时曲线"]
   A5 -.->|"simulation → replay：载入最新录制"| B1
   B4 -.->|"replay → simulation：handoffPose + wind 交接"| A3
@@ -38,9 +39,9 @@ flowchart TD
 
 | 迁移 | 语义（以 `useAppStore.setMode` 实现为准） |
 |---|---|
-| `simulation → replay` | 载入 `recordedDataset ?? builtinDataset`（无录制则回落到内置 60s 确定性航迹）并同步 `activeDatasetMeta = dataset.meta`；`playback` 重置为 `{ ...DEFAULT_PLAYBACK_STATE, durationSec: dataset.meta.durationSec }`（`timeSec = 0`、`isPlaying = false`、`speed = 1`，时长取自新数据集），`isRecording` 置 `false`，`handoffPose` 清空 |
+| `simulation → replay` | 载入 `recordedDataset ?? builtinDataset`（无录制则回落到内置 60s 确定性航迹）并同步 `activeDatasetMeta = dataset.meta`；`playback` 重置为 `{ ...DEFAULT_PLAYBACK_STATE, durationSec: dataset.meta.durationSec }`（`timeSec = 0`、`isPlaying = false`、`speed = 1`，时长取自新数据集），`isRecording` 置 `false`，`handoffPose` 清空，`autopilot` 复位为 `DEFAULT_AUTOPILOT_STATE` |
 | `replay → simulation` | **必定暂停回放**（`playback.isPlaying = false`，`timeSec` / `speed` 原样保留，不回零），同时自当前 `telemetryChannel.getLiveFrame()` 交接 `handoffPose`（`x, y, z, headingRad, pitchRad, rollRad, vx, vy, vz`）与 `wind`（`trueWindSpeedMps, trueWindDirRad`），物理从该状态续算；`telemetryChannel.size === 0`（尚无任何帧）时只切 `mode` 并暂停，**不伪造位姿**（`handoffPose = null`） |
-| Reset Origin | 唯一显式回原点动作（独立按钮 → `requestSimReset()`：`simResetVersion + 1` 且清空 `handoffPose`），不隐含在任何模式切换里 |
+| Reset Origin | 唯一显式回原点动作（独立按钮 → `requestSimReset()`：`simResetVersion + 1`、清空 `handoffPose` 并复位 `autopilot = DEFAULT_AUTOPILOT_STATE`），不隐含在任何模式切换里 |
 
 > 重复 `setMode('simulation')`（已在 `simulation`）仍会把残留的 `isPlaying = true` 压回 `false`，其余情况为幂等空操作，不触发数据集重载或位姿交接。
 
@@ -48,11 +49,11 @@ flowchart TD
 
 | 通道 | 文件 | 内容 | 频率 |
 |---|---|---|---|
-| 低频 UI / 控制 | `useAppStore.ts`（Zustand） | `mode`、`playback`、`wind`、`seaState`、`controls`、`cameraPreset`、`layers`、`activeDatasetMeta`、`isRecording` | 用户事件驱动 |
-| 高频遥测 | `telemetryChannel.ts`（纯 TS，零 React） | 可变 `liveFrame`（就地改写，零分配）+ 定容 `RingBuffer`（轨迹线与近期图表历史） | 60fps |
+| 低频 UI / 控制 | `useAppStore.ts`（Zustand，零 `@/domain` 依赖） | `mode`、`playback`、`wind`、`seaState`、`windWaveCoupled`（默认 `true`）、`controls`、`autopilot`（`AutopilotState`，默认 `off`）、`cameraPreset`（`"chase" \| "stern" \| "cockpit" \| "overview"`）、`layers`、`audioEnabled`（默认 `false`）、`activeDatasetMeta`、`isRecording` | 用户事件驱动 |
+| 高频遥测 | `telemetryChannel.ts`（纯 TS，零 React） | 可变 `liveFrame`（就地改写，零分配）+ 定容 `RingBuffer`（轨迹线与近期图表历史）；供 `BoatCameraRig`、`OceanAudio`、`OceanSurface`、`WakeAndSpray` 60fps 只读消费 | 60fps |
 | 采样桥 | `useThrottledTelemetry.ts` | 轮询 `liveFrame` 快照供 HUD 渲染 | 10–15Hz |
 
-红线：`useFrame` 内只许写 `telemetryChannel`，绝不碰 React / Zustand setter。
+红线：`useFrame` 内只许写 `telemetryChannel`，绝不碰 React / Zustand setter。`useAppStore` 仅存纯数据结构与 setter，不 import `domain`：风浪联动推导（`deriveSeaStateFromWind`）在 UI 事件处执行，自动舵 PD 伺服（`computeAutopilotRudder`）在 `PhysicsRig` 物理步前执行并经 `telemetryChannel` 发布实际舵角。
 
 ## 3. 锁定坐标系、欧拉序、符号约定与单位
 
@@ -155,6 +156,24 @@ export interface HullState extends SailboatPoseSnapshot {
 - `HullState.angularVelocityWorld` 同为**世界系 `rad/s`**，与 Rapier `rigidBody.angvel()` 同系同单位，直取直喂。
 - `HullState` 继承 `SailboatPoseSnapshot`（`x, y, z, headingRad, pitchRad, rollRad, vx, vy, vz`，全为 `CanonicalTelemetryFrame` 的同名子集），因此位姿语义与 §3.4 / §3.5 表格完全一致，不另立约定。
 
+### 3.7 8 分量 Gerstner 波场、水动力耦合、海况默认与自动舵
+
+- **默认海况与预设（`src/contracts/simulation.ts`）**：
+  - `DEFAULT_SEA_STATE = { waveHeightM: 1.25, wavePeriodSec: 5.8, waveDirRad: Math.PI / 4 }`（黄金时刻中浪基准）；`DEFAULT_WIND_PARAMS = { trueWindSpeedMps: 6, trueWindDirRad: Math.PI / 4 }` 保持不变，确保 `docs/data-contract.md` 缺风降级语义兼容。
+  - `SEA_STATE_PRESETS` 定义 4 档海况预设：`calm`（`3.5 m/s / 0.45 m / 4.5 s`）、`moderate`（`7.5 m/s / 1.35 m / 5.8 s`）、`fresh`（`12.5 m/s / 2.30 m / 6.8 s`）、`storm`（`18.5 m/s / 3.30 m / 7.6 s`）。
+  - 风浪联动开启（`windWaveCoupled = true`）时，`deriveSeaStateFromWind(wind)`（`src/domain/waves.ts`）按单调平滑曲线映射出 `waveHeightM ∈ [0.15, 3.5]`、`wavePeriodSec ∈ [3.8, 8.2]` 与 `waveDirRad = normalizeAngle2Pi(wind.trueWindDirRad)`；关闭后允许独立调节浪高、浪周期与浪来向（支持风浪异向）。
+- **8 分量 Gerstner 波场与同源求逆（`src/domain/waves.ts` ↔ `src/scene/ocean/waveUniforms.ts`）**：
+  - `WAVE_SPECTRUM_WEIGHTS` 包含 8 个深水频散分量（`wavelengthRatio` 跨度 `1.0 → 0.08`，方向展宽 `[-0.72, +0.72] rad`，权重和严格为 `1.0`），每分量水平振幅 `horizAmpM` 施加全局陡度上限 `MAX_WAVE_STEEPNESS = 0.62`（$\sum k_i B_i \le 0.62$），在任意极端海况下保证二维雅可比 $\det J > 0$（无波面自交与 NaN）。
+  - 正向 Gerstner 参数化（给定未偏移平面点 $\mathbf{p}_0$）：$\theta_i = k_i(\mathbf{d}_i \cdot \mathbf{p}_0) - \omega_i t + \phi_{0,i}$，$\Delta\mathbf{p}_{\text{xz}} = +\sum B_i \mathbf{d}_i \cos\theta_i$，$y = \sum A_i \sin\theta_i$。
+  - CPU `createWaveFieldSampler().sampleInto` 通过 3 步二维 Newton 迭代求逆，在零分配下返回世界高程 `elevationM`、精确世界坡度 `(slopeX, slopeZ)`、三维水粒子轨道速度 `orbitalVelocity`（波峰顺向、波谷逆向、迎波面上升）与雅可比压缩度 `crestFactor = clamp(1 - det J, 0, 1)`；GPU 端以 8 分量 uniform + 同源 `WAVE_GLSL` 渲染多级加密海面与白帽/SSS/水线泡沫，并对航迹线与尾迹做波面求逆贴合。
+- **波浪-水动力耦合（`buoyancy.ts` / `keel.ts` / `rudder.ts`）**：
+  - `buoyancy.ts` 保持 8 个水线浮力站采样：垂向阻尼使用相对波面垂速 `verticalSpeed - wave.orbitalVelocity.y`；沿波面法向施加受吃水深度指数衰减的 Froude-Krylov 水平坡度分量（顺浪下滑加速 / 迎浪爬坡阻滞）；按浸水权重累计深度衰减后的水平轨道速度写入 `HullLoads.waterVelocity`。
+  - `keel.ts` 与 `rudder.ts` 均以相对水流速度 `velocity - waterVelocity` 计算水动力（平静海 `waterVelocity = 0` 时与静水公式等价）。
+- **自动舵与 VMG（`src/domain/autopilot.ts`、`src/domain/wind.ts`）**：
+  - `AutopilotState = { mode: "off" | "heading" | "awa", targetRad }`：`heading` 目标归入 `[0, 2π)`，`awa` 目标限幅于 `[-π, π]`；`computeAutopilotRudder` 使用 PD 控制（`yawRate = -angularVelocityWorld.y`，输出限幅 `±MAX_RUDDER_RAD`）。
+  - `PhysicsRig` 在物理步前执行自动舵伺服（仅平滑更新实舵角并经 `telemetryChannel` 发布，绝不在 `useFrame` 内写 Zustand）；任何手动舵操作（键盘 `A / D / ArrowLeft / ArrowRight / Space`、UI 舵角滑杆或回中按钮）均立即将 `autopilot.mode` 切回 `"off"`。
+  - `computeVmgMps(frame)` 计算船体水平速度在真风来向轴上的投影（正值 = 迎风推进，负值 = 顺风推进），供 HUD 实时显示 VMG。
+
 ## 4. 分层船体层级与 `.glb` 替换接口
 
 ```
@@ -177,4 +196,13 @@ BoatRoot                      position = (x, y, z)，rotation = Euler(+pitch, -h
 
 ## 5. 线性 HDR 色彩管线
 
-场景内所有自定义 Shader 输出**线性 HDR** 且不得 `#include <tonemapping_fragment>`；`<Canvas>` 固定 `NoToneMapping`，色调映射只在 `<EffectComposer>` 末端（Bloom 之后）以 `ACES_FILMIC` 做一次。天空、海面、帆面与泡沫共用 `src/scene/sky/atmosphere.ts` 的 `skyRadiance` / `applyHaze`，保证地平线无接缝。
+场景内所有自定义 Shader（含多级加密海面的白帽泡沫、逆光次表面透绿 SSS 与船舷水线泡沫）输出**线性 HDR**（海面亮度严格控制在 Bloom 阈值以下防过曝）且不得 `#include <tonemapping_fragment>`；`<Canvas>` 固定 `NoToneMapping`，色调映射只在 `<EffectComposer>` 末端（Bloom 之后）以 `ACES_FILMIC` 做一次。天空、海面、帆面与泡沫共用 `src/scene/sky/atmosphere.ts` 的 `skyRadiance` / `applyHaze`，保证地平线无接缝。
+
+## 6. 视角预设、防穿水底与程序化海洋音效
+
+- **4 档相机预设（`CameraPreset = "chase" | "stern" | "cockpit" | "overview"`）与波面净空钳位**：
+  - `BoatCameraRig` 新增 `"cockpit"` 驾驶舱舵手位视角（位于船尾右舷望向甲板、主前帆与迎面波浪），对 `camera.up` 施加 **35% 阻尼跟倾**（限幅 `±18°` 防晕船）；`chase` / `stern` / `overview` 保持严格地平线水平（`up = (0, 1, 0)`）。
+  - 全视角在 `BoatCameraRig` 内复用单实例 `createWaveFieldSampler().sampleInto` 采样相机所在 `(x, z)` 的实时 Gerstner 波高，经纯函数 `clampCameraAboveWave` 强制相机高度维持在波面安全净空之上，杜绝大浪或低视角环绕穿入水下。
+- **Web Audio 程序化环境音（`src/scene/audio/OceanAudio.tsx` + `audioMix.ts`）**：
+  - 无渲染子树组件挂于 `<Canvas>` 内，默认静音（`audioEnabled = false`）；仅在用户点击顶栏声音按钮后延迟创建/恢复 `AudioContext`，组件卸载时释放全部音频节点。
+  - 严格遵守 `useFrame` 零重渲染红线：每帧只读 `telemetryChannel.getLiveFrame()` 与 `useAppStore.getState()`，经纯函数 `computeOceanAudioMix` 计算 4 路有界增益与滤波频率（风啸、海浪涌声、船首破浪水声、顶风失风帆布扑动），通过 `AudioParam.setTargetAtTime` 平滑更新；静音或回放暂停时全部增益平滑归零，绝不在 `useFrame` 内触发 React/Zustand 更新或分配对象。

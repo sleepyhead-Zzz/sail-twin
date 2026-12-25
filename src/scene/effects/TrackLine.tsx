@@ -60,12 +60,12 @@ function createRibbonMaterial(color: string, opacity: number, tailOpacity: numbe
   });
 }
 
-const createReferenceMaterial = () => createRibbonMaterial("#7f93ab", 0.5, 0.5, 0.08);
+const createReferenceMaterial = () => createRibbonMaterial("#7f93ab", 0.5, 0.5, 0.1);
 
 /** The sailed trail: a ribbon refilled in place from the telemetry history. */
 class Trail {
   readonly ribbon = new TrackRibbon(telemetryChannel.capacity, 0.13, 0.05);
-  readonly material = createRibbonMaterial("#38d6f8", 0.95, 0.25, 0.12);
+  readonly material = createRibbonMaterial("#38d6f8", 0.95, 0.25, 0.14);
   private lastTimeSec = 0;
   private lastVersion = -1;
 

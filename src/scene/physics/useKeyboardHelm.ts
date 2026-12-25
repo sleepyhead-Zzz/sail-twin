@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { MAX_RUDDER_RAD, type AppMode } from "@/contracts";
-import { useAppStore } from "@/store";
+import { telemetryChannel, useAppStore } from "@/store";
 
 const STEP_RAD = Math.PI / 72;
 
@@ -52,11 +52,16 @@ export function nextRudderAngle(
 export function handleHelmKeyDown(event: KeyboardEvent) {
   // Shortcuts such as Ctrl+A or Alt+Left belong to the browser.
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  const { mode, controls, setControls } = useAppStore.getState();
+  const { mode, controls, autopilot, setControls, setAutopilot } = useAppStore.getState();
   const target = event.target instanceof HTMLElement ? event.target : null;
-  const rudderAngleRad = nextRudderAngle(mode, event.key, controls.rudderAngleRad, target);
+  const autopilotActive = autopilot.mode !== "off";
+  const baseRudder = autopilotActive
+    ? telemetryChannel.getLiveFrame().rudderAngleRad
+    : controls.rudderAngleRad;
+  const rudderAngleRad = nextRudderAngle(mode, event.key, baseRudder, target);
   if (rudderAngleRad === null) return;
   event.preventDefault();
+  if (autopilotActive) setAutopilot({ mode: "off" });
   setControls({ rudderAngleRad });
 }
 

@@ -5,7 +5,7 @@ import { useAppStore } from "@/store";
 export const FOCUS_RING =
   "outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 focus-visible:ring-offset-0";
 
-const CAMERAS: readonly CameraPreset[] = ["chase", "stern", "overview"];
+const CAMERAS: readonly CameraPreset[] = ["chase", "stern", "cockpit", "overview"];
 
 export function SegmentedControl<T extends string | number>({
   label,
@@ -13,15 +13,21 @@ export function SegmentedControl<T extends string | number>({
   options,
   value,
   onChange,
+  fullWidth = false,
 }: {
   label: string;
   testIdPrefix: string;
   options: readonly { value: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
+  fullWidth?: boolean;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex rounded-lg bg-white/5 p-0.5">
+    <div
+      role="group"
+      aria-label={label}
+      className={`flex rounded-lg bg-white/5 p-0.5 ${fullWidth ? "w-full" : ""}`}
+    >
       {options.map((option) => (
         <button
           key={option.value}
@@ -30,6 +36,8 @@ export function SegmentedControl<T extends string | number>({
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
           className={`h-7 cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors ${FOCUS_RING} ${
+            fullWidth ? "flex-1" : ""
+          } ${
             option.value === value
               ? "bg-white/15 text-slate-50"
               : "text-slate-400 hover:text-slate-100"

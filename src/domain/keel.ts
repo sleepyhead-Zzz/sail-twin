@@ -6,9 +6,11 @@ function project(w: Vec3, axis: Vec3) {
 }
 
 export function addKeelResistance(loads: HullLoads) {
-  const { velocity: v, omega: w, sinH, cosH, starboard, up, stern } = loads;
-  const forward = v.x * sinH - v.z * cosH;
-  const side = v.x * cosH + v.z * sinH;
+  const { velocity: v, waterVelocity: vw, omega: w, sinH, cosH, starboard, up, stern } = loads;
+  const rx = v.x - vw.x;
+  const rz = v.z - vw.z;
+  const forward = rx * sinH - rz * cosH;
+  const side = rx * cosH + rz * sinH;
   const speed = Math.abs(forward);
   // Wave-making rises steeply near displacement hull speed. The keel gains
   // lateral authority with through-water speed even at small leeway angles.

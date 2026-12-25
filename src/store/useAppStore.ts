@@ -1,11 +1,13 @@
 import { create } from "zustand";
 import {
+  DEFAULT_AUTOPILOT_STATE,
   DEFAULT_CONTROL_INPUTS,
   DEFAULT_LAYER_VISIBILITY,
   DEFAULT_PLAYBACK_STATE,
   DEFAULT_SEA_STATE,
   DEFAULT_WIND_PARAMS,
   type AppMode,
+  type AutopilotState,
   type CameraPreset,
   type ControlInputs,
   type LayerVisibility,
@@ -24,9 +26,12 @@ export interface AppState {
   playback: PlaybackState;
   wind: WindParams;
   seaState: SeaStateParams;
+  windWaveCoupled: boolean;
   controls: ControlInputs;
+  autopilot: AutopilotState;
   cameraPreset: CameraPreset;
   layers: LayerVisibility;
+  audioEnabled: boolean;
   activeDataset: TelemetryDataset | null;
   activeDatasetMeta: TelemetryDatasetMeta | null;
   builtinDataset: TelemetryDataset | null;
@@ -38,9 +43,12 @@ export interface AppState {
   setPlayback(patch: Partial<PlaybackState>): void;
   setWind(patch: Partial<WindParams>): void;
   setSeaState(patch: Partial<SeaStateParams>): void;
+  setWindWaveCoupled(windWaveCoupled: boolean): void;
   setControls(patch: Partial<ControlInputs>): void;
+  setAutopilot(patch: Partial<AutopilotState>): void;
   setCameraPreset(cameraPreset: CameraPreset): void;
   setLayers(patch: Partial<LayerVisibility>): void;
+  setAudioEnabled(audioEnabled: boolean): void;
   setActiveDataset(dataset: TelemetryDataset | null): void;
   setRecordedDataset(dataset: TelemetryDataset | null): void;
   setRecording(isRecording: boolean): void;
@@ -62,9 +70,12 @@ export const useAppStore = create<AppState>((set) => ({
   playback: DEFAULT_PLAYBACK_STATE,
   wind: DEFAULT_WIND_PARAMS,
   seaState: DEFAULT_SEA_STATE,
+  windWaveCoupled: true,
   controls: DEFAULT_CONTROL_INPUTS,
+  autopilot: DEFAULT_AUTOPILOT_STATE,
   cameraPreset: "chase",
   layers: DEFAULT_LAYER_VISIBILITY,
+  audioEnabled: false,
   activeDataset: null,
   activeDatasetMeta: null,
   builtinDataset: null,
@@ -81,6 +92,7 @@ export const useAppStore = create<AppState>((set) => ({
           ...selectDataset(state.recordedDataset ?? state.builtinDataset),
           isRecording: false,
           handoffPose: null,
+          autopilot: DEFAULT_AUTOPILOT_STATE,
         };
       }
       const playback = { ...state.playback, isPlaying: false };
@@ -109,9 +121,12 @@ export const useAppStore = create<AppState>((set) => ({
   setPlayback: (patch) => set(({ playback }) => ({ playback: { ...playback, ...patch } })),
   setWind: (patch) => set(({ wind }) => ({ wind: { ...wind, ...patch } })),
   setSeaState: (patch) => set(({ seaState }) => ({ seaState: { ...seaState, ...patch } })),
+  setWindWaveCoupled: (windWaveCoupled) => set({ windWaveCoupled }),
   setControls: (patch) => set(({ controls }) => ({ controls: { ...controls, ...patch } })),
+  setAutopilot: (patch) => set(({ autopilot }) => ({ autopilot: { ...autopilot, ...patch } })),
   setCameraPreset: (cameraPreset) => set({ cameraPreset }),
   setLayers: (patch) => set(({ layers }) => ({ layers: { ...layers, ...patch } })),
+  setAudioEnabled: (audioEnabled) => set({ audioEnabled }),
   setActiveDataset: (dataset) =>
     set((state) => ({
       ...selectDataset(dataset),
@@ -126,6 +141,7 @@ export const useAppStore = create<AppState>((set) => ({
       simResetVersion: simResetVersion + 1,
       handoffPose: null,
       isRecording: false,
+      autopilot: DEFAULT_AUTOPILOT_STATE,
     }));
   },
 }));

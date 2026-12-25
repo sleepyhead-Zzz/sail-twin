@@ -2,8 +2,13 @@ import { useRef, type ComponentRef } from "react";
 import { OrbitControls } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { MathUtils, Spherical, Vector3 } from "three";
-import type { CameraPreset } from "@/contracts";
-import { normalizeAnglePi, shortestAngleDelta } from "@/domain";
+import { DEG_TO_RAD, type CameraPreset } from "@/contracts";
+import {
+  createWaveFieldSampler,
+  normalizeAnglePi,
+  shortestAngleDelta,
+  type WaveSlopeTarget,
+} from "@/domain";
 import { telemetryChannel, useAppStore } from "@/store";
 
 interface PresetView {
@@ -17,28 +22,62 @@ const PRESET_VIEWS: Readonly<Record<CameraPreset, PresetView>> = {
   // High and far enough back to keep the wind arrows above the masthead in view.
   chase: { focus: new Vector3(0, 6.6, 0), offset: new Vector3(14, 4.4, 27.5) },
   stern: { focus: new Vector3(0, 2.7, -1), offset: new Vector3(1.3, 1.7, 11.5) },
+  // Starboard cockpit helm: eye at (0.55, 1.95, 4.15) sighting forward toward (0, 1.8, -8).
+  cockpit: { focus: new Vector3(0.42, 1.91, 1.25), offset: new Vector3(0.13, 0.04, 2.9) },
   overview: { focus: new Vector3(0, 2, 0), offset: new Vector3(26, 36, 38) },
 };
 
 const UP = new Vector3(0, 1, 0);
 const SEEK_JUMP_M = 20;
+const MIN_POLAR_ANGLE = 0.15;
+const MAX_POLAR_ANGLE = 1.68;
 const TRACK_RATE = 7;
-/** Slower than the swell, so the camera does not bob with every wave. */
+/** Slower than the swell, so exterior cameras do not bob with every wave. */
 const HEAVE_RATE = 1;
 const HEADING_RATE = 1.6;
+const COCKPIT_TRACK_RATE = 14;
+const COCKPIT_HEAVE_RATE = 10;
+const COCKPIT_HEADING_RATE = 8;
 const PRESET_RATE = 3.2;
+const ROLL_RATE = 6;
+
+export const CAMERA_WAVE_CLEARANCE_M = 0.65;
+export const COCKPIT_WAVE_CLEARANCE_M = 0.45;
+export const COCKPIT_ROLL_FOLLOW_RATIO = 0.35;
+export const COCKPIT_MAX_ROLL_RAD = 18 * DEG_TO_RAD;
+
+/** Keeps every camera view strictly above the live wave surface plus clearance. */
+export function clampCameraAboveWave(
+  cameraY: number,
+  waveElevationM: number,
+  clearanceM: number,
+): number {
+  return Math.max(cameraY, waveElevationM + clearanceM);
+}
+
+/** Damped roll fraction for cockpit view, capped to prevent motion sickness. */
+export function computeCockpitRollRad(rollRad: number): number {
+  const scaled = rollRad * COCKPIT_ROLL_FOLLOW_RATIO;
+  return Math.max(-COCKPIT_MAX_ROLL_RAD, Math.min(COCKPIT_MAX_ROLL_RAD, scaled));
+}
 
 function createRigState() {
+  const waveTarget: WaveSlopeTarget = { elevationM: 0, slopeX: 0, slopeZ: 0 };
   return {
     preset: null as CameraPreset | null,
     transitioning: false,
     boat: new Vector3(),
     focus: new Vector3(),
     yaw: 0,
+    roll: 0,
+    lastClampLiftY: 0,
     offset: new Vector3(),
     scratch: new Vector3(),
+    viewDir: new Vector3(),
     current: new Spherical(),
     goal: new Spherical(),
+    waves: createWaveFieldSampler(),
+    waveTarget,
   };
 }
 
@@ -51,29 +90,42 @@ export function BoatCameraRig() {
     const controls = controlsRef.current;
     const rig = rigRef.current;
     if (!controls) return;
-    const { x, y, z, headingRad } = telemetryChannel.getLiveFrame();
-    const { cameraPreset } = useAppStore.getState();
+    const { timestampSec, x, y, z, headingRad, rollRad } = telemetryChannel.getLiveFrame();
+    const { cameraPreset, seaState } = useAppStore.getState();
     const view = PRESET_VIEWS[cameraPreset];
-    const { boat, focus, offset, scratch, current, goal } = rig;
+    const isCockpit = cameraPreset === "cockpit";
+    const { boat, focus, offset, scratch, viewDir, current, goal, waves, waveTarget } = rig;
 
     if (rig.preset === null) {
-      boat.set(x, 0, z);
+      boat.set(x, isCockpit ? y : 0, z);
       rig.yaw = -headingRad;
+      rig.roll = isCockpit ? computeCockpitRollRad(rollRad) : 0;
+      rig.lastClampLiftY = 0;
       focus.copy(view.focus);
       offset.copy(view.offset).applyAxisAngle(UP, rig.yaw);
     } else {
       offset.copy(camera.position).sub(controls.target);
+      if (rig.lastClampLiftY > 0) {
+        offset.y -= rig.lastClampLiftY;
+        // Restore user orbit inside polar limits so wave crests never ratchet the camera upward.
+        current.setFromVector3(offset);
+        current.phi = MathUtils.clamp(current.phi, MIN_POLAR_ANGLE, MAX_POLAR_ANGLE);
+        offset.setFromSpherical(current);
+      }
       if (cameraPreset !== rig.preset) rig.transitioning = true;
     }
     rig.preset = cameraPreset;
 
-    if (Math.hypot(x - boat.x, z - boat.z) > SEEK_JUMP_M) boat.set(x, y, z);
-    boat.x = MathUtils.damp(boat.x, x, TRACK_RATE, delta);
-    boat.y = MathUtils.damp(boat.y, y, HEAVE_RATE, delta);
-    boat.z = MathUtils.damp(boat.z, z, TRACK_RATE, delta);
+    const trackRate = isCockpit ? COCKPIT_TRACK_RATE : TRACK_RATE;
+    const heaveRate = isCockpit ? COCKPIT_HEAVE_RATE : HEAVE_RATE;
+    const headingRate = isCockpit ? COCKPIT_HEADING_RATE : HEADING_RATE;
 
-    const yawStep =
-      shortestAngleDelta(rig.yaw, -headingRad) * (1 - Math.exp(-HEADING_RATE * delta));
+    if (Math.hypot(x - boat.x, z - boat.z) > SEEK_JUMP_M) boat.set(x, y, z);
+    boat.x = MathUtils.damp(boat.x, x, trackRate, delta);
+    boat.y = MathUtils.damp(boat.y, y, heaveRate, delta);
+    boat.z = MathUtils.damp(boat.z, z, trackRate, delta);
+
+    const yawStep = shortestAngleDelta(rig.yaw, -headingRad) * (1 - Math.exp(-headingRate * delta));
     rig.yaw = normalizeAnglePi(rig.yaw + yawStep);
     offset.applyAxisAngle(UP, yawStep);
 
@@ -95,7 +147,28 @@ export function BoatCameraRig() {
 
     controls.target.copy(focus).applyAxisAngle(UP, rig.yaw).add(boat);
     camera.position.copy(controls.target).add(offset);
-    camera.up.copy(UP);
+
+    waves.sampleInto(waveTarget, camera.position.x, camera.position.z, timestampSec, seaState);
+    const clearanceM = isCockpit ? COCKPIT_WAVE_CLEARANCE_M : CAMERA_WAVE_CLEARANCE_M;
+    const unclampedY = camera.position.y;
+    camera.position.y = clampCameraAboveWave(unclampedY, waveTarget.elevationM, clearanceM);
+    rig.lastClampLiftY = camera.position.y - unclampedY;
+
+    const targetRoll = isCockpit ? computeCockpitRollRad(rollRad) : 0;
+    rig.roll = MathUtils.damp(rig.roll, targetRoll, ROLL_RATE, delta);
+    if (!isCockpit && Math.abs(rig.roll) < 1e-4) rig.roll = 0;
+
+    if (rig.roll === 0) {
+      camera.up.copy(UP);
+    } else {
+      viewDir.copy(controls.target).sub(camera.position);
+      if (viewDir.lengthSq() > 1e-8) {
+        viewDir.normalize();
+        camera.up.copy(UP).applyAxisAngle(viewDir, rig.roll);
+      } else {
+        camera.up.copy(UP);
+      }
+    }
     camera.lookAt(controls.target);
   });
 
@@ -104,10 +177,10 @@ export function BoatCameraRig() {
       ref={controlsRef}
       makeDefault
       enablePan={false}
-      minDistance={5}
+      minDistance={1.5}
       maxDistance={140}
-      minPolarAngle={0.15}
-      maxPolarAngle={1.52}
+      minPolarAngle={MIN_POLAR_ANGLE}
+      maxPolarAngle={MAX_POLAR_ANGLE}
       onStart={() => {
         rigRef.current.transitioning = false;
       }}

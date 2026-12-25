@@ -283,4 +283,141 @@ describe("world-frame sailboat loads", () => {
     expect(peakRoll).toBeGreaterThan(Math.PI / 12);
     expect(peakRoll).toBeLessThan((2 * Math.PI) / 9);
   });
+
+  it("surfs downhill on a following wave face and resists climbing a head-sea slope", () => {
+    const model = createSailboatPhysicsModel();
+    const sea = { waveHeightM: 2.0, wavePeriodSec: 6.0, waveDirRad: 0 };
+    // Boat faces north (-Z). Positive slopeZ means water rises toward stern (+Z) and drops toward bow (-Z) -> surfing downhill.
+    const downhillWave = {
+      sample: () => ({
+        elevationM: 0,
+        slopeX: 0,
+        slopeZ: 0.15,
+        normal: { x: 0, y: 1 / Math.hypot(1, 0.15), z: -0.15 / Math.hypot(1, 0.15) },
+        orbitalVelocity: { x: 0, y: 0, z: 0 },
+        crestFactor: 0,
+      }),
+    };
+    const uphillWave = {
+      sample: () => ({
+        elevationM: 0,
+        slopeX: 0,
+        slopeZ: -0.15,
+        normal: { x: 0, y: 1 / Math.hypot(1, 0.15), z: 0.15 / Math.hypot(1, 0.15) },
+        orbitalVelocity: { x: 0, y: 0, z: 0 },
+        crestFactor: 0,
+      }),
+    };
+    const surfLoad = model.computeForces(rest, calm, sea, controls, downhillWave);
+    const headLoad = model.computeForces(rest, calm, sea, controls, uphillWave);
+    // Forward is -Z, so surfing forward produces forceWorld.z < 0 and climbing produces forceWorld.z > 0.
+    expect(surfLoad.forceWorld.z).toBeLessThan(-1000);
+    expect(headLoad.forceWorld.z).toBeGreaterThan(1000);
+  });
+
+  it("couples vertical and horizontal orbital velocities into buoyancy, keel drag and head/following speed", () => {
+    const model = createSailboatPhysicsModel();
+    const sea = { waveHeightM: 2.0, wavePeriodSec: 6.0, waveDirRad: 0 };
+    const movingNorth: HullState = { ...rest, vz: -3 };
+    const flatLoad = model.computeForces(movingNorth, calm, flat, controls, waves);
+
+    // Rising water (orbitalVelocity.y > 0) increases upward buoyancy damping lift.
+    const risingWater = {
+      sample: () => ({
+        elevationM: 0,
+        slopeX: 0,
+        slopeZ: 0,
+        normal: { x: 0, y: 1, z: 0 },
+        orbitalVelocity: { x: 0, y: 0.6, z: 0 },
+        crestFactor: 0,
+      }),
+    };
+    const risingLoad = model.computeForces(movingNorth, calm, sea, controls, risingWater);
+    expect(risingLoad.forceWorld.y).toBeGreaterThan(flatLoad.forceWorld.y + 5000);
+
+    // Following horizontal current (vz < 0, same as boat) lowers drag; opposing current (vz > 0) increases drag.
+    const followingCurrent = {
+      sample: () => ({
+        elevationM: 0,
+        slopeX: 0,
+        slopeZ: 0,
+        normal: { x: 0, y: 1, z: 0 },
+        orbitalVelocity: { x: 0, y: 0, z: -0.8 },
+        crestFactor: 0,
+      }),
+    };
+    const opposingCurrent = {
+      sample: () => ({
+        elevationM: 0,
+        slopeX: 0,
+        slopeZ: 0,
+        normal: { x: 0, y: 1, z: 0 },
+        orbitalVelocity: { x: 0, y: 0, z: 0.8 },
+        crestFactor: 0,
+      }),
+    };
+    const followingLoad = model.computeForces(movingNorth, calm, sea, controls, followingCurrent);
+    const opposingLoad = model.computeForces(movingNorth, calm, sea, controls, opposingCurrent);
+    // Forward drag opposes -Z motion, so forceWorld.z > 0. Lower drag = smaller positive forceWorld.z.
+    expect(followingLoad.forceWorld.z).toBeLessThan(flatLoad.forceWorld.z);
+    expect(opposingLoad.forceWorld.z).toBeGreaterThan(flatLoad.forceWorld.z);
+
+    // Rudder authority also tracks relative flow velocity (higher in opposing current, lower in following current).
+    const helm = { ...controls, rudderAngleRad: 0.35 };
+    const flatRudder = model.computeForces(movingNorth, calm, flat, helm, waves);
+    const followingRudder = model.computeForces(movingNorth, calm, sea, helm, followingCurrent);
+    const opposingRudder = model.computeForces(movingNorth, calm, sea, helm, opposingCurrent);
+    expect(Math.abs(opposingRudder.torqueWorld.y)).toBeGreaterThan(
+      Math.abs(flatRudder.torqueWorld.y),
+    );
+    expect(Math.abs(followingRudder.torqueWorld.y)).toBeLessThan(
+      Math.abs(flatRudder.torqueWorld.y),
+    );
+
+    // Full 6DOF run: beam wind heading north (-Z) with following seas (from south, π) vs flat vs head seas (from north, 0).
+    const beamWind = { trueWindSpeedMps: 10, trueWindDirRad: Math.PI / 2 };
+    const flatRun = simulate(rest, 900, beamWind, flat);
+    const followingRun = simulate(rest, 900, beamWind, {
+      waveHeightM: 2.2,
+      wavePeriodSec: 6.0,
+      waveDirRad: Math.PI,
+    });
+    const headRun = simulate(rest, 900, beamWind, {
+      waveHeightM: 2.2,
+      wavePeriodSec: 6.0,
+      waveDirRad: 0,
+    });
+    // Following seas surf faster than flat water; head seas add resistance and slow the hull.
+    expect(-followingRun.state.z).toBeGreaterThan(-flatRun.state.z + 0.5);
+    expect(-flatRun.state.z).toBeGreaterThan(-headRun.state.z + 0.4);
+    expect(-followingRun.state.z).toBeGreaterThan(-headRun.state.z + 1);
+  });
+
+  it("keeps buoyancy and waterVelocity finite when the hull is completely airborne", () => {
+    const model = createSailboatPhysicsModel();
+    const airborne = model.computeForces(
+      { ...rest, y: 20 },
+      calm,
+      DEFAULT_SEA_STATE,
+      controls,
+      waves,
+    );
+    expect(airborne.forceWorld).toEqual({ x: 0, y: 0, z: 0 });
+    expect(airborne.torqueWorld).toEqual({ x: 0, y: 0, z: 0 });
+
+    const movingAirborne = model.computeForces(
+      { ...rest, y: 20, vx: 2, vz: -3 },
+      calm,
+      DEFAULT_SEA_STATE,
+      { ...controls, rudderAngleRad: 0.3 },
+      waves,
+    );
+    expect(movingAirborne.forceWorld.y).toBe(0);
+    expect(
+      [
+        ...Object.values(movingAirborne.forceWorld),
+        ...Object.values(movingAirborne.torqueWorld),
+      ].every(Number.isFinite),
+    ).toBe(true);
+  });
 });

@@ -11,7 +11,50 @@ import { FOCUS_RING } from "./components/controls";
 import { useBootstrapBuiltinTrack } from "./hooks/useBootstrapBuiltinTrack";
 import { setAppLocale } from "./i18n";
 
-const HEADER_BUTTON = `pointer-events-auto h-7 cursor-pointer rounded-lg border border-white/10 bg-slate-950/72 px-2.5 text-xs font-medium whitespace-nowrap text-slate-200 backdrop-blur-md transition-colors hover:text-white ${FOCUS_RING}`;
+const HEADER_BUTTON_BASE = `pointer-events-auto h-7 cursor-pointer rounded-lg border bg-slate-950/72 text-xs font-medium whitespace-nowrap backdrop-blur-md transition-colors hover:text-white ${FOCUS_RING}`;
+const HEADER_BUTTON = `${HEADER_BUTTON_BASE} border-white/10 px-2.5 text-slate-200`;
+
+function AudioToggle() {
+  const { t } = useTranslation();
+  const audioEnabled = useAppStore((state) => state.audioEnabled);
+  const setAudioEnabled = useAppStore((state) => state.setAudioEnabled);
+  const label = t(audioEnabled ? "header.muteAudio" : "header.enableAudio");
+  return (
+    <button
+      type="button"
+      data-testid="btn-toggle-audio"
+      aria-pressed={audioEnabled}
+      aria-label={label}
+      title={label}
+      onClick={() => setAudioEnabled(!audioEnabled)}
+      className={`${HEADER_BUTTON_BASE} inline-flex items-center justify-center px-2 ${
+        audioEnabled ? "border-cyan-300/40 text-cyan-200" : "border-white/10 text-slate-400"
+      }`}
+    >
+      <svg
+        viewBox="0 0 16 16"
+        className="size-3.5 fill-none stroke-current"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M2.5 6h2.75L8.5 3.25v9.5L5.25 10H2.5z" />
+        {audioEnabled ? (
+          <>
+            <path d="M10.75 5.75a3.2 3.2 0 0 1 0 4.5" />
+            <path d="M12.75 3.75a6 6 0 0 1 0 8.5" />
+          </>
+        ) : (
+          <>
+            <path d="M11 6l3 4" />
+            <path d="M14 6l-3 4" />
+          </>
+        )}
+      </svg>
+    </button>
+  );
+}
 
 function LocaleToggle() {
   const { t, i18n } = useTranslation();
@@ -55,6 +98,7 @@ export function HudRoot() {
           >
             {t("header.import")}
           </button>
+          <AudioToggle />
           <LocaleToggle />
         </div>
       </header>

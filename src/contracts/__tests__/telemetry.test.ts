@@ -2,25 +2,45 @@ import { describe, expect, it } from "vitest";
 import {
   BOAT_NODE_NAMES,
   BOAT_RIG_DIMENSIONS,
+  DEFAULT_AUTOPILOT_STATE,
   DEFAULT_SEA_STATE,
+  DEFAULT_WIND_PARAMS,
   DEG_TO_RAD,
   KNOTS_TO_MPS,
   MAX_RUDDER_RAD,
   MPS_TO_KNOTS,
   RAD_TO_DEG,
+  SEA_STATE_PRESETS,
   TELEMETRY_FIELD_KEYS,
   copyTelemetryFrame,
   createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   isFiniteTelemetryFrame,
+  type CameraPreset,
+  type SeaStatePresetId,
 } from "../index";
 
 describe("sloop geometry and sea state", () => {
   it("shares the rig anchors and named mesh slots", () => {
     expect(DEFAULT_SEA_STATE).toEqual({
-      waveHeightM: 0.65,
-      wavePeriodSec: 6.5,
+      waveHeightM: 1.25,
+      wavePeriodSec: 5.8,
       waveDirRad: Math.PI / 4,
+    });
+    expect(DEFAULT_WIND_PARAMS).toEqual({
+      trueWindSpeedMps: 6,
+      trueWindDirRad: Math.PI / 4,
+    });
+    expect(DEFAULT_AUTOPILOT_STATE).toEqual({ mode: "off", targetRad: 0 });
+    const presets: readonly CameraPreset[] = ["chase", "stern", "cockpit", "overview"];
+    expect(presets).toHaveLength(4);
+    const presetIds: readonly SeaStatePresetId[] = ["calm", "moderate", "fresh", "storm"];
+    expect(Object.keys(SEA_STATE_PRESETS)).toEqual(presetIds);
+    expect(SEA_STATE_PRESETS).toEqual({
+      calm: { id: "calm", trueWindSpeedMps: 3.5, waveHeightM: 0.45, wavePeriodSec: 4.5 },
+      moderate: { id: "moderate", trueWindSpeedMps: 7.5, waveHeightM: 1.35, wavePeriodSec: 5.8 },
+      fresh: { id: "fresh", trueWindSpeedMps: 12.5, waveHeightM: 2.3, wavePeriodSec: 6.8 },
+      storm: { id: "storm", trueWindSpeedMps: 18.5, waveHeightM: 3.3, wavePeriodSec: 7.6 },
     });
     expect(BOAT_RIG_DIMENSIONS).toMatchObject({
       loaM: 11,

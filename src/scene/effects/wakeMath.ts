@@ -2,19 +2,27 @@ import { normalizeAnglePi } from "@/domain";
 import type { CanonicalTelemetryFrame, Vec3 } from "@/contracts";
 
 const SPRAY_MIN_SOG_MPS = 0.1;
-export const MAX_SPRAY_RATE_HZ = 180;
+export const MAX_SPRAY_RATE_HZ = 260;
 
-/** Droplets per second thrown off the bow. Speed drives it; seas and a plunging bow add to it. */
+/**
+ * Droplets per second thrown off the bow. Speed drives it; seas, bow plunge, and slamming into
+ * oncoming wave crests surge emission dramatically without exceeding MAX_SPRAY_RATE_HZ.
+ */
 export function computeSprayEmissionRate(
   sogMps: number,
   waveHeightM: number,
   pitchRad: number,
+  bowSlamMps = 0,
 ): number {
   if (sogMps <= SPRAY_MIN_SOG_MPS) return 0;
   const drive = 1 - Math.exp(-(((sogMps - SPRAY_MIN_SOG_MPS) / 3) ** 2));
-  const sea = 1 - Math.exp(-Math.abs(waveHeightM) / 0.4);
-  const plunge = 1 - Math.exp(-Math.max(0, -pitchRad) / 0.06);
-  return MAX_SPRAY_RATE_HZ * drive * (0.4 + 0.3 * sea + 0.3 * plunge);
+  const sea = 1 - Math.exp(-Math.abs(waveHeightM) / 0.8);
+  const plunge = 1 - Math.exp(-Math.max(0, -pitchRad) / 0.07);
+  const slam = 1 - Math.exp(-Math.max(0, bowSlamMps) / 1.1);
+  const baseFactor = 0.25 + 0.25 * sea + 0.5 * plunge;
+  const effectiveDrive = 1 - (1 - drive) * (1 - 0.55 * slam);
+  const intensity = 1 - (1 - baseFactor) * (1 - slam);
+  return MAX_SPRAY_RATE_HZ * effectiveDrive * intensity;
 }
 
 export interface WindArrowTransforms {

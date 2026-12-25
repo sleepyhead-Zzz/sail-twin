@@ -1,4 +1,4 @@
-import type { ControlInputs, Vec3, WindParams } from "@/contracts";
+import type { CanonicalTelemetryFrame, ControlInputs, Vec3, WindParams } from "@/contracts";
 import { headingToForwardXZ, headingToStarboardXZ } from "./coordinates";
 
 export interface ApparentWindResult {
@@ -12,6 +12,16 @@ export interface WindModel {
   computeAutoSailTrim(
     apparentWindAngleRad: number,
   ): Pick<ControlInputs, "mainSailAngleRad" | "jibSailAngleRad">;
+}
+
+/**
+ * Velocity made good along the true wind axis (m/s).
+ * Positive = upwind progress toward the incoming wind bearing; negative = downwind.
+ */
+export function computeVmgMps(
+  frame: Pick<CanonicalTelemetryFrame, "vx" | "vz" | "trueWindDirRad">,
+): number {
+  return frame.vx * Math.sin(frame.trueWindDirRad) - frame.vz * Math.cos(frame.trueWindDirRad);
 }
 
 export function createWindModel(): WindModel {

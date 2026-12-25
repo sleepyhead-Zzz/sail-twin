@@ -43,6 +43,8 @@ export class HullLoads {
   readonly stern: Vec3;
   readonly velocity: Vec3;
   readonly omega: Vec3;
+  /** Depth-attenuated world-frame horizontal water orbital velocity accumulated by buoyancy. */
+  readonly waterVelocity = { x: 0, y: 0, z: 0 };
   readonly forceWorld = { x: 0, y: 0, z: 0 };
   readonly torqueWorld = { x: 0, y: 0, z: 0 };
 

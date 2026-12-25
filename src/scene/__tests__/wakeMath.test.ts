@@ -9,27 +9,30 @@ import {
 } from "../effects/wakeMath";
 
 describe("computeSprayEmissionRate", () => {
-  it("is exactly zero at rest, whatever the sea does", () => {
+  it("is exactly zero at rest, whatever the sea or bow slam does", () => {
     for (const sogMps of [0, 0.05, 0.1]) {
       expect(computeSprayEmissionRate(sogMps, 3, -0.5)).toBe(0);
+      expect(computeSprayEmissionRate(sogMps, 3, -0.5, 5)).toBe(0);
     }
   });
 
   it("rises with speed and never passes the pool's limit", () => {
-    for (const [waveHeightM, pitchRad] of [
-      [0, 0],
-      [0.6, -0.05],
-      [-2, 0.1],
+    for (const [waveHeightM, pitchRad, bowSlamMps] of [
+      [0, 0, 0],
+      [0.6, -0.05, 0],
+      [-2, 0.1, 0],
+      [1.2, -0.04, 2.5],
     ] as const) {
       let previous = 0;
       for (let sogMps = 0.2; sogMps <= 12; sogMps += 0.2) {
-        const rate = computeSprayEmissionRate(sogMps, waveHeightM, pitchRad);
+        const rate = computeSprayEmissionRate(sogMps, waveHeightM, pitchRad, bowSlamMps);
         expect(rate).toBeGreaterThan(previous);
         expect(rate).toBeLessThanOrEqual(MAX_SPRAY_RATE_HZ);
         previous = rate;
       }
     }
     expect(computeSprayEmissionRate(1e6, 1e6, -1)).toBeCloseTo(MAX_SPRAY_RATE_HZ, 3);
+    expect(computeSprayEmissionRate(1e6, 1e6, -1, 10)).toBeCloseTo(MAX_SPRAY_RATE_HZ, 3);
   });
 
   it("adds spray in a seaway and when the bow plunges, not when it lifts", () => {
@@ -37,6 +40,21 @@ describe("computeSprayEmissionRate", () => {
     expect(computeSprayEmissionRate(3, 0.6, 0)).toBeGreaterThan(calm);
     expect(computeSprayEmissionRate(3, 0, -0.1)).toBeGreaterThan(calm);
     expect(computeSprayEmissionRate(3, 0, 0.1)).toBe(calm);
+  });
+
+  it("surges dramatically on positive bow slam while ignoring negative slam", () => {
+    const baseline = computeSprayEmissionRate(3.5, 0.5, -0.02, 0);
+    expect(computeSprayEmissionRate(3.5, 0.5, -0.02, -2)).toBe(baseline);
+
+    let previous = baseline;
+    for (const bowSlamMps of [0.4, 1.0, 2.0, 4.0]) {
+      const rate = computeSprayEmissionRate(3.5, 0.5, -0.02, bowSlamMps);
+      expect(rate).toBeGreaterThan(previous);
+      expect(rate).toBeLessThanOrEqual(MAX_SPRAY_RATE_HZ);
+      previous = rate;
+    }
+    const heavySlam = computeSprayEmissionRate(3.5, 0.5, -0.02, 2.5);
+    expect(heavySlam).toBeGreaterThan(baseline * 1.9);
   });
 });
 
@@ -81,7 +99,7 @@ describe("computeWindArrowTransforms", () => {
 
   it("scales each arrow with its own wind speed and vanishes in a calm", () => {
     let previous = 0;
-    for (let speedMps = 0; speedMps <= 30; speedMps += 1) {
+    for (const speedMps of Array.from({ length: 31 }, (_, i) => i)) {
       const frame = createNeutralTelemetryFrame({
         trueWindSpeedMps: speedMps,
         apparentWindSpeedMps: 2 * speedMps,

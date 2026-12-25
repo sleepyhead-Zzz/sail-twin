@@ -2,12 +2,12 @@ import { BOAT_RIG_DIMENSIONS, MAX_RUDDER_RAD } from "@/contracts";
 import type { HullLoads } from "./hydrodynamics";
 
 export function addRudder(loads: HullLoads, angle: number) {
-  const { velocity, omega: w, sinH, cosH } = loads;
+  const { velocity, waterVelocity: vw, omega: w, sinH, cosH } = loads;
   const { rudderAxisZ, rudderDepthM } = BOAT_RIG_DIMENSIONS;
   const r = loads.arm(0, -rudderDepthM / 2, rudderAxisZ);
   // Include the stern's motion through the water during a turn.
-  const vx = velocity.x + w.y * r.z - w.z * r.y;
-  const vz = velocity.z + w.x * r.y - w.y * r.x;
+  const vx = velocity.x - vw.x + w.y * r.z - w.z * r.y;
+  const vz = velocity.z - vw.z + w.x * r.y - w.y * r.x;
   const forward = vx * sinH - vz * cosH;
   const side = vx * cosH + vz * sinH;
   const delta = Math.max(-MAX_RUDDER_RAD, Math.min(MAX_RUDDER_RAD, angle));
