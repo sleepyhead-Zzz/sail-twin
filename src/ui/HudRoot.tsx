@@ -2,6 +2,7 @@ import { lazy } from "react";
 import { useTranslation } from "react-i18next";
 import type { ViewMode } from "@/contracts";
 import { useAppStore } from "@/store";
+import { BrandMark } from "./components/BrandMark";
 import { CollisionNotice } from "./components/CollisionNotice";
 import { LiveBar } from "./components/LiveBar";
 import { LiveStoryBanner } from "./components/LiveStoryBanner";
@@ -22,6 +23,7 @@ import {
   SceneLoadingPill,
   TrainingBottomBar,
 } from "./hud/StatusPills";
+import { useBootCover } from "./hooks/useBootCover";
 import { launchDemoPack, useHudController, type DemoPackId } from "./hud/useHudController";
 import { Z_LAYER } from "./layers";
 
@@ -73,6 +75,7 @@ const VIEW_MODES: readonly ViewMode[] = ["showcase", "pro"];
 export function HudRoot() {
   const { t } = useTranslation();
   const ctrl = useHudController();
+  useBootCover();
   const store = useAppStore.getState();
 
   const mode = useAppStore((s) => s.mode);
@@ -122,7 +125,8 @@ export function HudRoot() {
           className={`glass-surface-1 pointer-events-auto relative ${Z_LAYER.HEADER} flex h-12 shrink-0 flex-nowrap items-center justify-between gap-1.5 rounded-xl px-2 xl:gap-2 xl:px-2.5`}
         >
           <div className="flex shrink-0 items-center gap-1.5 xl:gap-2.5">
-            <span className="text-xs font-bold tracking-wider whitespace-nowrap text-slate-50 xl:text-sm">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider whitespace-nowrap text-slate-50 xl:text-sm">
+              <BrandMark className="size-5" />
               VELA-SIM
             </span>
             <ModeSwitchBar />

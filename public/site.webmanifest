@@ -1,0 +1,14 @@
+{
+  "name": "Vela-Sim — 3D Sailing Digital Twin",
+  "short_name": "Vela-Sim",
+  "description": "Browser-native 3D sailing digital twin: physics simulation, telemetry replay, training and live streams.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#06131f",
+  "theme_color": "#06131f",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

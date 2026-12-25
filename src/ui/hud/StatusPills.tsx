@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { normalizeLocale } from "@/contracts";
 import { computePointPolarMetrics, getVesselProfile } from "@/domain";
 import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
+import { BrandMark } from "../components/BrandMark";
 import { BottomDockShell } from "../components/BottomDockShell";
 import { FOCUS_RING } from "../components/controls";
 import { formatPolarEfficiency } from "../components/telemetry/TelemetryHud";
@@ -143,7 +144,8 @@ export function PresentationOverlay() {
       className={`safe-hud-inset pointer-events-none fixed inset-0 ${Z_LAYER.STAGE} flex flex-col justify-between sm:p-5`}
     >
       <div className="flex items-start justify-between">
-        <span className="text-sm font-semibold tracking-widest text-slate-100/80 text-shadow-md">
+        <span className="inline-flex items-center gap-2 text-sm font-semibold tracking-widest text-slate-100/80 text-shadow-md">
+          <BrandMark className="size-6" />
           VELA-SIM
         </span>
         <button

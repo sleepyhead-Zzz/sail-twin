@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import type { AppMode, ViewMode } from "@/contracts";
 import { useAppStore } from "@/store";
 import { liveStatusDotClass } from "../components/LiveBar";
+import { BrandMark } from "../components/BrandMark";
 import { DatasetSourceBadge, ModeSwitchBar } from "../components/ModeSwitchBar";
 import { FOCUS_RING, SegmentedControl } from "../components/controls";
 import type { ViewportTier } from "../hooks/useViewportTier";
@@ -209,7 +210,8 @@ export function CompactResponsiveHeader({
       className={`glass-surface-1 pointer-events-auto relative ${Z_LAYER.HEADER} flex h-11 shrink-0 flex-nowrap items-center justify-between gap-1.5 rounded-xl px-2.5 sm:h-12`}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <span className="shrink-0 text-xs font-bold tracking-wider whitespace-nowrap text-slate-50">
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-bold tracking-wider whitespace-nowrap text-slate-50">
+          <BrandMark className="size-4.5" />
           VELA-SIM
         </span>
         {tier === "mobile" ? (

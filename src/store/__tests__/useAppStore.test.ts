@@ -364,18 +364,18 @@ describe("useAppStore", () => {
     expect(getState().activeDatasetMeta?.name).toBe("Renamed Builtin");
 
     // Workbench panel toggles.
-    expect(getState().tacticalChartOpen).toBe(true);
+    expect(getState().tacticalChartOpen).toBe(false);
     expect(getState().tacticalChartExpanded).toBe(false);
     expect(getState().analyticsDrawerOpen).toBe(false);
     expect(getState().voyageLibraryOpen).toBe(false);
     expect(getState().chartTileOverlayEnabled).toBe(false);
-    getState().setTacticalChartOpen(false);
+    getState().setTacticalChartOpen(true);
     getState().setTacticalChartExpanded(true);
     getState().setAnalyticsDrawerOpen(true);
     getState().setVoyageLibraryOpen(true);
     getState().setChartTileOverlayEnabled(true);
     expect(getState()).toMatchObject({
-      tacticalChartOpen: false,
+      tacticalChartOpen: true,
       tacticalChartExpanded: true,
       analyticsDrawerOpen: true,
       voyageLibraryOpen: true,
@@ -603,12 +603,14 @@ describe("useAppStore", () => {
     getState().toggleViewMode();
     expect(getState().viewMode).toBe("pro");
     expect(getState().layers).toMatchObject({ airflow: true, bowArc: true });
+    expect(getState().tacticalChartOpen).toBe(true);
     // Re-selecting the current view keeps what the user has switched by hand.
     getState().setLayers({ bowArc: false });
     getState().setViewMode("pro");
     expect(getState().layers.bowArc).toBe(false);
     getState().setViewMode("showcase");
     expect(getState().viewMode).toBe("showcase");
+    expect(getState().tacticalChartOpen).toBe(false);
     expect(getState().layers).toMatchObject({ airflow: false, bowArc: false });
 
     getState().startShowcaseTour();

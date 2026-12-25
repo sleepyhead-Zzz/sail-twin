@@ -109,7 +109,7 @@ export const DEFAULT_APP_STATE = {
   liveStatus: "disconnected" as LiveStreamStatus,
   liveConfig: DEFAULT_LIVE_CONNECTION_CONFIG,
   liveStats: DEFAULT_LIVE_STREAM_STATS,
-  tacticalChartOpen: true,
+  tacticalChartOpen: false,
   tacticalChartExpanded: false,
   analyticsDrawerOpen: false,
   voyageLibraryOpen: false,

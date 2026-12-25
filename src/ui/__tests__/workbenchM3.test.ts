@@ -322,6 +322,7 @@ describe("Ghost Boat, Multi-Vessel Comparison UI, Viewport layers, and M3 Demo P
       isGhost: true,
     });
     useAppStore.getState().setGhostDatasetId(rival.meta.id);
+    useAppStore.getState().setTacticalChartOpen(true);
     useAppStore.getState().setAnalyticsDrawerOpen(true);
     useAppStore.getState().setVoyageLibraryOpen(true);
 

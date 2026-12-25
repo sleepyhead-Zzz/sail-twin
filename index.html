@@ -19,6 +19,11 @@
     <meta property="og:image" content="https://sail.sleepyhead.top/og-preview.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="A racing yacht sailing into a golden sunset in Vela-Sim"
+    />
+    <meta property="og:site_name" content="Vela-Sim" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Vela-Sim — 3D Sailing Digital Twin" />
     <meta
@@ -26,11 +31,108 @@
       content="Browser-native 3D sailing digital twin with dual-mode Rapier physics simulation and multi-source telemetry replay."
     />
     <meta name="twitter:image" content="https://sail.sleepyhead.top/og-preview.jpg" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta
+      name="twitter:image:alt"
+      content="A racing yacht sailing into a golden sunset in Vela-Sim"
+    />
+    <meta name="theme-color" content="#06131f" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" sizes="any" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
     <title>Vela-Sim — 帆船数字孪生</title>
+    <style>
+      /* Shown before any script has loaded; useBootCover lifts it off the first finished picture. */
+      #boot-cover {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 18px;
+        background: linear-gradient(#0a1c2b, #14344a 46%, #c9895a 49.6%, #123349 50.4%, #06131f);
+        color: #f1f5f9;
+        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        transition: opacity 0.7s ease;
+      }
+      #boot-cover[data-lifted] {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #boot-cover svg {
+        width: 104px;
+        animation: boot-heel 4.2s ease-in-out infinite alternate;
+        transform-origin: 50% 90%;
+      }
+      #boot-cover strong {
+        font-size: 20px;
+        letter-spacing: 0.42em;
+        text-indent: 0.42em;
+      }
+      #boot-cover small {
+        margin-top: -10px;
+        color: #a9bccb;
+        font-size: 11px;
+        letter-spacing: 0.24em;
+        text-indent: 0.24em;
+      }
+      #boot-cover i {
+        width: 148px;
+        height: 2px;
+        overflow: hidden;
+        border-radius: 1px;
+        background: rgb(255 255 255 / 0.14);
+      }
+      #boot-cover i::after {
+        content: "";
+        display: block;
+        width: 40%;
+        height: 100%;
+        background: linear-gradient(90deg, transparent, #67d3f5);
+        animation: boot-run 1.5s ease-in-out infinite;
+      }
+      @keyframes boot-heel {
+        from {
+          transform: rotate(-3deg);
+        }
+        to {
+          transform: rotate(4deg);
+        }
+      }
+      @keyframes boot-run {
+        from {
+          transform: translateX(-100%);
+        }
+        to {
+          transform: translateX(250%);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot-cover * {
+          animation: none !important;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <div id="boot-cover" aria-hidden="true">
+      <svg viewBox="8 6 48 50">
+        <path d="M31 8C42 17 49.5 29 52 44H31Z" fill="#f8fafc" />
+        <path d="M27 16C20.5 24.5 15.5 33.5 13 44H27Z" fill="#fbbf77" />
+        <path
+          d="M10 51.5C17 47 23.5 47 31 50.5S45.5 54 54 48.5"
+          fill="none"
+          stroke="#67d3f5"
+          stroke-width="3.6"
+          stroke-linecap="round"
+        />
+      </svg>
+      <strong>VELA-SIM</strong>
+      <small>SAILING DIGITAL TWIN</small>
+      <i></i>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

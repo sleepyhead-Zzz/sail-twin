@@ -222,7 +222,7 @@ describe("Responsive Header, Mobile Telemetry Pill, Chart Initial Collapse & Sid
     expect(screen.getByTestId("btn-showcase-tour")).toBeTruthy();
     expect(screen.getByTestId("btn-mobile-menu")).toBeTruthy();
     expect(screen.queryByTestId("btn-header-more")).toBeNull();
-    // Tablet keeps full TelemetryHud and default tacticalChartOpen=true (lazy-loaded)
+    // Tablet keeps full TelemetryHud and an opened TacticalChart2D (lazy-loaded)
     expect(screen.getByTestId("hud-panel")).toBeTruthy();
     expect(await screen.findByTestId("tactical-chart-panel")).toBeTruthy();
 
@@ -257,7 +257,7 @@ describe("Responsive Header, Mobile Telemetry Pill, Chart Initial Collapse & Sid
     expect(pill.textContent).toContain("TWS");
     expect(screen.queryByTestId("hud-panel")).toBeNull();
 
-    // TacticalChart2D defaults collapsed on mobile WITHOUT mutating desktop store default tacticalChartOpen=true
+    // TacticalChart2D defaults collapsed on mobile WITHOUT mutating the open state in the store
     expect(screen.queryByTestId("tactical-chart-panel")).toBeNull();
     expect(useAppStore.getState().tacticalChartOpen).toBe(true);
 

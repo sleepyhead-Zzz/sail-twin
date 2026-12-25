@@ -143,6 +143,7 @@ describe("TacticalChart2D projection, click-to-seek, tiles, and rendering", () =
     };
     useAppStore.getState().setActiveDataset(localOnly);
     useAppStore.getState().setChartTileOverlayEnabled(true);
+    useAppStore.getState().setTacticalChartOpen(true);
     useAppStore.getState().setTacticalChartExpanded(true);
 
     const html = renderHtml(createElement(TacticalChart2D));

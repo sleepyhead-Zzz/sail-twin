@@ -35,9 +35,11 @@ function buildMobilePanelPatch(panel: MobilePanelId | null) {
   };
 }
 
-/** Entering a view brings its own overlay set. Re-selecting the current view keeps manual toggles. */
+/** Entering a view brings its own overlays and chart. Re-selecting it keeps manual toggles. */
 function buildViewModePatch(current: { readonly viewMode: ViewMode }, viewMode: ViewMode) {
-  return current.viewMode === viewMode ? {} : { viewMode, layers: VIEW_MODE_LAYERS[viewMode] };
+  return current.viewMode === viewMode
+    ? {}
+    : { viewMode, layers: VIEW_MODE_LAYERS[viewMode], tacticalChartOpen: viewMode === "pro" };
 }
 
 export const createUiSlice: AppSliceCreator<UiActions> = (set) => ({
