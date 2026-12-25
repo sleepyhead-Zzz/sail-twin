@@ -9,13 +9,17 @@ import {
   type DatasetSourceKind,
   type PhysicsEngineStatus,
 } from "@/contracts";
-import { createWaveFieldSampler } from "@/domain";
+import { createWaveFieldSampler, resolveCourseMarkPhysicsGeometry } from "@/domain";
 import { telemetryChannel, useAppStore } from "@/store";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { resolveEffectiveSeaState } from "../ocean/waveUniforms";
-import { leanOnWater } from "./wakeMath";
-
-const MODEL_URL = "/models/buoy.glb";
+import {
+  applyMarkWaveTilt,
+  resolveMarkModelUrl,
+  resolveMarkThreeYawRad,
+  resolveMarkWaveTiltFollow,
+  type MarkModelUrl,
+} from "./markAssets";
 
 export interface VisualCourseMarksQuery {
   readonly mode: AppMode;
@@ -54,17 +58,49 @@ export function shouldShowVisualCourseMarks({
   );
 }
 
+function RoleMarkGlb({ url }: { readonly url: MarkModelUrl }) {
+  const { scene } = useGLTF(url, false, false);
+  const cloned = useMemo(() => scene.clone(), [scene]);
+  return <primitive object={cloned} />;
+}
+
+function ProceduralCourseMarkFallback({ mark }: { readonly mark: CourseMarkSpec }) {
+  const geometry = useMemo(() => resolveCourseMarkPhysicsGeometry(mark), [mark]);
+  if (geometry.kind === "boat-hull") {
+    const { x, y, z } = geometry.halfExtents;
+    return (
+      <group>
+        <mesh position={[0, geometry.centerY, 0]} castShadow>
+          <boxGeometry args={[x * 2, y * 1.4, z * 2]} />
+          <meshStandardMaterial color="#eef2f6" roughness={0.25} metalness={0.05} />
+        </mesh>
+        <mesh position={[0, y * 1.65, -z * 0.05]} castShadow>
+          <boxGeometry args={[x * 1.25, y * 1.15, z * 0.65]} />
+          <meshStandardMaterial color={mark.color ?? "#f97316"} roughness={0.35} metalness={0.05} />
+        </mesh>
+      </group>
+    );
+  }
+  return (
+    <mesh position={[0, geometry.centerY, 0]} castShadow>
+      <cylinderGeometry
+        args={[geometry.radius * 0.72, geometry.radius, geometry.halfHeight * 2, 16]}
+      />
+      <meshStandardMaterial color={mark.color ?? "#f97316"} roughness={0.45} metalness={0.1} />
+    </mesh>
+  );
+}
+
 function FloatingMarks({ marksSpec }: { readonly marksSpec: readonly CourseMarkSpec[] }) {
-  const { scene } = useGLTF(MODEL_URL, false, false);
-  const marks = useMemo(
+  const markConfigs = useMemo(
     () =>
       marksSpec.map((mark) => ({
-        id: mark.id,
-        x: mark.anchorX,
-        z: mark.anchorZ,
-        model: scene.clone(),
+        mark,
+        url: resolveMarkModelUrl(mark.role),
+        tiltFollow: resolveMarkWaveTiltFollow(mark.role),
+        yawRad: resolveMarkThreeYawRad(mark),
       })),
-    [marksSpec, scene],
+    [marksSpec],
   );
   const groupRef = useRef<Group>(null);
   const waves = useMemo(() => createWaveFieldSampler(), []);
@@ -77,18 +113,28 @@ function FloatingMarks({ marksSpec }: { readonly marksSpec: readonly CourseMarkS
     const { timestampSec } = telemetryChannel.getLiveFrame();
     const { mode, seaState, activeDataset } = useAppStore.getState();
     const effectiveSea = resolveEffectiveSeaState(mode, seaState, activeDataset);
-    for (let i = 0; i < group.children.length; i++) {
-      const mark = group.children[i]!;
-      waves.sampleInto(water, mark.position.x, mark.position.z, timestampSec, effectiveSea);
-      mark.position.y = water.elevationM;
-      leanOnWater(mark.rotation, water);
+    const count = Math.min(group.children.length, markConfigs.length);
+    for (let i = 0; i < count; i++) {
+      const node = group.children[i]!;
+      const { tiltFollow } = markConfigs[i]!;
+      waves.sampleInto(water, node.position.x, node.position.z, timestampSec, effectiveSea);
+      node.position.y = water.elevationM;
+      applyMarkWaveTilt(node.rotation, water, tiltFollow);
     }
   });
 
   return (
     <group ref={groupRef}>
-      {marks.map(({ id, x, z, model }) => (
-        <primitive key={id} object={model} position={[x, 0, z]} />
+      {markConfigs.map(({ mark, url, yawRad }) => (
+        <group key={mark.id} position={[mark.anchorX, 0, mark.anchorZ]}>
+          <group rotation={[0, yawRad, 0]}>
+            <ErrorBoundary fallback={<ProceduralCourseMarkFallback mark={mark} />}>
+              <Suspense fallback={<ProceduralCourseMarkFallback mark={mark} />}>
+                <RoleMarkGlb url={url} />
+              </Suspense>
+            </ErrorBoundary>
+          </group>
+        </group>
       ))}
     </group>
   );
@@ -116,11 +162,5 @@ export function CourseMarks() {
   });
   if (!visible) return null;
 
-  return (
-    <ErrorBoundary fallback={null}>
-      <Suspense fallback={null}>
-        <FloatingMarks marksSpec={marksSpec} />
-      </Suspense>
-    </ErrorBoundary>
-  );
+  return <FloatingMarks marksSpec={marksSpec} />;
 }

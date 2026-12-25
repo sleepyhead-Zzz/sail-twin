@@ -66,7 +66,24 @@ export interface CourseMarkSpec {
   readonly rounding?: RoundingDirection;
   /** Optional display accent color hex string. */
   readonly color?: string;
+  /** Optional 3D hull half-extents (m) for non-cylindrical marks such as a committee boat. */
+  readonly colliderHalfExtents?: Vec3;
+  /** Optional moored heading in radians (compass clockwise from north -Z). */
+  readonly headingRad?: number;
 }
+
+export type CourseMarkPhysicsGeometry =
+  | {
+      readonly kind: "boat-hull";
+      readonly halfExtents: Vec3;
+      readonly centerY: number;
+    }
+  | {
+      readonly kind: "buoy";
+      readonly halfHeight: number;
+      readonly radius: number;
+      readonly centerY: number;
+    };
 
 export type HarborObstacleKind = "breakwater" | "dock" | "channel-post" | "pier" | "jetty";
 

@@ -12,6 +12,9 @@ import {
 } from "@/contracts";
 import {
   BUILTIN_COURSE_PRESET_IDS,
+  COMMITTEE_BOAT_COLLIDER_CENTER_Y,
+  COMMITTEE_BOAT_HALF_EXTENTS,
+  COMMITTEE_BOAT_MASS_KG,
   COURSE_PRESETS,
   computeHullColliderGeometry,
   createMarkRoundingTracker,
@@ -23,6 +26,7 @@ import {
   getObstacleCollisionPaddingM,
   isOutOfCourseBounds,
   resolveCourseById,
+  resolveCourseMarkPhysicsGeometry,
   resolveCourseResetPose,
   resolveDatasetCourseId,
   resolveSafeVesselPose,
@@ -509,5 +513,85 @@ describe("course lookup and safe vessel placement", () => {
     const pose = resolveCourseResetPose(originBlocked, racer)!;
     expect(doesHullOverlapAnyObstacle(pose, racer, originBlocked.obstacles)).toBeNull();
     expect(Math.hypot(pose.x, pose.z)).toBeGreaterThan(5);
+  });
+});
+
+describe("committee boat mooring specs and resolveCourseMarkPhysicsGeometry", () => {
+  it("configures heavy moored committee boats on windward-leeward and triangle-regatta start lines", () => {
+    for (const presetId of ["windward-leeward", "triangle-regatta"] as const) {
+      const course = getCoursePreset(presetId);
+      const committee = course.marks.find((m) => m.role === "start-committee");
+      expect(committee, `${presetId} should include a start-committee mark`).toBeDefined();
+      expect(committee!.massKg).toBe(COMMITTEE_BOAT_MASS_KG);
+      expect(committee!.massKg).toBeGreaterThanOrEqual(3000);
+      expect(committee!.tetherStiffnessNpm).toBeGreaterThanOrEqual(5000);
+      expect(committee!.tetherDampingNspm).toBeGreaterThanOrEqual(3000);
+      expect(committee!.tetherLengthM).toBeLessThanOrEqual(3);
+
+      const geom = resolveCourseMarkPhysicsGeometry(committee!);
+      expect(geom).toEqual({
+        kind: "boat-hull",
+        halfExtents: COMMITTEE_BOAT_HALF_EXTENTS,
+        centerY: COMMITTEE_BOAT_COLLIDER_CENTER_Y,
+      });
+    }
+  });
+
+  it("returns boat-hull cuboid geometry for start-committee marks even without explicit halfExtents", () => {
+    const bareCommittee: CourseMarkSpec = {
+      id: "custom-rc",
+      label: "Custom RC",
+      role: "start-committee",
+      anchorX: 10,
+      anchorZ: 20,
+      collisionRadiusM: 0.75,
+      heightM: 1.9,
+      massKg: 140,
+      tetherStiffnessNpm: 450,
+      tetherDampingNspm: 180,
+      tetherLengthM: 4.5,
+      roundingSide: "gate",
+    };
+    expect(resolveCourseMarkPhysicsGeometry(bareCommittee)).toEqual({
+      kind: "boat-hull",
+      halfExtents: { x: 1.45, y: 0.9, z: 4.5 },
+      centerY: COMMITTEE_BOAT_COLLIDER_CENTER_Y,
+    });
+
+    const customHalfExtents = { x: 1.6, y: 1.0, z: 5.0 };
+    expect(
+      resolveCourseMarkPhysicsGeometry({
+        ...bareCommittee,
+        role: "custom",
+        colliderHalfExtents: customHalfExtents,
+      }),
+    ).toEqual({
+      kind: "boat-hull",
+      halfExtents: customHalfExtents,
+      centerY: COMMITTEE_BOAT_COLLIDER_CENTER_Y,
+    });
+  });
+
+  it("keeps cylindrical buoy geometry for racing marks, start pins, and harbor channel buoys", () => {
+    const harbor = getCoursePreset("nearshore-harbor");
+    for (const mark of harbor.marks) {
+      expect(mark.role).not.toBe("start-committee");
+      const geom = resolveCourseMarkPhysicsGeometry(mark);
+      expect(geom).toEqual({
+        kind: "buoy",
+        halfHeight: mark.heightM * 0.5,
+        radius: mark.collisionRadiusM,
+        centerY: mark.heightM * 0.5 * 0.35,
+      });
+    }
+
+    const wl = getCoursePreset("windward-leeward");
+    const windward = wl.marks.find((m) => m.role === "windward")!;
+    expect(resolveCourseMarkPhysicsGeometry(windward)).toEqual({
+      kind: "buoy",
+      halfHeight: windward.heightM * 0.5,
+      radius: windward.collisionRadiusM,
+      centerY: windward.heightM * 0.5 * 0.35,
+    });
   });
 });

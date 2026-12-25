@@ -4,6 +4,7 @@ import {
   createHarborObstacle,
   type AppMode,
   type CourseGateSpec,
+  type CourseMarkPhysicsGeometry,
   type CourseMarkSpec,
   type CoursePresetId,
   type CourseSpec,
@@ -11,6 +12,7 @@ import {
   type SailboatPoseSnapshot,
   type TelemetryDatasetMeta,
   type Vec2,
+  type Vec3,
   type VesselProfile,
 } from "@/contracts";
 import { headingToForwardXZ, shortestAngleDelta } from "./coordinates";
@@ -25,6 +27,13 @@ export const BUILTIN_COURSE_PRESET_IDS: readonly Exclude<CoursePresetId, "custom
   "nearshore-harbor",
 ] as const;
 
+export const COMMITTEE_BOAT_HALF_EXTENTS: Vec3 = { x: 1.45, y: 0.9, z: 4.5 };
+export const COMMITTEE_BOAT_COLLIDER_CENTER_Y = 0.25;
+export const COMMITTEE_BOAT_MASS_KG = 3600;
+export const COMMITTEE_BOAT_TETHER_STIFFNESS_NPM = 6500;
+export const COMMITTEE_BOAT_TETHER_DAMPING_NSPM = 4400;
+export const COMMITTEE_BOAT_TETHER_LENGTH_M = 2.5;
+
 function createBuoy(
   id: string,
   label: string,
@@ -34,6 +43,7 @@ function createBuoy(
   roundingSide: CourseMarkSpec["roundingSide"],
   color: string,
 ): CourseMarkSpec {
+  const isRaceMark = role === "windward" || role === "wing" || role === "leeward";
   return {
     id,
     label,
@@ -41,7 +51,7 @@ function createBuoy(
     anchorX,
     anchorZ,
     collisionRadiusM: 0.75,
-    heightM: 1.9,
+    heightM: isRaceMark ? 2.8 : 1.9,
     massKg: 140,
     tetherStiffnessNpm: 450,
     tetherDampingNspm: 180,
@@ -49,6 +59,55 @@ function createBuoy(
     roundingSide,
     rounding: roundingSide,
     color,
+  };
+}
+
+function createCommitteeBoatMark(
+  id: string,
+  label: string,
+  anchorX: number,
+  anchorZ: number,
+  headingRad = 0,
+): CourseMarkSpec {
+  return {
+    id,
+    label,
+    role: "start-committee",
+    anchorX,
+    anchorZ,
+    collisionRadiusM: 3.2,
+    heightM: 2.5,
+    massKg: COMMITTEE_BOAT_MASS_KG,
+    tetherStiffnessNpm: COMMITTEE_BOAT_TETHER_STIFFNESS_NPM,
+    tetherDampingNspm: COMMITTEE_BOAT_TETHER_DAMPING_NSPM,
+    tetherLengthM: COMMITTEE_BOAT_TETHER_LENGTH_M,
+    roundingSide: "gate",
+    rounding: "gate",
+    color: "#f97316",
+    colliderHalfExtents: COMMITTEE_BOAT_HALF_EXTENTS,
+    headingRad,
+  };
+}
+
+/**
+ * Resolves the rigid-body collider shape for a course mark.
+ * Moored committee boats use a hull-sized cuboid (`~9.0m x 2.9m`); all circular racing marks
+ * and channel buoys use a vertical cylinder collider.
+ */
+export function resolveCourseMarkPhysicsGeometry(mark: CourseMarkSpec): CourseMarkPhysicsGeometry {
+  if (mark.role === "start-committee" || mark.colliderHalfExtents !== undefined) {
+    return {
+      kind: "boat-hull",
+      halfExtents: mark.colliderHalfExtents ?? COMMITTEE_BOAT_HALF_EXTENTS,
+      centerY: COMMITTEE_BOAT_COLLIDER_CENTER_Y,
+    };
+  }
+  const halfHeight = mark.heightM * 0.5;
+  return {
+    kind: "buoy",
+    halfHeight,
+    radius: mark.collisionRadiusM,
+    centerY: halfHeight * 0.35,
   };
 }
 
@@ -65,7 +124,7 @@ export const COURSE_PRESETS: Readonly<Record<Exclude<CoursePresetId, "custom">, 
     spawnPose: { x: 0, z: 52, headingRad: 0 },
     marks: [
       createBuoy("wl-start-port", "Start Pin", "start-pin", -28, 35, "gate", "#eab308"),
-      createBuoy("wl-start-stbd", "Committee Buoy", "start-committee", 28, 35, "gate", "#f97316"),
+      createCommitteeBoatMark("wl-start-stbd", "Committee Buoy", 28, 35, 0),
       createBuoy("wl-windward", "Windward Mark", "windward", 0, -140, "port", "#f97316"),
       createBuoy("wl-leeward", "Leeward Mark", "leeward", 0, 68, "port", "#06b6d4"),
     ],
@@ -83,7 +142,7 @@ export const COURSE_PRESETS: Readonly<Record<Exclude<CoursePresetId, "custom">, 
     spawnPose: { x: 0, z: 80, headingRad: 0 },
     marks: [
       createBuoy("tri-start-port", "Start Pin", "start-pin", -28, 55, "gate", "#eab308"),
-      createBuoy("tri-start-stbd", "Committee Buoy", "start-committee", 28, 55, "gate", "#f97316"),
+      createCommitteeBoatMark("tri-start-stbd", "Committee Buoy", 28, 55, 0),
       createBuoy("tri-windward", "Windward Mark", "windward", 0, -145, "port", "#f97316"),
       createBuoy("tri-wing", "Wing Mark", "wing", -135, -35, "port", "#a855f7"),
       createBuoy("tri-leeward", "Leeward Mark", "leeward", 0, 25, "port", "#06b6d4"),

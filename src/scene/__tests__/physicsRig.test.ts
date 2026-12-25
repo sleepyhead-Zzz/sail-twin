@@ -1,13 +1,15 @@
 import { createElement } from "react";
 import { act, createRoot, extend } from "@react-three/fiber";
-import { Euler, Group, Mesh, Object3D, type WebGLRenderer } from "three";
+import { Euler, Group, Mesh, Object3D, Quaternion, Vector3, type WebGLRenderer } from "three";
 import {
   DEFAULT_COURSE_SPEC,
   DEG_TO_RAD,
+  GRAVITY_MPS2,
   MAX_RUDDER_RAD,
   createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type CollisionEvent,
+  type CourseMarkSpec,
   type Vec3,
 } from "@/contracts";
 import {
@@ -33,6 +35,7 @@ import {
   estimateAngularVelocityFromHistory,
   handoffPose,
 } from "../physics/PhysicsRig";
+import { createBuoyController } from "../physics/TetheredBuoyBody";
 import { handleHelmKeyDown, nextRudderAngle } from "../physics/useKeyboardHelm";
 
 const initialState = useAppStore.getInitialState();
@@ -857,6 +860,254 @@ describe("simulation start and Rapier 3D world", () => {
     expect(Math.abs(shortestAngleDelta(finalHeading, targetHeading))).toBeLessThan(20 * DEG_TO_RAD);
 
     await rig.unmount();
+  });
+
+  it("mounts an anisotropic CuboidCollider for start-committee marks and CylinderCollider for circular buoys in Rapier", async () => {
+    const wl = getCoursePreset("windward-leeward");
+    const committee = wl.marks.find((m) => m.id === "wl-start-stbd")!;
+    const startPin = wl.marks.find((m) => m.id === "wl-start-port")!;
+
+    async function sailTestRun(start: { x: number; z: number; vz: number }, steps: number) {
+      collisionChannel.reset();
+      useAppStore.getState().setActiveCourse(wl);
+      useAppStore.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
+      const pose = createNeutralTelemetryFrame({
+        timestampSec: 0,
+        x: start.x,
+        y: 0,
+        z: start.z,
+        headingRad: 0,
+        vx: 0,
+        vy: 0,
+        vz: start.vz,
+      });
+      telemetryChannel.publishFrame(pose);
+      useAppStore.getState().enterSimulation({
+        mode: "simulation",
+        handoffPose: pose,
+        wind: { trueWindSpeedMps: 0, trueWindDirRad: 0 },
+      });
+      const rig = await mountRig();
+      await rig.load();
+      let firstHit: { targetId: string; vesselZ: number } | null = null;
+      for (let step = 1; step <= steps; step++) {
+        await rig.advance(step / 60);
+        if (!firstHit) {
+          collisionChannel.peek((ev) => {
+            if (ev.kind === "buoy" && !firstHit) {
+              firstHit = { targetId: ev.targetId, vesselZ: telemetryChannel.getLiveFrame().z };
+            }
+          });
+        }
+      }
+      await rig.unmount();
+      return firstHit as { targetId: string; vesselZ: number } | null;
+    }
+
+    // 1. Bow-on approach along committee centerline (x=28): CuboidCollider (halfZ=4.5) meets the
+    // 11m vessel bow (half-length 5.5) at z = 35 + 4.5 + 5.5 = 45.0, strictly BEFORE z = 43.9
+    // (any CylinderCollider with radius <= 3.2 would not contact until z <= 43.7).
+    const bowHit = await sailTestRun(
+      { x: committee.anchorX, z: committee.anchorZ + 11, vz: -4 },
+      45,
+    );
+    expect(bowHit).not.toBeNull();
+    expect(bowHit!.targetId).toBe(committee.id);
+    expect(bowHit!.vesselZ).toBeGreaterThan(44.0);
+
+    // 2. Beam-on pass 3.9m west of committee centerline (x = 24.1): CuboidCollider halfX=1.45 +
+    // vessel half-beam 1.85 = 3.30m < 3.9m passes cleanly with zero collision (reverted
+    // CylinderCollider with collisionRadiusM=3.2 would collide at 5.05m > 3.9m).
+    const beamPass = await sailTestRun(
+      { x: committee.anchorX - 3.9, z: committee.anchorZ + 10, vz: -8 },
+      160,
+    );
+    expect(beamPass).toBeNull();
+
+    // 3. Circular start-pin buoy uses CylinderCollider (radius 0.75): collides on direct centerline
+    // impact around z = 35 + 0.75 + 5.5 = 41.25 and emits a "buoy" event.
+    const pinHit = await sailTestRun(
+      { x: startPin.anchorX, z: startPin.anchorZ + 7.2, vz: -4 },
+      45,
+    );
+    expect(pinHit).not.toBeNull();
+    expect(pinHit!.targetId).toBe(startPin.id);
+    expect(pinHit!.vesselZ).toBeLessThan(42.2);
+  }, 20_000);
+
+  it("initializes and holds a non-zero committee boat heading across Rapier reset and stepping", async () => {
+    const wl = getCoursePreset("windward-leeward");
+    const angledHeadingRad = Math.PI / 3;
+    const angledCourse = {
+      ...wl,
+      id: "angled-committee-test",
+      marks: wl.marks.map((mark) =>
+        mark.role === "start-committee"
+          ? { ...mark, id: "rc-angled", headingRad: angledHeadingRad }
+          : mark,
+      ),
+    };
+    useAppStore.getState().setActiveCourse(angledCourse);
+    useAppStore.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
+    useAppStore.getState().setMode("simulation");
+
+    const rig = await mountRig();
+    await rig.load();
+    useAppStore.getState().requestSimReset();
+    for (let step = 1; step <= 30; step++) {
+      await rig.advance(step / 60);
+    }
+
+    const boatObj = rig.buoyObject("rc-angled");
+    expect(boatObj).toBeDefined();
+    const expectedQuat = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -angledHeadingRad);
+    const angleFromTarget = boatObj!.quaternion.angleTo(expectedQuat);
+    const angleFromIdentity = boatObj!.quaternion.angleTo(new Quaternion());
+    expect(angleFromTarget).toBeLessThan(0.05);
+    expect(angleFromIdentity).toBeGreaterThan(0.9);
+    await rig.unmount();
+  });
+});
+
+describe("TetheredBuoyBody committee boat controller", () => {
+  const wl = getCoursePreset("windward-leeward");
+  const baseCommittee = wl.marks.find((m) => m.role === "start-committee")!;
+  const baseBuoy = wl.marks.find((m) => m.role === "windward")!;
+
+  function makeFakeBody(init: { pos?: Vec3; vel?: Vec3; quat?: Quaternion; angvel?: Vec3 }) {
+    const q = init.quat ?? new Quaternion();
+    let lastForce: Vec3 = { x: 0, y: 0, z: 0 };
+    let lastTorque: Vec3 = { x: 0, y: 0, z: 0 };
+    let resetRotation: { x: number; y: number; z: number; w: number } | null = null;
+    const body = {
+      translation: () => init.pos ?? { x: 0, y: 0, z: 0 },
+      linvel: () => init.vel ?? { x: 0, y: 0, z: 0 },
+      rotation: () => ({ x: q.x, y: q.y, z: q.z, w: q.w }),
+      angvel: () => init.angvel ?? { x: 0, y: 0, z: 0 },
+      setTranslation: vi.fn(),
+      setRotation: vi.fn((rot: { x: number; y: number; z: number; w: number }) => {
+        resetRotation = { ...rot };
+      }),
+      setLinvel: vi.fn(),
+      setAngvel: vi.fn(),
+      resetForces: vi.fn(),
+      resetTorques: vi.fn(),
+      addForce: vi.fn((f: Vec3) => {
+        lastForce = { ...f };
+      }),
+      addTorque: vi.fn((t: Vec3) => {
+        lastTorque = { ...t };
+      }),
+    };
+    return {
+      body: body as unknown as Parameters<ReturnType<typeof createBuoyController>["step"]>[0],
+      getLastForce: () => lastForce,
+      getLastTorque: () => lastTorque,
+      getResetRotation: () => resetRotation,
+    };
+  }
+
+  function calmSimState() {
+    useAppStore.getState().setMode("simulation");
+    useAppStore.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
+    useAppStore.getState().setCurrent({ speedMps: 0, setDirRad: 0 });
+    return useAppStore.getState();
+  }
+
+  it("restores a perturbed committee boat heading back toward headingRad with the right yaw torque sign", () => {
+    const state = calmSimState();
+    const perturbRad = 20 * DEG_TO_RAD;
+
+    for (const targetHeadingRad of [0, Math.PI / 3]) {
+      const mark: CourseMarkSpec = { ...baseCommittee, headingRad: targetHeadingRad };
+      const controller = createBuoyController(mark, { timeSec: 0 });
+      const expectedMag = Math.sin(perturbRad) * mark.massKg * GRAVITY_MPS2 * 0.45;
+
+      // Perturbed +20 deg clockwise -> needs positive (+Y, CCW) restoring torque back to target.
+      const cwPerturbed = makeFakeBody({
+        pos: { x: mark.anchorX, y: 0, z: mark.anchorZ },
+        quat: new Quaternion().setFromAxisAngle(
+          new Vector3(0, 1, 0),
+          -(targetHeadingRad + perturbRad),
+        ),
+      });
+      controller.step(cwPerturbed.body, state);
+      expect(cwPerturbed.getLastTorque().y).toBeGreaterThan(0);
+      expect(cwPerturbed.getLastTorque().y).toBeCloseTo(expectedMag, 2);
+
+      // Perturbed -20 deg counter-clockwise -> needs negative (-Y, CW) restoring torque back to target.
+      const ccwPerturbed = makeFakeBody({
+        pos: { x: mark.anchorX, y: 0, z: mark.anchorZ },
+        quat: new Quaternion().setFromAxisAngle(
+          new Vector3(0, 1, 0),
+          -(targetHeadingRad - perturbRad),
+        ),
+      });
+      controller.step(ccwPerturbed.body, state);
+      expect(ccwPerturbed.getLastTorque().y).toBeLessThan(0);
+      expect(ccwPerturbed.getLastTorque().y).toBeCloseTo(-expectedMag, 2);
+    }
+
+    // Circular buoys do not apply bow-anchor yaw restoring torque when rotated at rest.
+    const buoyController = createBuoyController(baseBuoy, { timeSec: 0 });
+    const rotatedBuoy = makeFakeBody({
+      pos: { x: baseBuoy.anchorX, y: 0, z: baseBuoy.anchorZ },
+      quat: new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -perturbRad),
+    });
+    buoyController.step(rotatedBuoy.body, state);
+    expect(rotatedBuoy.getLastTorque().y).toBeCloseTo(0, 10);
+  });
+
+  it("applies non-identity initialQuat matching headingRad when reset() is called", () => {
+    const headingRad = Math.PI / 3;
+    const mark: CourseMarkSpec = { ...baseCommittee, headingRad };
+    const controller = createBuoyController(mark, { timeSec: 5 });
+    const fake = makeFakeBody({});
+
+    controller.reset(fake.body);
+
+    const rot = fake.getResetRotation();
+    expect(rot).not.toBeNull();
+    const expected = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -headingRad);
+    expect(rot!.x).toBeCloseTo(expected.x, 10);
+    expect(rot!.y).toBeCloseTo(expected.y, 10);
+    expect(rot!.z).toBeCloseTo(expected.z, 10);
+    expect(rot!.w).toBeCloseTo(expected.w, 10);
+    // Explicitly distinct from identity quaternion.
+    expect(Math.abs(rot!.y)).toBeGreaterThan(0.45);
+  });
+
+  it("scales horizontal water drag by sqrt(mass / 140) for the 3600 kg committee boat vs a 140 kg buoy", () => {
+    const state = calmSimState();
+    // Isolate pure hydrodynamic drag by pinning bodies at anchor with zero tether damping.
+    const boatMark: CourseMarkSpec = {
+      ...baseCommittee,
+      massKg: 3600,
+      tetherDampingNspm: 0,
+    };
+    const buoyMark: CourseMarkSpec = {
+      ...baseBuoy,
+      massKg: 140,
+      tetherDampingNspm: 0,
+    };
+
+    const boatFake = makeFakeBody({
+      pos: { x: boatMark.anchorX, y: 0, z: boatMark.anchorZ },
+      vel: { x: 2, y: 0, z: 0 },
+    });
+    const buoyFake = makeFakeBody({
+      pos: { x: buoyMark.anchorX, y: 0, z: buoyMark.anchorZ },
+      vel: { x: 2, y: 0, z: 0 },
+    });
+
+    createBuoyController(boatMark, { timeSec: 0 }).step(boatFake.body, state);
+    createBuoyController(buoyMark, { timeSec: 0 }).step(buoyFake.body, state);
+
+    const boatDragX = boatFake.getLastForce().x;
+    const buoyDragX = buoyFake.getLastForce().x;
+    expect(boatDragX).toBeLessThan(0);
+    expect(buoyDragX).toBeLessThan(0);
+    expect(boatDragX / buoyDragX).toBeCloseTo(Math.sqrt(3600 / 140), 6);
   });
 });
 

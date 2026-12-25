@@ -1,6 +1,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef } from "react";
 import { useGLTF } from "@react-three/drei";
 import {
+  CuboidCollider,
   CylinderCollider,
   RigidBody,
   useBeforePhysicsStep,
@@ -9,16 +10,25 @@ import {
 } from "@react-three/rapier";
 import { Quaternion, Vector3 } from "three";
 import { GRAVITY_MPS2, type CourseMarkSpec } from "@/contracts";
-import { createWaveFieldSampler, evaluateCurrentVector, type WaveSlopeTarget } from "@/domain";
+import {
+  createWaveFieldSampler,
+  evaluateCurrentVector,
+  resolveCourseMarkPhysicsGeometry,
+  type WaveSlopeTarget,
+} from "@/domain";
 import { collisionChannel, telemetryChannel, useAppStore, type AppState } from "@/store";
 import { ErrorBoundary } from "../ErrorBoundary";
+import {
+  resolveMarkHeadingRad,
+  resolveMarkModelUrl,
+  resolveMarkThreeYawRad,
+  resolveMarkWaveTiltFollow,
+  type MarkModelUrl,
+} from "../effects/markAssets";
 
-const MODEL_URL = "/models/buoy.glb";
 const ZERO = { x: 0, y: 0, z: 0 };
-const IDENTITY_QUAT = { x: 0, y: 0, z: 0, w: 1 };
-/** A ballasted racing buoy leans with wave slope without lying flat on it. */
-const WAVE_TILT_FOLLOW = 0.8;
-/** Minimum sim-time gap between collision events emitted for the same buoy. */
+const UP_AXIS = new Vector3(0, 1, 0);
+/** Minimum sim-time gap between collision events emitted for the same mark. */
 const COLLISION_COOLDOWN_SEC = 0.35;
 
 export interface PhysicsUserData {
@@ -30,7 +40,7 @@ export interface SimClock {
   timeSec: number;
 }
 
-function createBuoyController(mark: CourseMarkSpec, simClock: SimClock) {
+export function createBuoyController(mark: CourseMarkSpec, simClock: SimClock) {
   const waves = createWaveFieldSampler();
   const water: Required<WaveSlopeTarget> = {
     elevationM: 0,
@@ -39,8 +49,24 @@ function createBuoyController(mark: CourseMarkSpec, simClock: SimClock) {
     orbitalVelocity: { x: 0, y: 0, z: 0 },
     crestFactor: 0,
   };
+  const geometry = resolveCourseMarkPhysicsGeometry(mark);
+  const isBoatHull = geometry.kind === "boat-hull";
+  const tiltFollow = resolveMarkWaveTiltFollow(mark.role);
+  const targetHeadingRad = resolveMarkHeadingRad(mark);
+  const targetYawRad = resolveMarkThreeYawRad(mark);
+  const initialQuatObj = new Quaternion().setFromAxisAngle(UP_AXIS, targetYawRad);
+  const initialQuat = {
+    x: initialQuatObj.x,
+    y: initialQuatObj.y,
+    z: initialQuatObj.z,
+    w: initialQuatObj.w,
+  };
+  const targetForwardX = Math.sin(targetHeadingRad);
+  const targetForwardZ = -Math.cos(targetHeadingRad);
+
   const quat = new Quaternion();
   const currentUp = new Vector3();
+  const currentForward = new Vector3();
   const targetUp = new Vector3();
   const rightingAxis = new Vector3();
   const force = { x: 0, y: 0, z: 0 };
@@ -50,7 +76,7 @@ function createBuoyController(mark: CourseMarkSpec, simClock: SimClock) {
 
   function reset(body: RapierRigidBody): void {
     body.setTranslation({ x: mark.anchorX, y: 0, z: mark.anchorZ }, true);
-    body.setRotation(IDENTITY_QUAT, true);
+    body.setRotation(initialQuat, true);
     body.setLinvel(ZERO, true);
     body.setAngvel(ZERO, true);
     body.resetForces(false);
@@ -79,12 +105,13 @@ function createBuoyController(mark: CourseMarkSpec, simClock: SimClock) {
     const cHeave = 1.15 * Math.sqrt(kHeave * mass);
     const fHeaveDampY = -cHeave * (vel.y - water.orbitalVelocity.y) * submersion;
 
-    // Horizontal water drag (relative to steady ocean current).
+    // Horizontal water drag (relative to steady ocean current), scaled for heavy moored hulls.
     evaluateCurrentVector(state.current, currentVel);
     const relVx = vel.x - currentVel.x;
     const relVz = vel.z - currentVel.z;
-    const dragLin = 35 * submersion;
-    const dragQuad = 70 * submersion;
+    const dragScale = isBoatHull ? Math.sqrt(mass / 140) : 1;
+    const dragLin = 35 * dragScale * submersion;
+    const dragQuad = 70 * dragScale * submersion;
     const fDragX = -(dragLin * relVx + dragQuad * Math.abs(relVx) * relVx);
     const fDragZ = -(dragLin * relVz + dragQuad * Math.abs(relVz) * relVz);
 
@@ -105,16 +132,30 @@ function createBuoyController(mark: CourseMarkSpec, simClock: SimClock) {
     force.y = fBuoyY + fHeaveDampY;
     force.z = fDragZ + fTetherZ;
 
-    // 3D righting torque aligning buoy +Y with damped wave surface normal.
+    // 3D righting torque aligning +Y with damped wave surface normal.
     quat.set(rot.x, rot.y, rot.z, rot.w);
     currentUp.set(0, 1, 0).applyQuaternion(quat);
-    targetUp.set(-water.slopeX * WAVE_TILT_FOLLOW, 1, -water.slopeZ * WAVE_TILT_FOLLOW).normalize();
+    targetUp.set(-water.slopeX * tiltFollow, 1, -water.slopeZ * tiltFollow).normalize();
     rightingAxis.crossVectors(currentUp, targetUp);
-    const kRighting = weightN * 0.65;
-    const cAngular = mass * 0.9;
+    const kRighting = weightN * (isBoatHull ? 1.1 : 0.65);
+    const cAngular = mass * (isBoatHull ? 3.8 : 0.9);
     torque.x = rightingAxis.x * kRighting - angvel.x * cAngular;
-    torque.y = rightingAxis.y * kRighting - angvel.y * (cAngular * 0.5);
     torque.z = rightingAxis.z * kRighting - angvel.z * cAngular;
+
+    if (isBoatHull) {
+      // Gentle bow-anchor yaw station-keeping so the committee launch holds its start-line heading.
+      currentForward.set(0, 0, -1).applyQuaternion(quat);
+      const fwdLen = Math.hypot(currentForward.x, currentForward.z);
+      const yawCrossY =
+        fwdLen > 1e-4
+          ? (currentForward.z * targetForwardX - currentForward.x * targetForwardZ) / fwdLen
+          : 0;
+      const kYaw = weightN * 0.45;
+      const cYaw = mass * 5.5;
+      torque.y = rightingAxis.y * kRighting + yawCrossY * kYaw - angvel.y * cYaw;
+    } else {
+      torque.y = rightingAxis.y * kRighting - angvel.y * (cAngular * 0.5);
+    }
 
     body.resetForces(false);
     body.resetTorques(false);
@@ -144,18 +185,33 @@ function createBuoyController(mark: CourseMarkSpec, simClock: SimClock) {
   return { reset, step, handleCollisionEnter };
 }
 
-function BuoyGlbVisual() {
-  const { scene } = useGLTF(MODEL_URL, false, false);
+function MarkGlbVisual({ url }: { readonly url: MarkModelUrl }) {
+  const { scene } = useGLTF(url, false, false);
   const cloned = useMemo(() => scene.clone(), [scene]);
   return <primitive object={cloned} />;
 }
 
 function ProceduralBuoyFallback({ mark }: { readonly mark: CourseMarkSpec }) {
-  const halfH = mark.heightM * 0.5;
+  const geometry = useMemo(() => resolveCourseMarkPhysicsGeometry(mark), [mark]);
+  if (geometry.kind === "boat-hull") {
+    const { x, y, z } = geometry.halfExtents;
+    return (
+      <group>
+        <mesh position={[0, geometry.centerY, 0]} castShadow>
+          <boxGeometry args={[x * 2, y * 1.4, z * 2]} />
+          <meshStandardMaterial color="#eef2f6" roughness={0.25} metalness={0.05} />
+        </mesh>
+        <mesh position={[0, y * 1.65, -z * 0.05]} castShadow>
+          <boxGeometry args={[x * 1.25, y * 1.15, z * 0.65]} />
+          <meshStandardMaterial color={mark.color ?? "#f97316"} roughness={0.35} metalness={0.05} />
+        </mesh>
+      </group>
+    );
+  }
   return (
-    <mesh position={[0, halfH * 0.35, 0]} castShadow>
+    <mesh position={[0, geometry.centerY, 0]} castShadow>
       <cylinderGeometry
-        args={[mark.collisionRadiusM * 0.65, mark.collisionRadiusM, mark.heightM, 16]}
+        args={[geometry.radius * 0.65, geometry.radius, geometry.halfHeight * 2, 16]}
       />
       <meshStandardMaterial color={mark.color ?? "#f97316"} roughness={0.45} metalness={0.1} />
     </mesh>
@@ -168,12 +224,16 @@ interface Props {
 }
 
 /**
- * Dynamic Rapier rigid-body buoy moored to `(anchorX, anchorZ)` with live wave buoyancy,
- * spring-damper mooring tether, righting torque, and real collision events into `collisionChannel`.
+ * Dynamic Rapier rigid-body course mark moored to `(anchorX, anchorZ)` with live wave buoyancy,
+ * spring-damper mooring tether, righting torque, role-routed 3D `.glb` geometry, and real
+ * collision events into `collisionChannel`.
  */
 export function TetheredBuoyBody({ mark, simClock }: Props) {
   const bodyRef = useRef<RapierRigidBody>(null);
   const controller = useMemo(() => createBuoyController(mark, simClock), [mark, simClock]);
+  const geometry = useMemo(() => resolveCourseMarkPhysicsGeometry(mark), [mark]);
+  const modelUrl = resolveMarkModelUrl(mark.role);
+  const initialYawRad = resolveMarkThreeYawRad(mark);
 
   const userData = useMemo<PhysicsUserData>(
     () => ({ collisionRole: "buoy", targetId: mark.id }),
@@ -200,7 +260,6 @@ export function TetheredBuoyBody({ mark, simClock }: Props) {
     [controller],
   );
 
-  const halfHeight = mark.heightM * 0.5;
   const hasDom = typeof document !== "undefined";
 
   return (
@@ -209,6 +268,7 @@ export function TetheredBuoyBody({ mark, simClock }: Props) {
       name={`physics-buoy-${mark.id}`}
       type="dynamic"
       position={[mark.anchorX, 0, mark.anchorZ]}
+      rotation={[0, initialYawRad, 0]}
       colliders={false}
       linearDamping={0}
       angularDamping={0}
@@ -216,17 +276,27 @@ export function TetheredBuoyBody({ mark, simClock }: Props) {
       userData={userData}
       onCollisionEnter={handleCollisionEnter}
     >
-      <CylinderCollider
-        args={[halfHeight, mark.collisionRadiusM]}
-        position={[0, halfHeight * 0.35, 0]}
-        mass={mark.massKg}
-        restitution={0.35}
-        friction={0.15}
-      />
+      {geometry.kind === "boat-hull" ? (
+        <CuboidCollider
+          args={[geometry.halfExtents.x, geometry.halfExtents.y, geometry.halfExtents.z]}
+          position={[0, geometry.centerY, 0]}
+          mass={mark.massKg}
+          restitution={0.2}
+          friction={0.2}
+        />
+      ) : (
+        <CylinderCollider
+          args={[geometry.halfHeight, geometry.radius]}
+          position={[0, geometry.centerY, 0]}
+          mass={mark.massKg}
+          restitution={0.35}
+          friction={0.15}
+        />
+      )}
       {hasDom && (
         <ErrorBoundary fallback={<ProceduralBuoyFallback mark={mark} />}>
           <Suspense fallback={<ProceduralBuoyFallback mark={mark} />}>
-            <BuoyGlbVisual />
+            <MarkGlbVisual url={modelUrl} />
           </Suspense>
         </ErrorBoundary>
       )}
