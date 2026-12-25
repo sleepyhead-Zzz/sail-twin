@@ -22,13 +22,20 @@ import {
   type ResilientVoyageRepository,
 } from "@/adapters";
 import {
+  DEFAULT_COURSE_SPEC,
   DEFAULT_LIVE_STREAM_STATS,
   createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type TelemetryDataset,
   type TelemetryStreamPort,
 } from "@/contracts";
-import { computeVoyageAnalytics, getCoursePreset, getVesselProfile } from "@/domain";
+import {
+  computeVoyageAnalytics,
+  doesHullOverlapAnyObstacle,
+  getCoursePreset,
+  getVesselProfile,
+  shouldRenderHarborObstacles,
+} from "@/domain";
 import {
   collisionChannel,
   multiVesselChannel,
@@ -40,6 +47,7 @@ import { HudRoot, launchDemoPack } from "../HudRoot";
 import {
   CourseEditorModal,
   addMarkToCourse,
+  applyCourseWithModeGuard,
   createEditableCourseDraft,
   finalizeCustomCourse,
   removeMarkFromCourse,
@@ -65,6 +73,7 @@ import { ViewportControls } from "../components/controls";
 import { i18next } from "../i18n";
 import { createLiveStreamController, liveController } from "../liveController";
 import {
+  finishRecording,
   loadImported,
   replayRecording,
   selectTrackDataset,
@@ -469,6 +478,252 @@ describe("Ghost Boat, Multi-Vessel Comparison UI, Viewport layers, and M3 Demo P
       builtin.meta.id,
     );
     expect(replayOverlays.map((o) => o.id)).toEqual([rival.meta.id]);
+  });
+});
+
+describe("Harbor course lifecycle across modes", () => {
+  const harbor = getCoursePreset("nearshore-harbor");
+  const activeCourseId = () => useAppStore.getState().activeCourse.id;
+  const obstaclesVisible = () => {
+    const { mode, activeCourse, activeDatasetMeta } = useAppStore.getState();
+    return shouldRenderHarborObstacles({ mode, course: activeCourse, activeDatasetMeta });
+  };
+  const harborTake = (meta: Partial<TelemetryDataset["meta"]>): TelemetryDataset => ({
+    ...builtin,
+    meta: { ...builtin.meta, id: "harbor-take", name: "Harbor take", source: "recorded", ...meta },
+  });
+
+  beforeEach(() => {
+    useAppStore.getState().setActiveDataset(builtin);
+  });
+
+  it.each([
+    ["switchMode('live')", "live", () => switchMode("live")],
+    ["the live demo pack", "live", () => launchDemoPack("live")],
+    ["the regatta demo pack", "replay", () => launchDemoPack("regatta")],
+    ["switchMode('replay')", "replay", () => switchMode("replay")],
+    ["switchMode('simulation')", "simulation", () => switchMode("simulation")],
+  ] as const)("leaves the training harbor behind on %s", (_, mode, leave) => {
+    trainingController.startMission("harbor-approach");
+    expect(activeCourseId()).toBe(harbor.id);
+    expect(obstaclesVisible()).toBe(true);
+
+    leave();
+    expect(useAppStore.getState().mode).toBe(mode);
+    expect(useAppStore.getState().activeCourse).toBe(DEFAULT_COURSE_SPEC);
+    expect(obstaclesVisible()).toBe(false);
+  });
+
+  it.each(["live", "replay"] as const)(
+    "clears a harbor picked in simulation when switching to %s, but keeps open-water courses",
+    (mode) => {
+      switchMode("simulation");
+      useAppStore.getState().setActiveCourse(harbor);
+      switchMode(mode);
+      expect(activeCourseId()).toBe(DEFAULT_COURSE_SPEC.id);
+
+      switchMode("simulation");
+      const triangle = getCoursePreset("triangle-regatta");
+      useAppStore.getState().setActiveCourse(triangle);
+      switchMode(mode);
+      expect(activeCourseId()).toBe(triangle.id);
+    },
+  );
+
+  it("clears a harbor course when a live stream reconnects without a mode change", () => {
+    liveController.startSimulated(5);
+    useAppStore.getState().setActiveCourse(harbor);
+    liveController.startSimulated(5);
+    expect(useAppStore.getState().mode).toBe("live");
+    expect(activeCourseId()).toBe(DEFAULT_COURSE_SPEC.id);
+  });
+
+  it("tags simulation takes with their course and restores it for replay", () => {
+    switchMode("simulation");
+    useAppStore.getState().setActiveCourse(harbor);
+    startRecording();
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 0, z: -90 }));
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 1, z: -88 }));
+    finishRecording();
+    const take = useAppStore.getState().recordedDataset!;
+    expect(take.meta.courseId).toBe(harbor.id);
+
+    switchMode("live");
+    expect(activeCourseId()).toBe(DEFAULT_COURSE_SPEC.id);
+    switchMode("replay");
+    expect(useAppStore.getState().activeDatasetId).toBe(take.meta.id);
+    expect(activeCourseId()).toBe(harbor.id);
+    expect(obstaclesVisible()).toBe(true);
+
+    expect(selectTrackDataset(builtin.meta.id)).toBe(true);
+    expect(activeCourseId()).toBe(DEFAULT_COURSE_SPEC.id);
+    expect(replayRecording(take)).toBe(true);
+    expect(activeCourseId()).toBe(harbor.id);
+    expect(replayRecording(builtin)).toBe(true);
+    expect(activeCourseId()).toBe(DEFAULT_COURSE_SPEC.id);
+  });
+
+  it("restores custom harbors, recognizes untagged missions, and drops unknown courses", () => {
+    const custom = finalizeCustomCourse({ ...harbor, name: "My Harbor" });
+    useAppStore.getState().saveCustomCourse(custom);
+    const open = (meta: Partial<TelemetryDataset["meta"]>) => {
+      useAppStore.getState().registerDataset(harborTake(meta));
+      expect(selectTrackDataset("harbor-take")).toBe(true);
+      return activeCourseId();
+    };
+    expect(open({ courseId: custom.id })).toBe(custom.id);
+    expect(open({ courseId: "custom-course-deleted" })).toBe(DEFAULT_COURSE_SPEC.id);
+    expect(
+      open({ autoName: { kind: "mission", missionId: "harbor-approach", stamp: "10:00:00" } }),
+    ).toBe(harbor.id);
+    expect(obstaclesVisible()).toBe(true);
+  });
+
+  it("tags harbor missions and restores the harbor when a scorecard is inspected", async () => {
+    const repo = createMemoryVoyageRepository();
+    const ctrl = createTrainingController(() => repo);
+    ctrl.startMission("harbor-approach", { useCoachGhost: false });
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 0, z: -95 }));
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 1, z: -92 }));
+    const card = (await ctrl.finishMission())!;
+    expect((await repo.get(card.datasetId!))?.meta.courseId).toBe(harbor.id);
+
+    switchMode("live");
+    expect(activeCourseId()).toBe(DEFAULT_COURSE_SPEC.id);
+    expect(ctrl.inspectScorecardInReplay(card)).toBe(true);
+    expect(useAppStore.getState().mode).toBe("replay");
+    expect(activeCourseId()).toBe(harbor.id);
+    expect(obstaclesVisible()).toBe(true);
+  });
+
+  it("restores the scorecard course for a voyage saved without a courseId", async () => {
+    const ctrl = createTrainingController(() => createMemoryVoyageRepository());
+    ctrl.startMission("heavy-weather", { useCoachGhost: false });
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 0 }));
+    const card = (await ctrl.finishMission())!;
+    const saved = useAppStore.getState().datasetRegistry.find((d) => d.meta.id === card.datasetId)!;
+    const { courseId, ...untagged } = saved.meta;
+    expect(courseId).toBe("course-triangle-regatta");
+    useAppStore.getState().upsertPersistedDataset({ ...saved, meta: untagged });
+
+    expect(ctrl.inspectScorecardInReplay(card)).toBe(true);
+    expect(activeCourseId()).toBe("course-triangle-regatta");
+  });
+
+  it("shows a custom harbor's obstacles for a scorecard voyage saved without a courseId", async () => {
+    const custom = finalizeCustomCourse({ ...harbor, name: "My Harbor" });
+    expect(custom.presetId).toBe("custom");
+    useAppStore.getState().saveCustomCourse(custom);
+    const ctrl = createTrainingController(() => createMemoryVoyageRepository());
+    ctrl.startMission("tack-drill", { useCoachGhost: false, courseOverride: custom });
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 0, z: -95 }));
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 1, z: -92 }));
+    const card = (await ctrl.finishMission())!;
+    expect(card.courseId).toBe(custom.id);
+    const saved = useAppStore.getState().datasetRegistry.find((d) => d.meta.id === card.datasetId)!;
+    const { courseId: _courseId, ...untagged } = saved.meta;
+    const legacy: TelemetryDataset = { ...saved, meta: untagged };
+    useAppStore.setState(({ datasetRegistry }) => ({
+      datasetRegistry: datasetRegistry.map((d) => (d.meta.id === legacy.meta.id ? legacy : d)),
+      recordedDataset: null,
+    }));
+    switchMode("simulation");
+    startRecording();
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 0 }));
+    finishRecording();
+    const simulationTake = useAppStore.getState().recordedDataset!;
+    expect(simulationTake.meta.id).not.toBe(card.datasetId);
+    switchMode("live");
+
+    expect(ctrl.inspectScorecardInReplay(card, 0.5)).toBe(true);
+    expect(activeCourseId()).toBe(custom.id);
+    expect(obstaclesVisible()).toBe(true);
+    expect(useAppStore.getState().playback.timeSec).toBe(0.5);
+    expect(useAppStore.getState().activeDatasetMeta?.courseId).toBe(custom.id);
+    expect(useAppStore.getState().recordedDataset).toBe(simulationTake);
+
+    // The course stays with the voyage when it is reopened from the track list.
+    expect(selectTrackDataset(builtin.meta.id)).toBe(true);
+    expect(selectTrackDataset(card.datasetId!)).toBe(true);
+    expect(activeCourseId()).toBe(custom.id);
+    expect(obstaclesVisible()).toBe(true);
+
+    // A new take replaces only the previous take, never the inspected voyage.
+    switchMode("simulation");
+    startRecording();
+    const registryIds = useAppStore.getState().datasetRegistry.map((d) => d.meta.id);
+    expect(registryIds).toContain(card.datasetId);
+    expect(registryIds).not.toContain(simulationTake.meta.id);
+    expect(ctrl.inspectScorecardInReplay(card)).toBe(true);
+    expect(activeCourseId()).toBe(custom.id);
+    expect(useAppStore.getState().recordedDataset).toBeNull();
+  });
+
+  it("moves an embedded handoff to the spawn and drops the old track on entering simulation", () => {
+    useAppStore.getState().setActiveCourse(harbor);
+    telemetryChannel.publishFrame(createNeutralTelemetryFrame({ timestampSec: 8, x: 30, vx: 3 }));
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({
+        timestampSec: 9,
+        x: 32,
+        z: 2,
+        vx: 3,
+        sogMps: 3,
+        rudderAngleRad: 0.1,
+        trueWindSpeedMps: 7,
+      }),
+    );
+    switchMode("simulation");
+    const { handoffPose, wind } = useAppStore.getState();
+    expect(handoffPose).toMatchObject({ x: 0, z: -95, vx: 0, vz: 0, rudderAngleRad: 0.1 });
+    expect(wind.trueWindSpeedMps).toBe(7);
+    expect(telemetryChannel.size).toBe(1);
+    expect(telemetryChannel.getLiveFrame()).toMatchObject({
+      timestampSec: 9,
+      x: 0,
+      z: -95,
+      vx: 0,
+      sogMps: 0,
+    });
+  });
+
+  it.each(["live", "replay"] as const)(
+    "starts a simulation at the harbor entrance when a harbor is applied in %s",
+    (mode) => {
+      if (mode === "live") liveController.startSimulated(5);
+      telemetryChannel.publishFrame(
+        createNeutralTelemetryFrame({ timestampSec: 9, x: 30.5, z: 2.2, vx: 3 }),
+      );
+      const { simResetVersion } = useAppStore.getState();
+      applyCourseWithModeGuard(harbor);
+
+      const state = useAppStore.getState();
+      expect(state.mode).toBe("simulation");
+      expect(state.activeCourse).toBe(harbor);
+      expect(state.liveStatus).toBe("disconnected");
+      expect(state.simResetVersion).toBe(simResetVersion + 1);
+      expect(state.handoffPose).toMatchObject({ x: 0, z: -95, headingRad: Math.PI, vx: 0, vz: 0 });
+      expect(telemetryChannel.getLiveFrame()).toMatchObject({ x: 0, z: -95, vx: 0 });
+      expect(telemetryChannel.size).toBe(1);
+      const racer = getVesselProfile("racer-11m");
+      expect(doesHullOverlapAnyObstacle(state.handoffPose!, racer, harbor.obstacles)).toBeNull();
+    },
+  );
+
+  it("applies open-water courses, and any course in a physics mode, without a mode change", () => {
+    const triangle = getCoursePreset("triangle-regatta");
+    applyCourseWithModeGuard(triangle);
+    expect(useAppStore.getState()).toMatchObject({ mode: "replay", activeCourse: triangle });
+
+    switchMode("simulation");
+    const { handoffPose, simResetVersion } = useAppStore.getState();
+    applyCourseWithModeGuard(harbor);
+    expect(useAppStore.getState()).toMatchObject({
+      mode: "simulation",
+      activeCourse: harbor,
+      handoffPose,
+      simResetVersion,
+    });
   });
 });
 

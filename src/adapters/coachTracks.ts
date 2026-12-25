@@ -20,6 +20,7 @@ import {
   createGeoProjector,
   createWaveFieldSampler,
   createWindModel,
+  getCoursePreset,
   getMissionSpec,
   getVesselProfile,
   headingToForwardXZ,
@@ -67,6 +68,7 @@ function buildCanonicalTrack(
     readonly wind: WindParams;
     readonly seaState: SeaStateParams;
     readonly originGeo: GeoCoord;
+    readonly courseId: string;
     readonly maxHeelRad?: number;
   },
 ): CanonicalTelemetryDataset {
@@ -159,6 +161,7 @@ function buildCanonicalTrack(
       frameCount: frames.length,
       originGeo: options.originGeo,
       seaState: options.seaState,
+      courseId: options.courseId,
     },
     seaState: options.seaState,
     fieldProvenance: createDefaultFieldProvenance("derived"),
@@ -467,6 +470,9 @@ export function createCoachReferenceTrack(missionId: MissionId): CanonicalTeleme
     wind: spec.wind,
     seaState: spec.seaState,
     originGeo: REFERENCE_ORIGIN,
+    courseId: getCoursePreset(
+      spec.coursePresetId === "custom" ? "windward-leeward" : spec.coursePresetId,
+    ).id,
     maxHeelRad: Math.min(MAX_COACH_HEEL_RAD, spec.maxSafeHeelRad - 4 * DEG_TO_RAD),
   });
 }

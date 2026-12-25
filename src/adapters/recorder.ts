@@ -22,6 +22,7 @@ const RECORDING_META_KEYS = new Set([
   "durationSec",
   "seaState",
   "autoName",
+  "courseId",
 ]);
 const VALID_MISSION_IDS = new Set<string>(MISSION_IDS);
 
@@ -123,7 +124,8 @@ function assertRecording(value: unknown): asserts value is TelemetryDataset {
     !validOrigin(meta.originGeo) ||
     meta.frameCount !== frames.length ||
     (meta.seaState !== undefined && !validSeaState(meta.seaState)) ||
-    (meta.autoName !== undefined && !validAutoName(meta.autoName))
+    (meta.autoName !== undefined && !validAutoName(meta.autoName)) ||
+    (meta.courseId !== undefined && (typeof meta.courseId !== "string" || !meta.courseId.trim()))
   ) {
     throw new Error("Invalid recording metadata");
   }
@@ -152,8 +154,9 @@ export function buildRecordedDataset(
     originGeo = null,
     seaState,
     autoName,
+    courseId,
   }: Partial<
-    Pick<TelemetryDatasetMeta, "id" | "name" | "originGeo" | "seaState" | "autoName">
+    Pick<TelemetryDatasetMeta, "id" | "name" | "originGeo" | "seaState" | "autoName" | "courseId">
   > = {},
 ): TelemetryDataset {
   const start = frames[0]?.timestampSec ?? 0;
@@ -171,6 +174,7 @@ export function buildRecordedDataset(
       durationSec: normalized.at(-1)?.timestampSec ?? 0,
       ...(seaState !== undefined ? { seaState: { ...seaState } } : {}),
       ...(autoName !== undefined ? { autoName: { ...autoName } } : {}),
+      ...(courseId !== undefined ? { courseId } : {}),
     },
     fieldProvenance: createDefaultFieldProvenance("measured"),
     frames: normalized,

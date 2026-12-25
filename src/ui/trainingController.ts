@@ -7,6 +7,7 @@ import {
 import {
   DEFAULT_AUTOPILOT_STATE,
   DEFAULT_CONTROL_INPUTS,
+  DEFAULT_COURSE_SPEC,
   DEFAULT_CURRENT_PARAMS,
   DEFAULT_WIND_VARIATION,
   resolveDatasetDisplayName,
@@ -23,6 +24,7 @@ import {
   getCoursePreset,
   getMissionSpec,
   getVesselProfile,
+  resolveCourseById,
   stepMissionRuntime,
   type MissionRuntimeState,
 } from "@/domain";
@@ -261,6 +263,7 @@ export function createTrainingController(
           id,
           name,
           originGeo: state.builtinDataset?.meta.originGeo ?? null,
+          courseId: course.id,
         });
         const missionDataset: TelemetryDataset = {
           ...base,
@@ -316,6 +319,27 @@ export function createTrainingController(
     if (!scorecard.datasetId) return false;
     const ok = selectTrackDataset(scorecard.datasetId);
     if (!ok) return false;
+    // Voyages saved before `meta.courseId` existed still have their course on the scorecard.
+    const { activeCourse, activeDataset, customCourses, setActiveCourse } = useAppStore.getState();
+    const course = resolveCourseById(scorecard.courseId, customCourses);
+    if (course && course.id !== activeCourse.id) setActiveCourse(course);
+    if (course && activeDataset && activeDataset.meta.courseId === undefined) {
+      const tagged: TelemetryDataset = {
+        ...activeDataset,
+        meta: { ...activeDataset.meta, courseId: course.id },
+      };
+      const { id } = tagged.meta;
+      // `recordedDataset` is dropped when the next take starts, so an inspected voyage must not
+      // become it.
+      useAppStore.setState((current) => ({
+        datasetRegistry: current.datasetRegistry.map((entry) =>
+          entry.meta.id === id ? tagged : entry,
+        ),
+        activeDataset: current.activeDatasetId === id ? tagged : current.activeDataset,
+        activeDatasetMeta: current.activeDatasetId === id ? tagged.meta : current.activeDatasetMeta,
+        recordedDataset: current.recordedDataset?.meta.id === id ? tagged : current.recordedDataset,
+      }));
+    }
     useAppStore.getState().setAnalyticsDrawerOpen(true);
     useAppStore.getState().setTacticalChartOpen(true);
     if (seekTimeSec > 0) {
@@ -346,6 +370,7 @@ export function createTrainingController(
         isRecording: false,
         activeMissionId: null,
         missionStatus: "idle",
+        activeCourse: DEFAULT_COURSE_SPEC,
         ...(clearGhost ? { ghostDatasetId: null } : {}),
       };
     });

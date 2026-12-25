@@ -870,6 +870,44 @@ describe("Layering Fix regressions (D1–D15 & No-Go Story)", () => {
     expect(simPanel.contains(apPopover)).toBe(false);
   });
 
+  it("draws harbor obstacles on the chart only when the 3D scene shows them", () => {
+    let breakwaters = 0;
+    const context = new Proxy({} as Record<string, unknown>, {
+      get: (target, key: string) => {
+        if (key in target) return target[key];
+        if (key === "measureText") return () => ({ width: 10 });
+        if (key === "fillRect") {
+          return () => {
+            if (target.fillStyle === "rgba(100, 116, 139, 0.85)") breakwaters++;
+          };
+        }
+        return () => ({ addColorStop() {} });
+      },
+    });
+    const getContext = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(context as unknown as null);
+    try {
+      const harbor = getCoursePreset("nearshore-harbor");
+      const dataset = makeTestDataset();
+      const inHarbor = { ...dataset, meta: { ...dataset.meta, courseId: harbor.id } };
+      const drawnFor = (patch: Partial<ReturnType<typeof useAppStore.getState>>) => {
+        useAppStore.setState({ tacticalChartOpen: true, activeCourse: harbor, ...patch });
+        breakwaters = 0;
+        renderWithI18n(<TacticalChart2D />);
+        const count = breakwaters;
+        cleanup();
+        return count;
+      };
+      expect(drawnFor({ mode: "simulation", activeDataset: dataset })).toBeGreaterThanOrEqual(4);
+      expect(drawnFor({ mode: "replay", activeDataset: inHarbor })).toBeGreaterThanOrEqual(4);
+      expect(drawnFor({ mode: "replay", activeDataset: dataset })).toBe(0);
+      expect(drawnFor({ mode: "live", activeDataset: inHarbor })).toBe(0);
+    } finally {
+      getContext.mockRestore();
+    }
+  });
+
   it("D5/D9: TacticalChart2D locks section width to canvas and auto-collapses Training HUD on expand", () => {
     useAppStore.setState({
       mode: "training",

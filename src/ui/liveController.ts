@@ -13,7 +13,12 @@ import {
 } from "@/contracts";
 import { liveBuffer, recordingBuffer, useAppStore } from "@/store";
 import { getActiveLocale } from "./i18n";
-import { ensureRecordingAutoStopSync, registerBeforeLeaveLive, switchMode } from "./recording";
+import {
+  clearObstacleCourse,
+  ensureRecordingAutoStopSync,
+  registerBeforeLeaveLive,
+  switchMode,
+} from "./recording";
 import { persistVoyage } from "./voyageLibrary";
 
 export interface LiveStreamController {
@@ -97,6 +102,8 @@ export function createLiveStreamController(
     if (current.mode !== "live") {
       switchMode("live");
     }
+    // A reconnect skips switchMode, so a harbor applied since then is cleared here.
+    clearObstacleCourse();
 
     const activePort = ensurePort();
     detachListeners();

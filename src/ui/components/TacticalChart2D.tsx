@@ -21,6 +21,7 @@ import {
   createGeoProjector,
   getVesselProfile,
   headingToForwardXZ,
+  shouldRenderHarborObstacles,
   type VoyageAnalyticsPoint,
 } from "@/domain";
 import { multiVesselChannel, telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
@@ -751,8 +752,16 @@ export function TacticalChart2D() {
       ctx.restore();
     }
 
-    for (const obstacle of activeCourse.obstacles) {
-      drawHarborObstacle(ctx, obstacle, viewport);
+    if (
+      shouldRenderHarborObstacles({
+        mode,
+        course: activeCourse,
+        activeDatasetMeta: activeDataset?.meta ?? null,
+      })
+    ) {
+      for (const obstacle of activeCourse.obstacles) {
+        drawHarborObstacle(ctx, obstacle, viewport);
+      }
     }
 
     // Comparison & ghost boat tracks overlaid beneath the primary track.

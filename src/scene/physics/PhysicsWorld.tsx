@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CapsuleCollider,
   CuboidCollider,
+  CylinderCollider,
   Physics,
   RigidBody,
   useAfterPhysicsStep,
@@ -28,17 +29,22 @@ import {
 } from "@/contracts";
 import {
   computeForceBreakdownInto,
+  computeHullColliderGeometry,
   createAutopilotController,
   createMutableForceTorqueResult,
   createSailboatPhysicsModel,
   createWaveFieldSampler,
   createWindModel,
   evaluateWindAt,
+  getChannelPostCollisionRadiusM,
+  getObstacleCollisionPaddingM,
   getVesselProfile,
   isManeuverAssistComplete,
   isOutOfCourseBounds,
   isWithinManeuverHeadingBand,
   normalizeAngle2Pi,
+  resolveCourseResetPose,
+  resolveSafeVesselPose,
   shortestAngleDelta,
 } from "@/domain";
 import {
@@ -65,6 +71,8 @@ const TRIM_BLEND = 1 - Math.exp(-STEP_SEC / 0.4);
 const RUDDER_SERVO_BLEND = 1 - Math.exp(-STEP_SEC / 0.15);
 const OBSTACLE_COLLISION_COOLDOWN_SEC = 0.35;
 const BOUNDARY_COLLISION_COOLDOWN_SEC = 6.0;
+/** Collider top for floating docks, above the hull's widest line on a 3 m wave crest. */
+const MIN_DOCK_COLLIDER_TOP_M = 2.4;
 const ZERO: Vec3 = { x: 0, y: 0, z: 0 };
 const IDENTITY_QUAT = { x: 0, y: 0, z: 0, w: 1 };
 
@@ -141,17 +149,20 @@ function createSimulation(simClock: SimClock) {
 
   function synchronize(body: RapierRigidBody, state: AppState): void {
     autopilotController.reset();
-    // No handoff pose means a start at the origin. Reading that from the store, not from a version
-    // change, honors a reset requested before this body existed (Rapier loads behind Suspense).
-    const atOrigin = state.handoffPose === null;
-    if (atOrigin) telemetryChannel.reset();
+    // No handoff pose means a start at the course spawn, or at the origin when the course has none.
+    // Reading that from the store, not from a version change, honors a reset requested before this
+    // body existed (Rapier loads behind Suspense).
+    const atStart = state.handoffPose === null;
+    if (atStart) telemetryChannel.reset();
     const live = telemetryChannel.getLiveFrame();
-    const sourcePose = state.handoffPose ?? live;
-    const pose = handoffPose(sourcePose);
-    const handoffAngvel = atOrigin
+    const vessel = getVesselProfile(state.vesselProfileId);
+    const requested =
+      state.handoffPose ?? resolveCourseResetPose(state.activeCourse, vessel) ?? live;
+    const safe = resolveSafeVesselPose(requested, state.activeCourse, vessel);
+    const pose = handoffPose(safe.pose);
+    const handoffAngvel = atStart
       ? ZERO
-      : (state.handoffPose?.angularVelocityWorld ??
-        estimateAngularVelocityFromHistory(telemetryChannel));
+      : (safe.pose.angularVelocityWorld ?? estimateAngularVelocityFromHistory(telemetryChannel));
 
     body.setTranslation(pose.translation, true);
     body.setRotation(pose.rotation, true);
@@ -169,10 +180,10 @@ function createSimulation(simClock: SimClock) {
     maneuverElapsedSec = 0;
     maneuverClearQueued = false;
     lastStoreRudderRad = state.controls.rudderAngleRad;
-    sheets.mainSailAngleRad = atOrigin
+    sheets.mainSailAngleRad = atStart
       ? live.mainSailAngleRad
       : (state.handoffPose?.mainSailAngleRad ?? live.mainSailAngleRad);
-    sheets.jibSailAngleRad = atOrigin
+    sheets.jibSailAngleRad = atStart
       ? live.jibSailAngleRad
       : (state.handoffPose?.jibSailAngleRad ?? live.jibSailAngleRad);
     lastStoreMainSailRad = state.controls.mainSailAngleRad;
@@ -180,7 +191,7 @@ function createSimulation(simClock: SimClock) {
     manualMainTargetRad = state.controls.mainSailAngleRad;
     manualJibTargetRad = state.controls.jibSailAngleRad;
 
-    if (atOrigin) {
+    if (atStart) {
       sheets.rudderAngleRad = state.controls.rudderAngleRad;
       publish(body, state);
     } else {
@@ -189,6 +200,10 @@ function createSimulation(simClock: SimClock) {
       // Runs inside useEffect / store subscription (never inside useFrame) so manual helm starts smoothly.
       if (Math.abs(handoffRudder - state.controls.rudderAngleRad) > 1e-6) {
         useAppStore.getState().setControls({ rudderAngleRad: handoffRudder });
+      }
+      if (safe.relocated) {
+        restartTrack(body, state);
+        return;
       }
       stepMultiVesselTracks(
         fleetStepper,
@@ -202,6 +217,30 @@ function createSimulation(simClock: SimClock) {
         "start",
       );
     }
+  }
+
+  /** Drops the track behind a teleport and publishes the new position at the current time. */
+  function restartTrack(body: RapierRigidBody, state: AppState): void {
+    telemetryChannel.reset();
+    publish(body, state);
+  }
+
+  /** Moves the hull to clear water when a new course or vessel makes it overlap an obstacle. */
+  function escapeObstacles(body: RapierRigidBody, state: AppState): void {
+    if (state.activeCourse.obstacles.length === 0) return;
+    readPose(hull, body.translation(), body.rotation(), body.linvel());
+    const vessel = getVesselProfile(state.vesselProfileId);
+    const safe = resolveSafeVesselPose(hull, state.activeCourse, vessel);
+    if (!safe.relocated) return;
+    const pose = handoffPose(safe.pose);
+    autopilotController.reset();
+    body.setTranslation(pose.translation, true);
+    body.setRotation(pose.rotation, true);
+    body.setLinvel(pose.linvel, true);
+    body.setAngvel(pose.angvel, true);
+    body.resetForces(false);
+    body.resetTorques(false);
+    restartTrack(body, state);
   }
 
   function beforeStep(body: RapierRigidBody, state: AppState): void {
@@ -461,7 +500,7 @@ function createSimulation(simClock: SimClock) {
     clearMultiVesselStepper(fleetStepper, multiVesselChannel);
   }
 
-  return { synchronize, beforeStep, publish, clearFleet };
+  return { synchronize, escapeObstacles, beforeStep, publish, clearFleet };
 }
 
 function applyVesselMassProperties(body: RapierRigidBody, vessel: VesselProfile): void {
@@ -475,23 +514,18 @@ function applyVesselMassProperties(body: RapierRigidBody, vessel: VesselProfile)
   body.recomputeMassPropertiesFromColliders();
 }
 
-function computeHullColliderGeometry(vessel: VesselProfile) {
-  const { loaM, beamM, draftM, freeboardM } = vessel.dimensions;
-  const hullRadius = Math.min(beamM * 0.48, 1.8);
-  const hullHalfLength = Math.max(0.25, loaM * 0.5 - hullRadius);
-  const hullCenterY = freeboardM * 0.15;
-  const keelHalfWidth = Math.max(0.12, beamM * 0.08);
-  const keelHalfHeight = Math.max(0.2, draftM * 0.45);
-  const keelHalfLength = Math.max(0.35, loaM * 0.14);
-  const keelCenterY = -draftM * 0.5;
+/** Raises low docks so storm waves cannot lift the hull over their edge onto the deck. */
+export function computeObstacleColliderGeometry(obstacle: HarborObstacleSpec) {
+  const isDock = obstacle.kind !== "breakwater" && obstacle.kind !== "channel-post";
+  const bottomY = obstacle.center.y - obstacle.halfExtents.y;
+  const nominalTopY = obstacle.center.y + obstacle.halfExtents.y;
+  const topY = isDock ? Math.max(nominalTopY, MIN_DOCK_COLLIDER_TOP_M) : nominalTopY;
+  const paddingM = getObstacleCollisionPaddingM(obstacle);
   return {
-    hullRadius,
-    hullHalfLength,
-    hullCenterY,
-    keelHalfWidth,
-    keelHalfHeight,
-    keelHalfLength,
-    keelCenterY,
+    halfX: obstacle.halfExtents.x + paddingM,
+    halfY: (topY - bottomY) / 2,
+    halfZ: obstacle.halfExtents.z + paddingM,
+    offsetY: (topY + bottomY) / 2 - obstacle.center.y,
   };
 }
 
@@ -501,6 +535,7 @@ function FixedHarborObstacle({ obstacle }: { readonly obstacle: HarborObstacleSp
     () => ({ collisionRole, targetId: obstacle.id }),
     [collisionRole, obstacle.id],
   );
+  const geom = computeObstacleColliderGeometry(obstacle);
   return (
     <RigidBody
       name={`physics-obstacle-${obstacle.id}`}
@@ -510,11 +545,20 @@ function FixedHarborObstacle({ obstacle }: { readonly obstacle: HarborObstacleSp
       colliders={false}
       userData={userData}
     >
-      <CuboidCollider
-        args={[obstacle.halfExtents.x, obstacle.halfExtents.y, obstacle.halfExtents.z]}
-        restitution={0.2}
-        friction={0.4}
-      />
+      {obstacle.kind === "channel-post" ? (
+        <CylinderCollider
+          args={[geom.halfY, getChannelPostCollisionRadiusM(obstacle)]}
+          restitution={0.2}
+          friction={0.4}
+        />
+      ) : (
+        <CuboidCollider
+          args={[geom.halfX, geom.halfY, geom.halfZ]}
+          position={[0, geom.offsetY, 0]}
+          restitution={0.2}
+          friction={0.4}
+        />
+      )}
     </RigidBody>
   );
 }
@@ -566,6 +610,11 @@ function SimulationBody({ simClock }: { readonly simClock: SimClock }) {
       if (!isPhysicsMode(previous.mode) || state.simResetVersion !== previous.simResetVersion) {
         lastObstacleHitRef.current.clear();
         simulation.synchronize(body, state);
+      } else if (
+        state.activeCourse !== previous.activeCourse ||
+        state.vesselProfileId !== previous.vesselProfileId
+      ) {
+        simulation.escapeObstacles(body, state);
       }
     });
     return () => {
@@ -626,6 +675,7 @@ function SimulationBody({ simClock }: { readonly simClock: SimClock }) {
       linearDamping={0}
       angularDamping={0}
       canSleep={false}
+      ccd={true}
       userData={vesselUserData}
       onCollisionEnter={handleCollisionEnter}
     >

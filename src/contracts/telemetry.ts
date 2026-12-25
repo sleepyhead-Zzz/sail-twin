@@ -66,6 +66,8 @@ export interface TelemetryDatasetMeta {
   readonly seaState?: DatasetSeaState;
   /** Optional structured auto-generated name metadata so display titles follow locale changes. */
   readonly autoName?: DatasetAutoName;
+  /** Optional id of the course this voyage was sailed on. */
+  readonly courseId?: string;
 }
 
 export interface TelemetryDataset {

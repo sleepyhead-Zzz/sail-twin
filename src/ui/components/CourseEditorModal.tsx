@@ -9,10 +9,16 @@ import {
   type CourseSpec,
   type RoundingDirection,
 } from "@/contracts";
-import { BUILTIN_COURSE_PRESET_IDS, getCoursePreset } from "@/domain";
-import { useAppStore } from "@/store";
+import {
+  BUILTIN_COURSE_PRESET_IDS,
+  getCoursePreset,
+  getVesselProfile,
+  resolveCourseResetPose,
+} from "@/domain";
+import { collisionChannel, useAppStore } from "@/store";
 import { i18next } from "../i18n";
 import { useSafeDialogBackdrop } from "../layers";
+import { restartTrackAt, switchMode } from "../recording";
 import { persistCustomCourse, removeCustomCourse } from "../voyageLibrary";
 import { FOCUS_RING } from "./controls";
 
@@ -99,6 +105,28 @@ export function finalizeCustomCourse(draft: CourseSpec, defaultName?: string): C
   };
 }
 
+/**
+ * Applies a course from any mode. Solid obstacles need collision physics, so a harbor applied in
+ * live or replay starts a simulation at the course's safe start position.
+ */
+export function applyCourseWithModeGuard(course: CourseSpec): void {
+  const { mode, setActiveCourse, vesselProfileId } = useAppStore.getState();
+  const needsPhysics = course.obstacles.length > 0 && (mode === "live" || mode === "replay");
+  if (!needsPhysics) {
+    setActiveCourse(course);
+    return;
+  }
+  switchMode("simulation");
+  const handoffPose = resolveCourseResetPose(course, getVesselProfile(vesselProfileId));
+  if (handoffPose) restartTrackAt(handoffPose);
+  collisionChannel.reset();
+  useAppStore.setState((state) => ({
+    activeCourse: course,
+    handoffPose,
+    simResetVersion: state.simResetVersion + 1,
+  }));
+}
+
 const INPUT = `h-7 rounded-md border border-white/10 bg-slate-900 px-2 text-xs text-slate-100 ${FOCUS_RING}`;
 
 export function CourseEditorModal() {
@@ -108,7 +136,6 @@ export function CourseEditorModal() {
   const open = useAppStore((state) => state.courseEditorOpen);
   const setOpen = useAppStore((state) => state.setCourseEditorOpen);
   const activeCourse = useAppStore((state) => state.activeCourse);
-  const setActiveCourse = useAppStore((state) => state.setActiveCourse);
   const customCourses = useAppStore((state) => state.customCourses);
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
   const backdropHandlers = useSafeDialogBackdrop(handleClose);
@@ -129,14 +156,14 @@ export function CourseEditorModal() {
   }
 
   function handleApply() {
-    setActiveCourse(draft);
+    applyCourseWithModeGuard(draft);
     setOpen(false);
   }
 
   async function handleSaveCustom() {
     const saved = finalizeCustomCourse(draft);
     await persistCustomCourse(saved);
-    setActiveCourse(saved);
+    applyCourseWithModeGuard(saved);
     setOpen(false);
   }
 

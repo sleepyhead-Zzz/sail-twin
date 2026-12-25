@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_RUDDER_RAD, TELEMETRY_FIELD_KEYS, isFiniteTelemetryFrame } from "@/contracts";
 import {
   MISSION_IDS,
+  doesHullOverlapAnyObstacle,
   evaluateMissionRun,
   getCoursePreset,
   getMissionSpec,
@@ -25,6 +26,7 @@ describe("createCoachReferenceTrack", () => {
           : getCoursePreset(spec.coursePresetId);
 
       expect(track.meta.id).toBe(`coach-${missionId}`);
+      expect(track.meta.courseId).toBe(course.id);
       expect(track.meta.frameCount).toBe(track.frames.length);
       expect(track.meta.originGeo).not.toBeNull();
       expect(track.seaState).toEqual(spec.seaState);
@@ -56,7 +58,10 @@ describe("createCoachReferenceTrack", () => {
   it("keeps the harbor-approach coach track clear of all nearshore breakwater and dock obstacles", () => {
     const track = createCoachReferenceTrack("harbor-approach");
     const harbor = getCoursePreset("nearshore-harbor");
+    const vessel = getVesselProfile(getMissionSpec("harbor-approach").vesselProfileId);
+    expect(track.meta.courseId).toBe("course-nearshore-harbor");
     for (const f of track.frames) {
+      expect(doesHullOverlapAnyObstacle(f, vessel, harbor.obstacles)).toBeNull();
       for (const obs of harbor.obstacles) {
         const insideX = Math.abs(f.x - obs.x) < obs.halfWidthM + 2;
         const insideZ = Math.abs(f.z - obs.z) < obs.halfLengthM + 2;

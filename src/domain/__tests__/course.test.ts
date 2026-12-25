@@ -1,15 +1,35 @@
 import { describe, expect, it } from "vitest";
-import type { CourseGateSpec, CourseMarkSpec, Vec2 } from "@/contracts";
+import {
+  DEFAULT_COURSE_SPEC,
+  createHarborObstacle,
+  type AppMode,
+  type CourseGateSpec,
+  type CourseMarkSpec,
+  type CourseSpec,
+  type SailboatPoseSnapshot,
+  type TelemetryDatasetMeta,
+  type Vec2,
+} from "@/contracts";
 import {
   BUILTIN_COURSE_PRESET_IDS,
   COURSE_PRESETS,
+  computeHullColliderGeometry,
   createMarkRoundingTracker,
   didCrossGate,
   distanceToCourseBoundaryM,
+  doesHullOverlapAnyObstacle,
+  doesHullOverlapObstacle,
   getCoursePreset,
+  getObstacleCollisionPaddingM,
   isOutOfCourseBounds,
+  resolveCourseById,
+  resolveCourseResetPose,
+  resolveDatasetCourseId,
+  resolveSafeVesselPose,
+  shouldRenderHarborObstacles,
   stepMarkRounding,
 } from "../course";
+import { getVesselProfile } from "../vessels";
 
 function tracePath(mark: CourseMarkSpec, points: readonly Vec2[]) {
   let tracker = createMarkRoundingTracker();
@@ -182,5 +202,312 @@ describe("course boundary checks", () => {
     };
     expect(distanceToCourseBoundaryM({ x: 10_000, z: 10_000 }, unbounded)).toBeNull();
     expect(isOutOfCourseBounds({ x: 10_000, z: 10_000 }, unbounded)).toBe(false);
+  });
+});
+
+function makePose(patch: Partial<SailboatPoseSnapshot> = {}): SailboatPoseSnapshot {
+  return {
+    x: 0,
+    y: 0,
+    z: 0,
+    headingRad: 0,
+    pitchRad: 0,
+    rollRad: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    ...patch,
+  };
+}
+
+function makeMeta(patch: Partial<TelemetryDatasetMeta> = {}): TelemetryDatasetMeta {
+  return {
+    id: "take-1",
+    name: "Take",
+    source: "recorded",
+    durationSec: 1,
+    frameCount: 2,
+    originGeo: null,
+    ...patch,
+  };
+}
+
+describe("shouldRenderHarborObstacles", () => {
+  const harbor = getCoursePreset("nearshore-harbor");
+  const visible = (
+    mode: AppMode,
+    activeDatasetMeta: TelemetryDatasetMeta | null,
+    course: CourseSpec = harbor,
+  ) => shouldRenderHarborObstacles({ mode, course, activeDatasetMeta });
+
+  it("shows obstacles in both physics modes and never in live mode", () => {
+    const tagged = makeMeta({ courseId: harbor.id });
+    expect(visible("simulation", null)).toBe(true);
+    expect(visible("training", null)).toBe(true);
+    expect(visible("live", null)).toBe(false);
+    expect(visible("live", tagged)).toBe(false);
+    expect(visible("simulation", tagged, DEFAULT_COURSE_SPEC)).toBe(false);
+  });
+
+  it("shows obstacles in replay only for a voyage that belongs to the active harbor course", () => {
+    expect(visible("replay", null)).toBe(false);
+    expect(visible("replay", makeMeta())).toBe(false);
+    expect(visible("replay", makeMeta({ courseId: DEFAULT_COURSE_SPEC.id }))).toBe(false);
+    expect(visible("replay", makeMeta({ courseId: harbor.id }))).toBe(true);
+
+    const customHarbor: CourseSpec = { ...harbor, id: "custom-course-1", presetId: "custom" };
+    expect(visible("replay", makeMeta({ courseId: customHarbor.id }), customHarbor)).toBe(true);
+    expect(visible("replay", makeMeta({ courseId: harbor.id }), customHarbor)).toBe(false);
+  });
+
+  it("recognizes untagged harbor-approach voyages, but an explicit courseId always wins", () => {
+    const autoName = { kind: "mission", missionId: "harbor-approach", stamp: "10:00:00" } as const;
+    expect(visible("replay", makeMeta({ autoName }))).toBe(true);
+    expect(visible("replay", makeMeta({ id: "coach-harbor-approach" }))).toBe(true);
+    expect(
+      visible("replay", makeMeta({ autoName: { ...autoName, missionId: "tack-drill" } })),
+    ).toBe(false);
+    expect(visible("replay", makeMeta({ autoName, courseId: DEFAULT_COURSE_SPEC.id }))).toBe(false);
+    expect(visible("replay", makeMeta({ autoName }), { ...harbor, presetId: "custom" })).toBe(
+      false,
+    );
+  });
+
+  it("recognizes a renamed harbor-approach voyage by its id", () => {
+    const renamed = makeMeta({ id: "mission-harbor-approach-1700000000000-1", name: "My run" });
+    expect(resolveDatasetCourseId(renamed)).toBe("course-nearshore-harbor");
+    expect(visible("replay", renamed)).toBe(true);
+
+    const otherMission = makeMeta({ id: "mission-tack-drill-1700000000000-1" });
+    expect(resolveDatasetCourseId(otherMission)).toBeNull();
+    expect(visible("replay", otherMission)).toBe(false);
+    const retagged = { ...renamed, courseId: DEFAULT_COURSE_SPEC.id };
+    expect(resolveDatasetCourseId(retagged)).toBe(DEFAULT_COURSE_SPEC.id);
+  });
+});
+
+describe("hull vs harbor obstacle overlap", () => {
+  const harbor = getCoursePreset("nearshore-harbor");
+  const racer = getVesselProfile("racer-11m");
+
+  it("sizes the hull capsule to the visual hull for every vessel", () => {
+    for (const id of ["trainer-7m", "racer-11m", "cruiser-13m"] as const) {
+      const vessel = getVesselProfile(id);
+      const { hullRadius, hullHalfLength } = computeHullColliderGeometry(vessel);
+      expect(hullRadius).toBeGreaterThanOrEqual(1.85 * vessel.visualScale);
+      expect(hullRadius).toBeGreaterThanOrEqual(vessel.dimensions.beamM * 0.5);
+      expect(hullHalfLength + hullRadius).toBeCloseTo(vessel.dimensions.loaM * 0.5, 10);
+    }
+  });
+
+  it("pads each obstacle kind to its visual envelope", () => {
+    const byId = (id: string) => harbor.obstacles.find((o) => o.id === id)!;
+    expect(getObstacleCollisionPaddingM(byId("bw-east"))).toBe(0.15);
+    expect(getObstacleCollisionPaddingM(byId("dock-main"))).toBe(0.25);
+    expect(getObstacleCollisionPaddingM(byId("post-entrance-port"))).toBe(0.05);
+  });
+
+  it("detects the reported boat-inside-east-breakwater pose", () => {
+    const pose = makePose({ x: 30.5, z: 2.2, headingRad: Math.PI / 2 });
+    expect(doesHullOverlapAnyObstacle(pose, racer, harbor.obstacles)?.id).toBe("bw-east");
+    expect(doesHullOverlapAnyObstacle(makePose(), racer, harbor.obstacles)).toBeNull();
+    expect(doesHullOverlapAnyObstacle(pose, racer, [])).toBeNull();
+  });
+
+  it("is exact to the centimetre for bow-on and beam-on contact", () => {
+    const wall = createHarborObstacle({
+      id: "wall",
+      label: "Wall",
+      kind: "breakwater",
+      x: 0,
+      z: 0,
+      halfWidthM: 20,
+      halfLengthM: 2,
+      heightM: 6,
+    });
+    const { hullRadius } = computeHullColliderGeometry(racer);
+    const bowOn = 2.15 + 5.5;
+    expect(doesHullOverlapObstacle(makePose({ z: bowOn - 0.01 }), racer, wall)).toBe(true);
+    expect(doesHullOverlapObstacle(makePose({ z: bowOn + 0.01 }), racer, wall)).toBe(false);
+    expect(doesHullOverlapObstacle(makePose({ z: bowOn + 0.01 }), racer, wall, 0.5)).toBe(true);
+
+    const beamOn = 2.15 + hullRadius;
+    const east = Math.PI / 2;
+    expect(
+      doesHullOverlapObstacle(makePose({ z: beamOn - 0.01, headingRad: east }), racer, wall),
+    ).toBe(true);
+    expect(
+      doesHullOverlapObstacle(makePose({ z: beamOn + 0.01, headingRad: east }), racer, wall),
+    ).toBe(false);
+  });
+
+  it("detects a hull straddling a thin wall and one brushing a corner with its side", () => {
+    const thin = createHarborObstacle({
+      id: "thin",
+      label: "Thin",
+      kind: "pier",
+      x: 0,
+      z: 0,
+      halfWidthM: 10,
+      halfLengthM: 0.1,
+      heightM: 4,
+    });
+    // Both cap centers are clear of the wall; only the hull axis crosses it.
+    expect(doesHullOverlapObstacle(makePose(), racer, thin)).toBe(true);
+
+    const block = createHarborObstacle({ ...thin, halfWidthM: 1, halfLengthM: 1 });
+    // The axis of a boat on a 45 degree heading passes the (1.25, 1.25) corner amidships.
+    const atCorner = (gap: number) => {
+      const offset = 1.25 + gap / Math.SQRT2;
+      return makePose({ x: offset, z: offset, headingRad: Math.PI / 4 });
+    };
+    const { hullRadius } = computeHullColliderGeometry(racer);
+    expect(doesHullOverlapObstacle(atCorner(hullRadius - 0.02), racer, block)).toBe(true);
+    expect(doesHullOverlapObstacle(atCorner(hullRadius + 0.02), racer, block)).toBe(false);
+  });
+
+  it("honors clockwise obstacle yaw", () => {
+    const rotated = createHarborObstacle({
+      id: "rotated",
+      label: "Rotated",
+      kind: "breakwater",
+      x: 100,
+      z: 50,
+      halfWidthM: 30,
+      halfLengthM: 1,
+      heightM: 6,
+      yawRad: Math.PI / 4,
+    });
+    // Clockwise from above turns the local +X (east) end toward south-east (+X, +Z).
+    const along = 25 / Math.SQRT2;
+    expect(
+      doesHullOverlapObstacle(makePose({ x: 100 + along, z: 50 + along }), racer, rotated),
+    ).toBe(true);
+    expect(
+      doesHullOverlapObstacle(makePose({ x: 100 + along, z: 50 - along }), racer, rotated),
+    ).toBe(false);
+  });
+
+  it("treats channel posts as round pilings", () => {
+    const post = createHarborObstacle({
+      id: "post",
+      label: "Post",
+      kind: "channel-post",
+      x: 0,
+      z: 0,
+      halfWidthM: 1.2,
+      halfLengthM: 1.2,
+      heightM: 8,
+    });
+    const { hullRadius } = computeHullColliderGeometry(racer);
+    const reach = 1.25 + hullRadius;
+    expect(doesHullOverlapObstacle(makePose({ x: reach - 0.01 }), racer, post)).toBe(true);
+    expect(doesHullOverlapObstacle(makePose({ x: reach + 0.01 }), racer, post)).toBe(false);
+    const diagonal = (reach + 0.01) / Math.SQRT2;
+    expect(
+      doesHullOverlapObstacle(
+        makePose({ x: diagonal, z: diagonal, headingRad: Math.PI / 4 }),
+        racer,
+        post,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("course lookup and safe vessel placement", () => {
+  const harbor = getCoursePreset("nearshore-harbor");
+  const racer = getVesselProfile("racer-11m");
+  const insideWall = makePose({
+    x: 30.5,
+    y: 0.7,
+    z: 2.2,
+    headingRad: Math.PI / 2,
+    pitchRad: 0.1,
+    rollRad: -0.3,
+    vx: 3,
+    vy: 0.4,
+    vz: 0.2,
+    angularVelocityWorld: { x: 0.1, y: 0.2, z: 0.3 },
+  });
+  const atRest = {
+    y: 0,
+    pitchRad: 0,
+    rollRad: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    angularVelocityWorld: { x: 0, y: 0, z: 0 },
+  };
+
+  it("resolves presets, the open-water default, and custom courses by id", () => {
+    const custom: CourseSpec = { ...harbor, id: "custom-course-7", presetId: "custom" };
+    expect(resolveCourseById(harbor.id, [])).toBe(harbor);
+    expect(resolveCourseById(DEFAULT_COURSE_SPEC.id, [])).toBe(DEFAULT_COURSE_SPEC);
+    expect(resolveCourseById(custom.id, [custom])).toBe(custom);
+    expect(resolveCourseById(custom.id, [])).toBeNull();
+  });
+
+  it("returns a clear pose untouched, including on obstacle-free courses", () => {
+    const clear = makePose({ x: 3, z: -60, vx: 2 });
+    const kept = resolveSafeVesselPose(clear, harbor, racer);
+    expect(kept.relocated).toBe(false);
+    expect(kept.pose).toBe(clear);
+    expect(resolveSafeVesselPose(insideWall, DEFAULT_COURSE_SPEC, racer).pose).toBe(insideWall);
+  });
+
+  it("moves an embedded hull to a resting pose at the course spawn", () => {
+    const { pose, relocated } = resolveSafeVesselPose(insideWall, harbor, racer);
+    expect(relocated).toBe(true);
+    expect(pose).toEqual({ ...atRest, x: 0, z: -95, headingRad: Math.PI });
+    expect(doesHullOverlapAnyObstacle(pose, racer, harbor.obstacles)).toBeNull();
+  });
+
+  it("searches for nearby clear water when the spawn is missing or blocked", () => {
+    const { spawnPose: _spawn, ...withoutSpawn } = harbor;
+    void _spawn;
+    const blocked: CourseSpec = { ...harbor, spawnPose: { x: 60, z: 0, headingRad: 0 } };
+    for (const course of [withoutSpawn, blocked]) {
+      const { pose, relocated } = resolveSafeVesselPose(insideWall, course, racer);
+      expect(relocated).toBe(true);
+      expect(pose).toMatchObject({ ...atRest, headingRad: insideWall.headingRad });
+      expect(doesHullOverlapAnyObstacle(pose, racer, course.obstacles, 0.99)).toBeNull();
+      expect(Math.hypot(pose.x - insideWall.x, pose.z - insideWall.z)).toBeLessThanOrEqual(24);
+    }
+  });
+
+  it("still finds clear water when an obstacle is wider than the search rings", () => {
+    const slab = createHarborObstacle({
+      id: "slab",
+      label: "Slab",
+      kind: "breakwater",
+      x: 10,
+      z: -5,
+      halfWidthM: 90,
+      halfLengthM: 80,
+      heightM: 6,
+      yawRad: 0.3,
+    });
+    const course: CourseSpec = { ...DEFAULT_COURSE_SPEC, obstacles: [slab] };
+    const { pose, relocated } = resolveSafeVesselPose(makePose(), course, racer);
+    expect(relocated).toBe(true);
+    expect(doesHullOverlapAnyObstacle(pose, racer, course.obstacles)).toBeNull();
+  });
+
+  it("keeps reset-to-origin for open water and uses a clear spawn elsewhere", () => {
+    expect(resolveCourseResetPose(DEFAULT_COURSE_SPEC, racer)).toBeNull();
+    expect(resolveCourseResetPose(harbor, racer)).toEqual({
+      ...atRest,
+      x: 0,
+      z: -95,
+      headingRad: Math.PI,
+    });
+
+    const originBlocked: CourseSpec = {
+      ...DEFAULT_COURSE_SPEC,
+      obstacles: [{ ...harbor.obstacles[4]!, x: 0, z: 0 }],
+    };
+    const pose = resolveCourseResetPose(originBlocked, racer)!;
+    expect(doesHullOverlapAnyObstacle(pose, racer, originBlocked.obstacles)).toBeNull();
+    expect(Math.hypot(pose.x, pose.z)).toBeGreaterThan(5);
   });
 });

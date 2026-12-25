@@ -462,4 +462,28 @@ describe("createIndexedDbVoyageRepository", () => {
     expect(loadedAfter?.meta.autoName).toBeUndefined();
     expect("autoName" in (loadedAfter?.meta ?? {})).toBe(false);
   });
+
+  it("preserves courseId in summaries and datasets across memory and IndexedDB storage", async () => {
+    const { factory } = createMockIndexedDb();
+    const options = { dbName: "vela-course-id-db", indexedDB: factory };
+    const base = makeDataset("harbor-1", "Harbor Run");
+    const tagged = { ...base, meta: { ...base.meta, courseId: "course-nearshore-harbor" } };
+    const memory = createMemoryVoyageRepository();
+    const writer = createIndexedDbVoyageRepository(options);
+
+    for (const [repo, reader] of [
+      [memory, memory],
+      [writer, createIndexedDbVoyageRepository(options)],
+    ] as const) {
+      expect((await repo.save(tagged)).courseId).toBe("course-nearshore-harbor");
+      await repo.save(makeDataset("plain-1", "Open Water Run"));
+      expect((await repo.rename("harbor-1", "Renamed"))?.courseId).toBe("course-nearshore-harbor");
+
+      const summaries = await reader.list();
+      expect(summaries.find((s) => s.id === "harbor-1")?.courseId).toBe("course-nearshore-harbor");
+      expect((await reader.get("harbor-1"))?.meta.courseId).toBe("course-nearshore-harbor");
+      expect("courseId" in (await reader.get("plain-1"))!.meta).toBe(false);
+    }
+    expect(writer.isPersistent()).toBe(true);
+  });
 });

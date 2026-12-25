@@ -8,6 +8,7 @@ import {
   type Texture,
 } from "three";
 import type { HarborObstacleSpec } from "@/contracts";
+import { shouldRenderHarborObstacles } from "@/domain";
 import { useAppStore } from "@/store";
 import { WAVE_GLSL, oceanWaves } from "../ocean/waveUniforms";
 import { SKY_GLSL, atmosphereUniforms, getWeatherAtmosphere } from "../sky/atmosphere";
@@ -403,19 +404,22 @@ function ChannelPostStructure({
 
 /**
  * Renders procedural PBR nearshore harbor structures (stone breakwaters, timber-concrete floating
- * piers with fenders & bollards, and channel beacons) 1:1 from `activeCourse.obstacles`.
+ * piers with fenders & bollards, and channel beacons) 1:1 from `activeCourse.obstacles`,
+ * whenever `shouldRenderHarborObstacles` allows it.
  */
 export function NearshoreHarbor() {
-  const obstacles = useAppStore((state) => state.activeCourse.obstacles);
+  const mode = useAppStore((state) => state.mode);
+  const course = useAppStore((state) => state.activeCourse);
+  const activeDatasetMeta = useAppStore((state) => state.activeDatasetMeta);
   const weather = useAppStore((state) => state.weatherPreset);
   const materials = useDisposable(createHarborMaterials);
 
-  if (obstacles.length === 0) return null;
+  if (!shouldRenderHarborObstacles({ mode, course, activeDatasetMeta })) return null;
   const nightBoost = getWeatherAtmosphere(weather).navLightStrength;
 
   return (
     <group name="NearshoreHarborRoot">
-      {obstacles.map((obstacle) => {
+      {course.obstacles.map((obstacle) => {
         if (obstacle.kind === "breakwater") {
           return (
             <BreakwaterStructure key={obstacle.id} obstacle={obstacle} materials={materials} />

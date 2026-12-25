@@ -13,6 +13,7 @@ import {
 import {
   computeOptimalVmgAngles,
   computeTackTargetHeading,
+  doesHullOverlapAnyObstacle,
   getCoursePreset,
   getVesselProfile,
   shortestAngleDelta,
@@ -512,6 +513,222 @@ describe("simulation start and Rapier 3D world", () => {
     );
 
     await rig.unmount();
+  });
+
+  describe("harbor obstacle containment", () => {
+    const harbor = getCoursePreset("nearshore-harbor");
+    const racer = getVesselProfile("racer-11m");
+    const overlapped = (pose: { x: number; z: number; headingRad: number }) =>
+      doesHullOverlapAnyObstacle(pose, racer, harbor.obstacles)?.id ?? null;
+    const hullXZ = (rig: Awaited<ReturnType<typeof mountRig>>) => {
+      const { x, z } = rig.vesselObject()!.position;
+      return { x, z };
+    };
+
+    it("relocates a handoff pose inside the east breakwater to the harbor spawn at rest", async () => {
+      const embedded = createNeutralTelemetryFrame({
+        timestampSec: 9,
+        x: 32,
+        z: 2,
+        headingRad: Math.PI / 2,
+        vx: 3,
+        rudderAngleRad: 0.1,
+      });
+      expect(overlapped(embedded)).toBe("bw-east");
+      telemetryChannel.publishFrame({ ...embedded, timestampSec: 8.95, x: 31.85 });
+      telemetryChannel.publishFrame(embedded);
+      useAppStore.getState().setActiveCourse(harbor);
+      useAppStore.getState().setMode("simulation");
+      const rig = await mountRig();
+      await rig.load();
+
+      // The old track is dropped so no line is drawn from the wall to the new position.
+      expect(telemetryChannel.size).toBe(1);
+      const live = telemetryChannel.getLiveFrame();
+      expect(live).toMatchObject({ timestampSec: 9, x: 0, z: -95, vx: 0, vy: 0, vz: 0 });
+      expect(live.headingRad).toBeCloseTo(Math.PI, 6);
+      expect(live.rudderAngleRad).toBeCloseTo(0.1, 6);
+
+      await rig.advance(0.02);
+      expect(telemetryChannel.getLiveFrame().timestampSec).toBeCloseTo(9 + 1 / 60, 10);
+      expect(overlapped(telemetryChannel.getLiveFrame())).toBeNull();
+      await rig.unmount();
+    });
+
+    it("resets to the spawn on a harbor course", async () => {
+      telemetryChannel.publishFrame(replayFrame);
+      useAppStore.getState().setActiveCourse(harbor);
+      useAppStore.getState().setMode("simulation");
+      const rig = await mountRig();
+      await rig.load();
+      await rig.advance(0.1);
+      useAppStore.getState().requestSimReset();
+      expect(telemetryChannel.size).toBe(1);
+      const live = telemetryChannel.getLiveFrame();
+      expect(live).toMatchObject({ timestampSec: 0, x: 0, z: -95, vx: 0, vz: 0 });
+      expect(live.headingRad).toBeCloseTo(Math.PI, 6);
+      await rig.unmount();
+    });
+
+    it("frees the boat when a harbor course is applied on top of it mid-simulation", async () => {
+      const sailing = createNeutralTelemetryFrame({
+        timestampSec: 3,
+        x: 60,
+        z: 0,
+        headingRad: Math.PI / 2,
+        vx: 4,
+      });
+      telemetryChannel.publishFrame(sailing);
+      useAppStore.getState().setMode("simulation");
+      const rig = await mountRig();
+      await rig.load();
+      await rig.advance(0.1);
+      const before = telemetryChannel.getLiveFrame().timestampSec;
+      expect(overlapped(telemetryChannel.getLiveFrame())).toBe("bw-east");
+
+      await act(async () => useAppStore.getState().setActiveCourse(harbor));
+      const live = telemetryChannel.getLiveFrame();
+      expect(live).toMatchObject({ timestampSec: before, x: 0, z: -95, vx: 0, vy: 0, vz: 0 });
+      expect(telemetryChannel.size).toBe(1);
+
+      for (const timeSec of [0.2, 0.3, 0.4]) await rig.advance(timeSec);
+      expect(overlapped(telemetryChannel.getLiveFrame())).toBeNull();
+      expect(hullXZ(rig).z).toBeLessThan(-90);
+      await rig.unmount();
+    });
+
+    it("leaves a boat in clear water alone when the course changes", async () => {
+      telemetryChannel.publishFrame(createNeutralTelemetryFrame({ x: 0, z: 30, vz: -2 }));
+      useAppStore.getState().setMode("simulation");
+      const rig = await mountRig();
+      await rig.load();
+      await rig.advance(0.1);
+      const { x, z, vz } = telemetryChannel.getLiveFrame();
+      const size = telemetryChannel.size;
+      await act(async () => useAppStore.getState().setActiveCourse(harbor));
+      expect(telemetryChannel.getLiveFrame()).toMatchObject({ x, z, vz });
+      expect(telemetryChannel.size).toBe(size);
+      await rig.unmount();
+    });
+
+    it("frees a boat stopped at the breakwater when a longer vessel is selected", async () => {
+      const cruiser = getVesselProfile("cruiser-13m");
+      const stopped = createNeutralTelemetryFrame({ x: 24.3, z: 0, headingRad: Math.PI / 2 });
+      const overlappedAs = (vessel: typeof cruiser) =>
+        doesHullOverlapAnyObstacle(telemetryChannel.getLiveFrame(), vessel, harbor.obstacles)?.id;
+      useAppStore.getState().setVesselProfileId("trainer-7m");
+      useAppStore.getState().setActiveCourse(harbor);
+      telemetryChannel.publishFrame(stopped);
+      useAppStore.getState().setMode("simulation");
+      const rig = await mountRig();
+      await rig.load();
+      await rig.advance(0.02);
+      expect(telemetryChannel.getLiveFrame().x).toBeCloseTo(24.3, 1);
+      expect(overlappedAs(getVesselProfile("trainer-7m"))).toBeUndefined();
+      expect(overlappedAs(cruiser)).toBe("bw-east");
+
+      await act(async () => useAppStore.getState().setVesselProfileId("cruiser-13m"));
+      expect(telemetryChannel.getLiveFrame()).toMatchObject({ x: 0, z: -95, vx: 0, vy: 0, vz: 0 });
+      expect(telemetryChannel.size).toBe(1);
+
+      collisionChannel.reset();
+      for (const timeSec of [0.1, 0.2, 0.3]) {
+        await rig.advance(timeSec);
+        expect(overlappedAs(cruiser)).toBeUndefined();
+      }
+      expect(hullXZ(rig).z).toBeLessThan(-90);
+      const hitIds: string[] = [];
+      collisionChannel.peek((ev) => hitIds.push(ev.targetId));
+      expect(hitIds).toEqual([]);
+      await rig.unmount();
+    });
+
+    /** Drives the hull at a wall in storm conditions and returns its extreme positions. */
+    async function ram(start: { x: number; z: number; headingRad: number }, speedMps: number) {
+      useAppStore.getState().setActiveCourse(harbor);
+      useAppStore.getState().setSeaState({
+        waveHeightM: 3,
+        wavePeriodSec: 7.6,
+        waveDirRad: start.headingRad + Math.PI,
+      });
+      const approach = createNeutralTelemetryFrame({
+        ...start,
+        vx: Math.sin(start.headingRad) * speedMps,
+        vz: -Math.cos(start.headingRad) * speedMps,
+      });
+      telemetryChannel.publishFrame(approach);
+      useAppStore.getState().enterSimulation({
+        mode: "simulation",
+        handoffPose: approach,
+        wind: { trueWindSpeedMps: 20, trueWindDirRad: start.headingRad + Math.PI / 2 },
+      });
+      const rig = await mountRig();
+      await rig.load();
+      let maxX = -Infinity;
+      let maxZ = -Infinity;
+      let maxY = -Infinity;
+      const breaches: string[] = [];
+      for (let step = 1; step <= 600; step++) {
+        await rig.advance(step / 60);
+        const live = telemetryChannel.getLiveFrame();
+        maxX = Math.max(maxX, live.x);
+        maxZ = Math.max(maxZ, live.z);
+        maxY = Math.max(maxY, live.y);
+        // Allows for contact softness and hull tilt, but not for a visible intrusion.
+        const hit = doesHullOverlapAnyObstacle(live, racer, harbor.obstacles, -0.15);
+        if (hit) breaches.push(`${hit.id}@${step}`);
+      }
+      const hits: CollisionEvent[] = [];
+      collisionChannel.peek((ev) => hits.push({ ...ev }));
+      await rig.unmount();
+      return { maxX, maxZ, maxY, breaches, hits, hitIds: hits.map((ev) => ev.targetId) };
+    }
+
+    it("stops the visual hull at the breakwater end in a storm", async () => {
+      const { maxX, breaches, hitIds } = await ram({ x: 12, z: 0, headingRad: Math.PI / 2 }, 9);
+      expect(hitIds).toContain("bw-east");
+      expect(breaches).toEqual([]);
+      expect(maxX).toBeLessThan(27.85);
+    }, 20_000);
+
+    it("keeps 3 m storm waves from lifting the hull onto the low marina pier", async () => {
+      const { maxZ, maxY, breaches, hitIds } = await ram({ x: 0, z: 88, headingRad: Math.PI }, 9);
+      expect(hitIds).toContain("dock-main");
+      expect(maxY).toBeGreaterThan(0.5);
+      expect(breaches).toEqual([]);
+      expect(maxZ).toBeLessThan(102.25);
+    }, 20_000);
+
+    it("stops the hull at the collision radius of a channel post", async () => {
+      const { breaches, hits } = await ram({ x: 26, z: -20, headingRad: Math.PI }, 9);
+      expect(hits[0]?.targetId).toBe("post-entrance-port");
+      // Bow contact: post center z -7, minus the 1.25 m post radius and the 5.5 m half hull length.
+      expect(Math.abs(hits[0]!.worldZ + 13.75)).toBeLessThan(0.3);
+      expect(breaches).toEqual([]);
+    }, 20_000);
+
+    it("fits colliders around every obstacle and raises low docks above wave crests", async () => {
+      const { computeObstacleColliderGeometry } = await import("../physics/PhysicsWorld");
+      const docks = harbor.obstacles.filter((o) => o.kind === "dock");
+      expect(docks).toHaveLength(3);
+      for (const obstacle of harbor.obstacles) {
+        const geom = computeObstacleColliderGeometry(obstacle);
+        const centerY = obstacle.center.y + geom.offsetY;
+        const nominalTopY = obstacle.center.y + obstacle.halfExtents.y;
+        const topY = obstacle.kind === "dock" ? 2.4 : nominalTopY;
+        expect(centerY + geom.halfY).toBeCloseTo(topY, 10);
+        expect(centerY - geom.halfY).toBeCloseTo(obstacle.center.y - obstacle.halfExtents.y, 10);
+        expect(geom.halfX).toBeGreaterThan(obstacle.halfWidthM);
+        expect(geom.halfZ).toBeGreaterThan(obstacle.halfLengthM);
+      }
+    });
+
+    it("does not tunnel through a breakwater at extreme speed", async () => {
+      const { maxZ, breaches, hitIds } = await ram({ x: 88, z: -40, headingRad: Math.PI }, 900);
+      expect(hitIds).toContain("bw-east");
+      expect(breaches).toEqual([]);
+      expect(maxZ).toBeLessThan(-6.15);
+    }, 20_000);
   });
 
   it("emits deduplicated boundary events outside course bounds and steps coach ghost in training mode", async () => {

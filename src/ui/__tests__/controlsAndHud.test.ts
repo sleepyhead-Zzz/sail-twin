@@ -24,7 +24,7 @@ import {
 } from "@/contracts";
 import { createBuiltinTrackGenerator } from "@/adapters";
 import { deriveSeaStateFromWind, getCoursePreset } from "@/domain";
-import { collisionChannel, telemetryChannel, useAppStore } from "@/store";
+import { collisionChannel, recordingBuffer, telemetryChannel, useAppStore } from "@/store";
 import { HudRoot } from "../HudRoot";
 import { CollisionNotice } from "../components/CollisionNotice";
 import { DatasetSourceBadge } from "../components/ModeSwitchBar";
@@ -44,6 +44,7 @@ import {
 import { TelemetryHud, formatVmgReadout } from "../components/TelemetryHud";
 import { ViewportControls } from "../components/controls";
 import { i18next } from "../i18n";
+import { resetSimulation, startRecording } from "../recording";
 
 function renderHtml(element: ReturnType<typeof createElement>): string {
   return renderToStaticMarkup(createElement(I18nextProvider, { i18n: i18next }, element));
@@ -625,6 +626,24 @@ describe("SimControlPanel M1 vessel, reefing, gusts/shifts, and current controls
     toggleWindVariation(false);
     expect(useAppStore.getState().windVariation.gustAmplitudeMps).toBe(0);
     expect(useAppStore.getState().windVariation.shiftAmplitudeRad).toBe(0);
+  });
+});
+
+describe("simulation reset on a harbor course", () => {
+  it("saves the running take under its course and requests a spawn reset", () => {
+    const harbor = getCoursePreset("nearshore-harbor");
+    useAppStore.getState().enterSimulation({ handoffPose: null });
+    useAppStore.getState().setActiveCourse(harbor);
+    startRecording();
+    recordingBuffer.recordFrame(createNeutralTelemetryFrame({ timestampSec: 2, z: -80 }));
+    resetSimulation();
+
+    const state = useAppStore.getState();
+    expect(state.recordedDataset?.meta.courseId).toBe(harbor.id);
+    expect(state.activeCourse).toBe(harbor);
+    // A null handoff makes PhysicsWorld start from the course spawn.
+    expect(state.handoffPose).toBeNull();
+    expect(state.simResetVersion).toBe(1);
   });
 });
 

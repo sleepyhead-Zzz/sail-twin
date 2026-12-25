@@ -125,6 +125,22 @@ describe("telemetry recording", () => {
   });
 });
 
+describe("recorded courseId", () => {
+  it("round-trips an optional courseId and omits the key when absent", () => {
+    const frames = [createNeutralTelemetryFrame()];
+    const tagged = buildRecordedDataset(frames, { courseId: "course-nearshore-harbor" });
+    expect(tagged.meta.courseId).toBe("course-nearshore-harbor");
+    expect(parseRecordedJson(exportJson(tagged))).toStrictEqual(tagged);
+    expect("courseId" in buildRecordedDataset(frames).meta).toBe(false);
+  });
+
+  it.each(["", "   "])("refuses to build a dataset with blank courseId %j", (courseId) => {
+    expect(() => buildRecordedDataset([createNeutralTelemetryFrame()], { courseId })).toThrow(
+      "Invalid recording metadata",
+    );
+  });
+});
+
 describe("recorded JSON validation", () => {
   it.each(["{", "null", "[]", "{}"])("rejects invalid input %s", (json) => {
     expect(() => parseRecordedJson(json)).toThrow(Error);
@@ -143,6 +159,10 @@ describe("recorded JSON validation", () => {
       { meta: { ...meta, frameCount: 2 } },
       { meta: { ...meta, durationSec: 1 } },
       { meta: { ...meta, extraKey: true } },
+      { meta: { ...meta, courseId: "" } },
+      { meta: { ...meta, courseId: "  " } },
+      { meta: { ...meta, courseId: 7 } },
+      { meta: { ...meta, courseId: null } },
       { meta: { ...meta, autoName: null } },
       { meta: { ...meta, autoName: { kind: "recorded", stamp: "   " } } },
       { meta: { ...meta, autoName: { kind: "live", stamp: 123 } } },

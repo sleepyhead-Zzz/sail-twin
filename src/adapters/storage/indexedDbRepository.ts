@@ -72,6 +72,7 @@ function cloneDataset(dataset: TelemetryDataset): TelemetryDataset {
       originGeo,
       ...(metaSeaState !== undefined && { seaState: metaSeaState }),
       ...(autoName !== undefined && { autoName }),
+      ...(dataset.meta.courseId !== undefined && { courseId: dataset.meta.courseId }),
     },
     fieldProvenance: { ...dataset.fieldProvenance },
     frames: dataset.frames.map((frame) => ({ ...frame })),
@@ -159,6 +160,7 @@ function buildSummary(
     originGeo,
     ...(seaState !== undefined && { seaState }),
     ...(autoName !== undefined && { autoName }),
+    ...(dataset.meta.courseId !== undefined && { courseId: dataset.meta.courseId }),
     savedAtMs: existingSavedAtMs ?? nowMs,
     updatedAtMs: nowMs,
   };

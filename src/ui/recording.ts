@@ -1,4 +1,5 @@
 import {
+  DEFAULT_COURSE_SPEC,
   getDatasetSeaState,
   resolveDatasetDisplayName,
   type AppMode,
@@ -9,7 +10,13 @@ import {
   type WindParams,
 } from "@/contracts";
 import { buildRecordedDataset, createTelemetryExporter } from "@/adapters";
-import { deriveSeaStateFromWind } from "@/domain";
+import {
+  deriveSeaStateFromWind,
+  getVesselProfile,
+  resolveCourseById,
+  resolveDatasetCourseId,
+  resolveSafeVesselPose,
+} from "@/domain";
 import { collisionChannel, recordingBuffer, telemetryChannel, useAppStore } from "@/store";
 import { getActiveLocale } from "./i18n";
 import { persistVoyage } from "./voyageLibrary";
@@ -46,6 +53,30 @@ export function assignUniqueDatasetId(dataset: TelemetryDataset): TelemetryDatas
     ...dataset,
     meta: { ...dataset.meta, id: uniqueId },
   };
+}
+
+/** Returns to open water when the active course has solid obstacles, which need physics. */
+export function clearObstacleCourse(): void {
+  const { activeCourse, setActiveCourse } = useAppStore.getState();
+  if (activeCourse.obstacles.length > 0) setActiveCourse(DEFAULT_COURSE_SPEC);
+}
+
+/** Activates the course the replayed voyage was sailed on, and never keeps a foreign harbor. */
+function syncReplayCourse(): void {
+  const { activeCourse, activeDatasetMeta, customCourses, setActiveCourse } =
+    useAppStore.getState();
+  const courseId = activeDatasetMeta && resolveDatasetCourseId(activeDatasetMeta);
+  if (courseId === activeCourse.id) return;
+  const course = courseId === null ? null : resolveCourseById(courseId, customCourses);
+  if (course) setActiveCourse(course);
+  else clearObstacleCourse();
+}
+
+/** Drops the track behind a teleport so no line is drawn to the new resting position. */
+export function restartTrackAt(pose: SailboatPoseSnapshot): void {
+  const frame = { ...telemetryChannel.getLiveFrame() };
+  telemetryChannel.reset();
+  telemetryChannel.publishFrame({ ...frame, ...pose, sogMps: 0, cogRad: 0 });
 }
 
 function shouldFinalizeCapacityAutoStop(): boolean {
@@ -106,7 +137,7 @@ export function startRecording(): void {
 
 /** Ends the take and keeps it as the store's recorded dataset, which replay mode loads first. */
 export function finishRecording(): void {
-  const { activeDataset, setRecordedDataset, setRecording } = useAppStore.getState();
+  const { activeCourse, activeDataset, setRecordedDataset, setRecording } = useAppStore.getState();
   const frames = recordingBuffer.stop();
   setRecording(false);
   if (frames.length === 0) return;
@@ -122,6 +153,7 @@ export function finishRecording(): void {
     id,
     name,
     originGeo: activeDataset?.meta.originGeo ?? null,
+    courseId: activeCourse.id,
   });
   const recorded: TelemetryDataset = {
     ...base,
@@ -156,7 +188,7 @@ export function enterSimulationWithCoupledSeaState(
     return;
   }
   const live = telemetryChannel.getLiveFrame();
-  const handoffPose: SailboatPoseSnapshot = {
+  const livePose: SailboatPoseSnapshot = {
     x: live.x,
     y: live.y,
     z: live.z,
@@ -175,6 +207,14 @@ export function enterSimulationWithCoupledSeaState(
     trueWindDirRad: live.trueWindDirRad,
   };
   const seaState = state.windWaveCoupled ? deriveSeaStateFromWind(wind) : state.seaState;
+  const safe = resolveSafeVesselPose(
+    livePose,
+    state.activeCourse,
+    getVesselProfile(state.vesselProfileId),
+  );
+  // A relocated pose is at rest but keeps the helm and sheet angles.
+  const handoffPose = { ...livePose, ...safe.pose };
+  if (safe.relocated) restartTrackAt(handoffPose);
   state.enterSimulation({
     mode: targetMode,
     handoffPose,
@@ -212,6 +252,8 @@ export function switchMode(mode: AppMode): void {
     return;
   }
   useAppStore.getState().setMode(mode);
+  if (mode === "live") clearObstacleCourse();
+  else syncReplayCourse();
 }
 
 export function replayRecording(dataset: TelemetryDataset): boolean {
@@ -231,6 +273,7 @@ export function replayRecording(dataset: TelemetryDataset): boolean {
   // setMode and setActiveDataset both rewind and pause, so playback has to start last.
   setMode("replay");
   setActiveDataset(dataset);
+  syncReplayCourse();
   telemetryChannel.publishFrame(firstFrame);
   setPlayback({ isPlaying: dataset.meta.durationSec > 0, timeSec: 0, speed: 1 });
   return true;
@@ -256,6 +299,7 @@ export function selectTrackDataset(id: string): boolean {
     useAppStore.getState().setMode("replay");
   }
   if (!useAppStore.getState().selectDataset(id)) return false;
+  syncReplayCourse();
   telemetryChannel.publishFrame(firstFrame);
   useAppStore.getState().setPlayback({
     isPlaying: target.meta.durationSec > 0,
