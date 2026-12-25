@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { exportScorecardHtml, exportScorecardJson } from "@/adapters";
 import {
@@ -11,6 +11,7 @@ import {
 import { COURSE_PRESETS, computeVoyageAnalytics, getVesselProfile } from "@/domain";
 import { useAppStore } from "@/store";
 import { formatClock, formatDuration } from "../format";
+import { useSafeDialogBackdrop } from "../layers";
 import { trainingController } from "../trainingController";
 import { formatPolarEfficiency } from "./TelemetryHud";
 import { resolveObjectiveLabelKey } from "./TrainingMissionPanel";
@@ -126,6 +127,8 @@ export function ScorecardModal() {
   const setOpen = useAppStore((state) => state.setScorecardModalOpen);
   const scorecard = useAppStore((state) => state.activeScorecard);
   const datasetRegistry = useAppStore((state) => state.datasetRegistry);
+  const handleClose = useCallback(() => setOpen(false), [setOpen]);
+  const backdropHandlers = useSafeDialogBackdrop(handleClose);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -155,10 +158,8 @@ export function ScorecardModal() {
       data-testid="scorecard-modal"
       aria-modal="true"
       aria-labelledby="scorecard-title"
-      onClose={() => setOpen(false)}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) setOpen(false);
-      }}
+      onClose={handleClose}
+      {...backdropHandlers}
       className="pointer-events-auto m-auto w-[min(46rem,calc(100vw-2rem))] rounded-2xl border border-white/15 bg-slate-950/92 text-slate-100 shadow-2xl backdrop-blur-xl backdrop:bg-slate-950/60"
     >
       <div className="flex max-h-[calc(100dvh-4rem)] flex-col">

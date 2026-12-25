@@ -26,6 +26,7 @@ import { createBuiltinTrackGenerator } from "@/adapters";
 import { deriveSeaStateFromWind } from "@/domain";
 import { collisionChannel, telemetryChannel, useAppStore } from "@/store";
 import { HudRoot } from "../HudRoot";
+import { CollisionNotice } from "../components/CollisionNotice";
 import { DatasetSourceBadge } from "../components/ModeSwitchBar";
 import { RecordBar } from "../components/RecordBar";
 import {
@@ -556,21 +557,32 @@ describe("TelemetryHud replay seaState, VMG DerivedBadge, and collision indicato
     );
   });
 
-  it("shows collision feedback indicator in simulation mode when collisionChannel registers a hit", () => {
+  it("shows independent CollisionNotice in simulation mode even when HUD is hidden (D15)", () => {
     useAppStore.getState().enterSimulation({ mode: "simulation" });
-    expect(renderHtml(createElement(TelemetryHud))).not.toContain(
+    expect(renderHtml(createElement(CollisionNotice))).not.toContain(
       'data-testid="collision-indicator"',
     );
 
     collisionChannel.pushFields("buoy", "mark-windward", 2.5, 14.2, -9.5, -23.5);
-    const hitHtml = renderHtml(createElement(TelemetryHud));
+    // TelemetryHud itself no longer renders collision-indicator (extracted to FloatingStatusStack).
+    expect(renderHtml(createElement(TelemetryHud))).not.toContain(
+      'data-testid="collision-indicator"',
+    );
+
+    const hitHtml = renderHtml(createElement(CollisionNotice));
     expect(hitHtml).toContain('data-testid="collision-indicator"');
     expect(hitHtml).toContain("Windward Mark");
     expect(hitHtml).toContain("4.9");
 
+    // Still renders inside HudRoot when layers.hud === false.
+    useAppStore.getState().setLayers({ hud: false });
+    const hiddenHudHtml = renderHtml(createElement(HudRoot));
+    expect(hiddenHudHtml).toContain('data-testid="collision-indicator"');
+    expect(hiddenHudHtml).toContain("Windward Mark");
+
     // Switching back to replay hides live physics collision feedback.
     useAppStore.getState().setMode("replay");
-    expect(renderHtml(createElement(TelemetryHud))).not.toContain(
+    expect(renderHtml(createElement(CollisionNotice))).not.toContain(
       'data-testid="collision-indicator"',
     );
   });

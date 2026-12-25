@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RAD_TO_DEG, type SpeedUnit } from "@/contracts";
 import {
@@ -17,6 +17,7 @@ import {
 } from "../format";
 import { PolarDiagram } from "./PolarDiagram";
 import { formatPolarEfficiency } from "./TelemetryHud";
+import { ViewportPopover, type VirtualRect } from "./ViewportPopover";
 import { FOCUS_RING } from "./controls";
 
 export type AnalyticsChannelId = "sog" | "polar" | "vmg" | "heel" | "tws" | "rudder";
@@ -358,7 +359,8 @@ export function VoyageChartsDrawer() {
   ]);
   const [zoomFactor, setZoomFactor] = useState(1);
   const [hoverTimeSec, setHoverTimeSec] = useState<number | null>(null);
-  const [hoverRatioX, setHoverRatioX] = useState<number>(0.5);
+  const [hoverAnchor, setHoverAnchor] = useState<VirtualRect | null>(null);
+  const chartsListRef = useRef<HTMLDivElement>(null);
 
   if (!open || mode !== "replay") return null;
 
@@ -485,7 +487,7 @@ export function VoyageChartsDrawer() {
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 gap-3 overflow-hidden px-3 py-1.5">
-          <div className="w-44 shrink-0 overflow-y-auto border-r border-white/10 pr-2.5">
+          <div className="w-48 shrink-0 overflow-y-auto border-r border-white/10 pr-2.5">
             <PolarDiagram
               vessel={vessel}
               frame={frame}
@@ -563,34 +565,43 @@ export function VoyageChartsDrawer() {
                   </div>
                 </div>
 
-                {/* Floating multi-channel crosshair tooltip */}
-                {hoverPoint && (
-                  <div
-                    data-testid="analytics-hover-tooltip"
-                    style={{
-                      left: `${Math.max(12, Math.min(82, hoverRatioX * 100))}%`,
-                    }}
-                    className="glass-surface-3 pointer-events-none absolute top-6 z-20 flex -translate-x-1/2 items-center gap-2 rounded-lg px-2 py-1 font-mono text-[10px] whitespace-nowrap tabular-nums text-slate-100"
-                  >
-                    <span className="font-semibold text-cyan-200">
-                      {formatClock(hoverPoint.timestampSec)}
-                    </span>
-                    {visibleChannels.map((ch) => {
-                      const val = ch.extract(hoverPoint, speedUnit);
-                      return (
-                        <span key={ch.id} className="inline-flex items-center gap-1">
-                          <span
-                            className="size-1.5 rounded-full"
-                            style={{ backgroundColor: ch.color }}
-                          />
-                          <span>{val === null ? t("hud.polarNa") : ch.format(val, speedUnit)}</span>
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
+                {/* Floating multi-channel crosshair tooltip rendered via ViewportPopover (zero edge clipping) */}
+                <ViewportPopover
+                  open={hoverPoint !== null && hoverAnchor !== null}
+                  virtualRect={hoverAnchor}
+                  preferredSide="top"
+                  preferredAlign="center"
+                  offset={6}
+                  padding={8}
+                  interactive={false}
+                  role="tooltip"
+                  data-testid="analytics-hover-tooltip"
+                  className="glass-surface-3 flex items-center gap-2 rounded-lg px-2 py-1 font-mono text-[10px] whitespace-nowrap tabular-nums text-slate-100"
+                >
+                  {hoverPoint && (
+                    <>
+                      <span className="font-semibold text-cyan-200">
+                        {formatClock(hoverPoint.timestampSec)}
+                      </span>
+                      {visibleChannels.map((ch) => {
+                        const val = ch.extract(hoverPoint, speedUnit);
+                        return (
+                          <span key={ch.id} className="inline-flex items-center gap-1">
+                            <span
+                              className="size-1.5 rounded-full"
+                              style={{ backgroundColor: ch.color }}
+                            />
+                            <span>
+                              {val === null ? t("hud.polarNa") : ch.format(val, speedUnit)}
+                            </span>
+                          </span>
+                        );
+                      })}
+                    </>
+                  )}
+                </ViewportPopover>
 
-                <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+                <div ref={chartsListRef} className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
                   {visibleChannels.map((ch) => {
                     const extract = (pt: VoyageAnalyticsPoint) => ch.extract(pt, speedUnit);
                     const sharedSogBounds =
@@ -652,10 +663,20 @@ export function VoyageChartsDrawer() {
                               0,
                               Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)),
                             );
-                            setHoverRatioX(ratio);
+                            const anchorTop =
+                              chartsListRef.current?.getBoundingClientRect().top ?? rect.top;
+                            setHoverAnchor({
+                              left: rect.left + ratio * rect.width,
+                              top: anchorTop,
+                              width: 0,
+                              height: 0,
+                            });
                             setHoverTimeSec(windowStartSec + ratio * spanSec);
                           }}
-                          onMouseLeave={() => setHoverTimeSec(null)}
+                          onMouseLeave={() => {
+                            setHoverTimeSec(null);
+                            setHoverAnchor(null);
+                          }}
                           onClick={(event) => {
                             const rect = event.currentTarget.getBoundingClientRect();
                             const ratio = Math.max(

@@ -88,7 +88,7 @@ function WebGLContextMonitor({
 function SceneUnavailable() {
   const { t } = useTranslation();
   return (
-    <div className="grid size-full place-items-center bg-slate-950 p-6">
+    <div className="pointer-events-auto fixed inset-0 z-40 grid place-items-center bg-slate-950 p-6">
       <div
         role="alert"
         data-testid="scene-unavailable"
@@ -105,7 +105,7 @@ function WebGLContextRecoveryOverlay({ onRetry }: { readonly onRetry: () => void
   const { i18n } = useTranslation();
   const isZh = i18n.language.toLowerCase().startsWith("zh");
   return (
-    <div className="pointer-events-auto fixed inset-0 z-20 grid place-items-center bg-slate-950/80 p-6 backdrop-blur-md">
+    <div className="pointer-events-auto fixed inset-0 z-40 grid place-items-center bg-slate-950/80 p-6 backdrop-blur-md">
       <div
         role="status"
         aria-live="polite"
@@ -185,66 +185,68 @@ export function SceneRoot() {
   }, []);
 
   return (
-    <div className="fixed inset-0">
+    <>
       <ErrorBoundary fallback={<SceneUnavailable />}>
-        <Canvas
-          key={recoveryKey}
-          shadows
-          dpr={qualityProfile.dpr}
-          gl={{ antialias: false, toneMapping: NoToneMapping }}
-          camera={{ fov: 45, near: 0.2, far: 1500, position: [14, 7, 16] }}
-        >
-          <WebGLContextMonitor
-            onContextLost={handleContextLost}
-            onContextRestored={handleContextRestored}
-          />
-          <WeatherEnvironmentLights />
-          <SunLight />
-          <SkyDome />
-          <SkyLight />
+        <div className="fixed inset-0 z-0">
+          <Canvas
+            key={recoveryKey}
+            shadows
+            dpr={qualityProfile.dpr}
+            gl={{ antialias: false, toneMapping: NoToneMapping }}
+            camera={{ fov: 45, near: 0.2, far: 1500, position: [14, 7, 16] }}
+          >
+            <WebGLContextMonitor
+              onContextLost={handleContextLost}
+              onContextRestored={handleContextRestored}
+            />
+            <WeatherEnvironmentLights />
+            <SunLight />
+            <SkyDome />
+            <SkyLight />
 
-          <GamepadHelmBridge />
-          <ReplayDriver />
-          <LiveDriver />
-          <PhysicsRig />
-          <OceanSurface />
-          <NearshoreHarbor />
-          <SailboatRig />
-          <GhostSailboat />
-          <WakeAndSpray />
-          <WeatherRain />
-          <CourseMarks />
-          <CourseOverlay3D />
-          <TacticalBowArc />
-          <TrackLine />
-          <AirflowStreamlines />
-          <ForceVectors3D />
-          <WindVectors />
-          <BoatCameraRig />
-          <OceanAudio />
+            <GamepadHelmBridge />
+            <ReplayDriver />
+            <LiveDriver />
+            <PhysicsRig />
+            <OceanSurface />
+            <NearshoreHarbor />
+            <SailboatRig />
+            <GhostSailboat />
+            <WakeAndSpray />
+            <WeatherRain />
+            <CourseMarks />
+            <CourseOverlay3D />
+            <TacticalBowArc />
+            <TrackLine />
+            <AirflowStreamlines />
+            <ForceVectors3D />
+            <WindVectors />
+            <BoatCameraRig />
+            <OceanAudio />
 
-          {/* All tiers keep linear HDR shaders and apply ACES Filmic once; Low drops Bloom & MSAA. */}
-          {qualityProfile.enableBloom ? (
-            <EffectComposer
-              key={`bloom-${qualityProfile.composerMultisampling}`}
-              multisampling={qualityProfile.composerMultisampling}
-            >
-              <Bloom
-                mipmapBlur
-                luminanceThreshold={1.15}
-                luminanceSmoothing={0.25}
-                intensity={0.32}
-              />
-              <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
-            </EffectComposer>
-          ) : (
-            <EffectComposer key="tonemap-only" multisampling={0}>
-              <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
-            </EffectComposer>
-          )}
-        </Canvas>
+            {/* All tiers keep linear HDR shaders and apply ACES Filmic once; Low drops Bloom & MSAA. */}
+            {qualityProfile.enableBloom ? (
+              <EffectComposer
+                key={`bloom-${qualityProfile.composerMultisampling}`}
+                multisampling={qualityProfile.composerMultisampling}
+              >
+                <Bloom
+                  mipmapBlur
+                  luminanceThreshold={1.15}
+                  luminanceSmoothing={0.25}
+                  intensity={0.32}
+                />
+                <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+              </EffectComposer>
+            ) : (
+              <EffectComposer key="tonemap-only" multisampling={0}>
+                <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+              </EffectComposer>
+            )}
+          </Canvas>
+        </div>
       </ErrorBoundary>
       {contextLost && <WebGLContextRecoveryOverlay onRetry={handleRetry} />}
-    </div>
+    </>
   );
 }

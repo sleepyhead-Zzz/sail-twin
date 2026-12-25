@@ -68,6 +68,8 @@ export const zhCN: Dictionary = {
     hallTitle: "实训考核科目",
     closeHall: "关闭科目面板",
     openHall: "实训科目",
+    collapseHud: "收起",
+    expandHud: "展开",
     startMission: "开始考核",
     finishAndScore: "结束并评分",
     restartMission: "重新开始",
@@ -346,10 +348,10 @@ export const zhCN: Dictionary = {
       calm: "海面风速 {{twsKt}} 节，微风轻拂，帆面柔和吃风。",
       irons: "船首落入 ±{{noGoDeg}}° 顶风禁区，帆面失压抖动，航速正在衰减。",
       heavyHeel: "强风压舷 {{heelDeg}}° · 航速 {{sogKt}} 节，龙骨正全力提供扶正力矩。",
-      peak: "航速 {{sogKt}} 节 · 极速效能 {{polarPct}}% · 真风角 {{twaDeg}}°，职业级流畅受风！",
-      good: "航速 {{sogKt}} 节 · 极速效能 {{polarPct}}% · 真风角 {{twaDeg}}° · 压舷 {{heelDeg}}°。",
+      peak: "航速 {{sogKt}} 节 · 极速效能 {{polarText}} · 真风角 {{twaDeg}}°，职业级流畅受风！",
+      good: "航速 {{sogKt}} 节 · 极速效能 {{polarText}} · 真风角 {{twaDeg}}° · 压舷 {{heelDeg}}°。",
       moderate:
-        "航速 {{sogKt}} 节 · 极速效能 {{polarPct}}% · 真风角 {{twaDeg}}°，微调航向与帆角还可提速。",
+        "航速 {{sogKt}} 节 · 极速效能 {{polarText}} · 真风角 {{twaDeg}}°，微调航向与帆角还可提速。",
       stalled: "当前航速 {{sogKt}} 节，帆面正在重新吃风积蓄推力。",
     },
     hint: {

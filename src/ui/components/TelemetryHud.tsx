@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   DEFAULT_SEA_STATE,
@@ -7,20 +7,13 @@ import {
   getDatasetSeaState,
   type AppMode,
   type CanonicalTelemetryFrame,
-  type CollisionEvent,
   type SeaStateParams,
   type SpeedUnit,
   type TelemetryDataset,
   type TelemetryFieldKey,
 } from "@/contracts";
 import { computePointPolarMetrics, computeVmgMps, getVesselProfile } from "@/domain";
-import {
-  collisionChannel,
-  telemetryChannel,
-  useAppStore,
-  useThrottledTelemetry,
-  type CollisionChannel,
-} from "@/store";
+import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import {
   formatBearingWithRef,
   formatClock,
@@ -34,12 +27,9 @@ import {
 import { DerivedBadge } from "./DerivedBadge";
 import { GlossaryTerm } from "./GlossaryTerm";
 import { Sparklines } from "./Sparklines";
-import { FOCUS_RING } from "./controls";
 
 const MINUS = "\u2212";
 const VMG_SOURCE_FIELDS: readonly TelemetryFieldKey[] = ["vx", "vz", "trueWindDirRad"];
-const COLLISION_POLL_HZ = 12;
-const COLLISION_TOAST_MS = 4500;
 
 export type VmgDirection = "upwind" | "downwind" | "neutral";
 
@@ -61,64 +51,6 @@ export function resolveDisplayedSeaState(
     if (activeDataset?.meta.source === "builtin") return DEFAULT_SEA_STATE;
   }
   return simSeaState;
-}
-
-interface CollisionSnapshot {
-  readonly event: CollisionEvent;
-  readonly revision: number;
-  readonly totalCount: number;
-}
-
-function readCollisionSnapshot(channel: CollisionChannel): CollisionSnapshot | null {
-  const latest = channel.getLatest();
-  if (latest === null) return null;
-  return {
-    event: { ...latest },
-    revision: channel.revision,
-    totalCount: channel.totalCount,
-  };
-}
-
-/** Polls collisionChannel at 12Hz, updating React state only when a new collision revision arrives. */
-function useLatestCollision(channel = collisionChannel, hz = COLLISION_POLL_HZ) {
-  const lastRef = useRef({ channel, revision: channel.revision });
-  const [snapshot, setSnapshot] = useState<CollisionSnapshot | null>(() =>
-    readCollisionSnapshot(channel),
-  );
-  const [dismissedRevision, setDismissedRevision] = useState(-1);
-
-  useEffect(() => {
-    function syncCollision() {
-      if (lastRef.current.channel === channel && lastRef.current.revision === channel.revision) {
-        return;
-      }
-      lastRef.current.channel = channel;
-      lastRef.current.revision = channel.revision;
-      setSnapshot(readCollisionSnapshot(channel));
-    }
-
-    syncCollision();
-    const interval = setInterval(syncCollision, 1000 / hz);
-    return () => clearInterval(interval);
-  }, [channel, hz]);
-
-  const activeRevision =
-    snapshot !== null && snapshot.revision !== dismissedRevision ? snapshot.revision : null;
-
-  useEffect(() => {
-    if (activeRevision === null) return;
-    const timer = setTimeout(() => {
-      setDismissedRevision(activeRevision);
-    }, COLLISION_TOAST_MS);
-    return () => clearTimeout(timer);
-  }, [activeRevision]);
-
-  return {
-    collision: activeRevision !== null ? snapshot : null,
-    dismiss: () => {
-      if (snapshot !== null) setDismissedRevision(snapshot.revision);
-    },
-  };
 }
 
 /** Formats velocity made good along the true wind axis into knots and upwind/downwind direction. */
@@ -360,65 +292,6 @@ function RigReadout({
   );
 }
 
-function CollisionNotice({
-  snapshot,
-  onDismiss,
-}: {
-  snapshot: CollisionSnapshot;
-  onDismiss: () => void;
-}) {
-  const { t } = useTranslation();
-  const activeCourse = useAppStore((state) => state.activeCourse);
-  const speedUnit = useAppStore((state) => state.speedUnit);
-  const { event, totalCount } = snapshot;
-  const targetLabel =
-    activeCourse.marks.find((mark) => mark.id === event.targetId)?.label ??
-    activeCourse.obstacles.find((obstacle) => obstacle.id === event.targetId)?.label ??
-    event.targetId;
-
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      data-testid="collision-indicator"
-      data-collision-kind={event.kind}
-      className="mx-3 mb-2 flex items-start gap-2 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-2 text-xs text-amber-100"
-    >
-      <svg
-        viewBox="0 0 16 16"
-        className="mt-0.5 size-3.5 shrink-0 fill-amber-300"
-        aria-hidden="true"
-      >
-        <path d="M8 1.5 15 14H1L8 1.5zm-.8 4.2v3.8h1.6V5.7H7.2zm0 5v1.6h1.6v-1.6H7.2z" />
-      </svg>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="font-medium text-amber-100">{t(`collisionKind.${event.kind}`)}</span>
-          <span className="font-mono text-[11px] tabular-nums text-amber-200">
-            {t("hud.collisionImpact", {
-              speed: formatSpeedWithUnit(event.impactSpeedMps, speedUnit),
-            })}
-          </span>
-        </div>
-        <div className="mt-0.5 flex items-baseline justify-between gap-2 text-[11px] text-amber-200/80">
-          <span className="truncate">{targetLabel}</span>
-          {totalCount > 1 && <span className="shrink-0 font-mono tabular-nums">×{totalCount}</span>}
-        </div>
-      </div>
-      <button
-        type="button"
-        aria-label={t("hud.collisionDismiss")}
-        onClick={onDismiss}
-        className={`grid size-5 shrink-0 cursor-pointer place-items-center rounded text-amber-200/80 transition-colors hover:bg-amber-400/20 hover:text-amber-50 ${FOCUS_RING}`}
-      >
-        <svg viewBox="0 0 16 16" className="size-3 stroke-current" aria-hidden="true">
-          <path d="M4 4l8 8M12 4l-8 8" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
-      </button>
-    </div>
-  );
-}
-
 export function TelemetryHud() {
   const { t } = useTranslation();
   const visible = useAppStore((state) => state.layers.hud);
@@ -431,8 +304,6 @@ export function TelemetryHud() {
   const magneticVariationDeg = useAppStore((state) => state.magneticVariationDeg);
   const seaState = resolveDisplayedSeaState(mode, activeDataset, simSeaState);
   const frame = useThrottledTelemetry(telemetryChannel, 12);
-  const { collision, dismiss } = useLatestCollision();
-  const showCollision = collision !== null && (mode === "simulation" || mode === "training");
   const heel = formatSidedDeg(frame.rollRad);
   const vmg = formatVmgInUnit(frame, speedUnit);
   const unitLabel = speedUnitLabel(speedUnit);
@@ -492,12 +363,6 @@ export function TelemetryHud() {
             {formatClock(frame.timestampSec)}
           </span>
         </header>
-
-        {showCollision && (
-          <div className="pt-2">
-            <CollisionNotice snapshot={collision} onDismiss={dismiss} />
-          </div>
-        )}
 
         {/* 1. Hero Speed + Heading + Compact Compass Rose */}
         <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
@@ -625,8 +490,6 @@ export function TelemetryHud() {
           {formatClock(frame.timestampSec)}
         </span>
       </header>
-
-      {showCollision && <CollisionNotice snapshot={collision} onDismiss={dismiss} />}
 
       <Section title={t("hud.navigation")}>
         <div className="flex items-center justify-between">

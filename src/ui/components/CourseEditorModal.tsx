@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { CourseMarkSpec, CourseSpec, RoundingDirection } from "@/contracts";
 import { BUILTIN_COURSE_PRESET_IDS, getCoursePreset } from "@/domain";
 import { useAppStore } from "@/store";
+import { useSafeDialogBackdrop } from "../layers";
 import { persistCustomCourse, removeCustomCourse } from "../voyageLibrary";
 import { FOCUS_RING } from "./controls";
 
@@ -92,6 +93,8 @@ export function CourseEditorModal() {
   const activeCourse = useAppStore((state) => state.activeCourse);
   const setActiveCourse = useAppStore((state) => state.setActiveCourse);
   const customCourses = useAppStore((state) => state.customCourses);
+  const handleClose = useCallback(() => setOpen(false), [setOpen]);
+  const backdropHandlers = useSafeDialogBackdrop(handleClose);
 
   const [draft, setDraft] = useState<CourseSpec>(() => createEditableCourseDraft(activeCourse));
 
@@ -124,10 +127,8 @@ export function CourseEditorModal() {
       data-testid="course-editor-modal"
       aria-modal="true"
       aria-labelledby="course-editor-title"
-      onClose={() => setOpen(false)}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) setOpen(false);
-      }}
+      onClose={handleClose}
+      {...backdropHandlers}
       className="pointer-events-auto m-auto w-[min(48rem,calc(100vw-2rem))] rounded-2xl border border-white/15 bg-slate-950/90 text-slate-100 shadow-2xl backdrop-blur-xl backdrop:bg-slate-950/55"
     >
       <div className="flex max-h-[calc(100dvh-4rem)] flex-col">

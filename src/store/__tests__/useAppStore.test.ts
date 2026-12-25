@@ -471,15 +471,25 @@ describe("useAppStore", () => {
     expect(getState().ghostDatasetId).toBeNull();
     expect(getState().comparisonTracks.some((t) => t.datasetId === "ds-1")).toBe(false);
 
-    // M3 modal toggles & layer visibility defaults.
+    // M3 modal toggles (mutually exclusive) & layer visibility defaults.
     expect(getState().layers.laylines).toBe(false);
     expect(getState().layers.courseOverlay).toBe(true);
     getState().setCourseEditorOpen(true);
-    getState().setTrainingPanelOpen(true);
-    getState().setScorecardModalOpen(true);
     expect(getState()).toMatchObject({
       courseEditorOpen: true,
+      trainingPanelOpen: false,
+      scorecardModalOpen: false,
+    });
+    getState().setTrainingPanelOpen(true);
+    expect(getState()).toMatchObject({
+      courseEditorOpen: false,
       trainingPanelOpen: true,
+      scorecardModalOpen: false,
+    });
+    getState().setScorecardModalOpen(true);
+    expect(getState()).toMatchObject({
+      courseEditorOpen: false,
+      trainingPanelOpen: false,
       scorecardModalOpen: true,
     });
   });
@@ -545,8 +555,10 @@ describe("useAppStore", () => {
     expect(getState().presentationMode).toBe(false);
 
     getState().setSettingsModalOpen(true);
-    getState().setShortcutHelpOpen(true);
     expect(getState().settingsModalOpen).toBe(true);
+    expect(getState().shortcutHelpOpen).toBe(false);
+    getState().setShortcutHelpOpen(true);
+    expect(getState().settingsModalOpen).toBe(false);
     expect(getState().shortcutHelpOpen).toBe(true);
 
     getState().setGamepadStatus(true, "Xbox Wireless Controller");
@@ -655,5 +667,82 @@ describe("useAppStore", () => {
     expect(getState().maneuverAssist).not.toBeNull();
     getState().clearManeuverAssist();
     expect(getState().maneuverAssist).toBeNull();
+  });
+
+  it("enforces modal mutual exclusivity across all five dialog flags and supports atomic closeAllModals", () => {
+    const openers = [
+      { flag: "settingsModalOpen", open: () => getState().setSettingsModalOpen(true) },
+      { flag: "shortcutHelpOpen", open: () => getState().setShortcutHelpOpen(true) },
+      { flag: "courseEditorOpen", open: () => getState().setCourseEditorOpen(true) },
+      { flag: "scorecardModalOpen", open: () => getState().setScorecardModalOpen(true) },
+      { flag: "trainingPanelOpen", open: () => getState().setTrainingPanelOpen(true) },
+    ] as const;
+
+    for (const current of openers) {
+      current.open();
+      const state = getState();
+      for (const candidate of openers) {
+        expect(state[candidate.flag]).toBe(candidate.flag === current.flag);
+      }
+    }
+
+    // Closing an already-closed modal does not disturb the currently open modal.
+    getState().setSettingsModalOpen(false);
+    expect(getState().trainingPanelOpen).toBe(true);
+
+    // closeAllModals clears every modal flag atomically (even if forced open via setState).
+    useAppStore.setState({
+      settingsModalOpen: true,
+      shortcutHelpOpen: true,
+      courseEditorOpen: true,
+      scorecardModalOpen: true,
+      trainingPanelOpen: true,
+    });
+    getState().closeAllModals();
+    expect(getState()).toMatchObject({
+      settingsModalOpen: false,
+      shortcutHelpOpen: false,
+      courseEditorOpen: false,
+      scorecardModalOpen: false,
+      trainingPanelOpen: false,
+    });
+  });
+
+  it("manages trainingHudCollapsed and resets it when starting missions or switching modes", () => {
+    expect(getState().trainingHudCollapsed).toBe(false);
+    getState().setTrainingHudCollapsed(true);
+    expect(getState().trainingHudCollapsed).toBe(true);
+    getState().toggleTrainingHudCollapsed();
+    expect(getState().trainingHudCollapsed).toBe(false);
+    getState().toggleTrainingHudCollapsed();
+    expect(getState().trainingHudCollapsed).toBe(true);
+
+    // Starting a new mission resets collapsed HUD back to expanded.
+    getState().setActiveMission("windward-leeward");
+    expect(getState().trainingHudCollapsed).toBe(false);
+
+    // Transitioning missionStatus to running resets collapsed HUD.
+    getState().setTrainingHudCollapsed(true);
+    getState().setMissionStatus("completed");
+    expect(getState().trainingHudCollapsed).toBe(true);
+    getState().setMissionStatus("running");
+    expect(getState().trainingHudCollapsed).toBe(false);
+
+    // Switching modes or entering simulation resets collapsed HUD.
+    getState().setTrainingHudCollapsed(true);
+    getState().setMode("simulation");
+    expect(getState().trainingHudCollapsed).toBe(false);
+
+    getState().setTrainingHudCollapsed(true);
+    getState().enterSimulation({ mode: "training" });
+    expect(getState().trainingHudCollapsed).toBe(false);
+
+    getState().setTrainingHudCollapsed(true);
+    getState().setMode("live");
+    expect(getState().trainingHudCollapsed).toBe(false);
+
+    getState().setTrainingHudCollapsed(true);
+    getState().setMode("replay");
+    expect(getState().trainingHudCollapsed).toBe(false);
   });
 });

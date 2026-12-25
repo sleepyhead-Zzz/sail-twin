@@ -78,7 +78,7 @@ export function DatasetSourceBadge() {
         data-testid="dataset-source-badge"
         data-source={meta?.source ?? "none"}
         title={title}
-        className="pointer-events-auto relative inline-flex h-7 items-center rounded-lg border border-white/10 bg-slate-950/72 backdrop-blur-md transition-colors hover:border-cyan-300/35"
+        className="pointer-events-auto relative flex h-7 w-full items-center rounded-lg border border-white/10 bg-white/[0.06] transition-colors hover:border-cyan-300/35"
       >
         <select
           data-testid="dataset-switcher"
@@ -88,7 +88,7 @@ export function DatasetSourceBadge() {
             const id = event.currentTarget.value;
             if (id) selectTrackDataset(id);
           }}
-          className={`h-full max-w-52 cursor-pointer appearance-none truncate rounded-lg bg-transparent pr-6 pl-2.5 font-mono text-xs text-slate-100 ${FOCUS_RING}`}
+          className={`h-full w-full min-w-0 cursor-pointer appearance-none truncate rounded-lg bg-transparent pr-6 pl-2.5 font-mono text-xs text-slate-100 ${FOCUS_RING}`}
         >
           {registry.map(({ meta: entry }) => (
             <option key={entry.id} value={entry.id} className="bg-slate-900 text-slate-100">
@@ -119,7 +119,7 @@ export function DatasetSourceBadge() {
       data-testid="dataset-source-badge"
       data-source={meta?.source ?? "none"}
       title={title}
-      className="rounded-lg border border-white/10 bg-slate-950/72 px-2.5 py-1 text-xs whitespace-nowrap text-slate-200 backdrop-blur-md"
+      className="block w-full truncate rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1 text-xs text-slate-200"
     >
       {meta
         ? `${t(`source.${meta.source}`)} · ${formatDuration(meta.durationSec)}`

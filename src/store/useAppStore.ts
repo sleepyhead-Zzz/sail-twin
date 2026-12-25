@@ -119,6 +119,7 @@ export interface AppState {
   chartTileOverlayEnabled: boolean;
   courseEditorOpen: boolean;
   trainingPanelOpen: boolean;
+  trainingHudCollapsed: boolean;
   scorecardModalOpen: boolean;
   datasetRegistry: readonly TelemetryDataset[];
   activeDatasetId: string | null;
@@ -196,7 +197,10 @@ export interface AppState {
   setChartTileOverlayEnabled(chartTileOverlayEnabled: boolean): void;
   setCourseEditorOpen(courseEditorOpen: boolean): void;
   setTrainingPanelOpen(trainingPanelOpen: boolean): void;
+  setTrainingHudCollapsed(collapsed: boolean): void;
+  toggleTrainingHudCollapsed(): void;
   setScorecardModalOpen(scorecardModalOpen: boolean): void;
+  closeAllModals(): void;
   registerDataset(dataset: TelemetryDataset): void;
   upsertPersistedDataset(dataset: TelemetryDataset): void;
   renameDataset(id: string, name: string): boolean;
@@ -249,6 +253,14 @@ function pickNextComparisonColor(existing: readonly ComparisonTrackConfig[]): st
 }
 
 const TWO_PI = Math.PI * 2;
+
+const CLOSED_MODALS_PATCH = {
+  settingsModalOpen: false,
+  shortcutHelpOpen: false,
+  courseEditorOpen: false,
+  scorecardModalOpen: false,
+  trainingPanelOpen: false,
+} as const;
 
 function clampFinite(value: number, min: number, max: number, fallback: number): number {
   if (!Number.isFinite(value)) return fallback;
@@ -341,6 +353,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   chartTileOverlayEnabled: false,
   courseEditorOpen: false,
   trainingPanelOpen: false,
+  trainingHudCollapsed: false,
   scorecardModalOpen: false,
   datasetRegistry: [],
   activeDatasetId: null,
@@ -366,6 +379,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           handoffPose: null,
           autopilot: DEFAULT_AUTOPILOT_STATE,
           maneuverAssist: null,
+          trainingHudCollapsed: false,
         };
       }
       if (mode === "live") {
@@ -378,16 +392,30 @@ export const useAppStore = create<AppState>((set, get) => ({
           handoffPose: null,
           autopilot: DEFAULT_AUTOPILOT_STATE,
           maneuverAssist: null,
+          trainingHudCollapsed: false,
         };
       }
       const playback = { ...state.playback, isPlaying: false };
       if (mode === state.mode) return state.playback.isPlaying ? { playback } : state;
       forceChannel.clear();
       if (telemetryChannel.size === 0) {
-        return { mode, playback, handoffPose: null, maneuverAssist: null };
+        return {
+          mode,
+          playback,
+          handoffPose: null,
+          maneuverAssist: null,
+          trainingHudCollapsed: false,
+        };
       }
       const { handoffPose, wind } = snapshotLiveHandoff();
-      return { mode, playback, handoffPose, wind, maneuverAssist: null };
+      return {
+        mode,
+        playback,
+        handoffPose,
+        wind,
+        maneuverAssist: null,
+        trainingHudCollapsed: false,
+      };
     }),
 
   setViewMode: (viewMode) => set({ viewMode }),
@@ -435,6 +463,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         wind,
         seaState,
         maneuverAssist: null,
+        trainingHudCollapsed: false,
       };
     }),
 
@@ -476,8 +505,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeCourse: state.activeCourse.id === courseId ? DEFAULT_COURSE_SPEC : state.activeCourse,
     })),
   setCustomCourses: (customCourses) => set({ customCourses }),
-  setActiveMission: (activeMissionId) => set({ activeMissionId }),
-  setMissionStatus: (missionStatus) => set({ missionStatus }),
+  setActiveMission: (activeMissionId) => set({ activeMissionId, trainingHudCollapsed: false }),
+  setMissionStatus: (missionStatus) =>
+    set((state) => ({
+      missionStatus,
+      trainingHudCollapsed:
+        missionStatus === "running" || missionStatus === "idle"
+          ? false
+          : state.trainingHudCollapsed,
+    })),
   setActiveScorecard: (activeScorecard) => set({ activeScorecard }),
   addScorecardHistory: (scorecard) =>
     set(({ scorecardHistory }) => ({
@@ -522,8 +558,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   setPresentationMode: (presentationMode) => set({ presentationMode }),
   togglePresentationMode: () =>
     set(({ presentationMode }) => ({ presentationMode: !presentationMode })),
-  setSettingsModalOpen: (settingsModalOpen) => set({ settingsModalOpen }),
-  setShortcutHelpOpen: (shortcutHelpOpen) => set({ shortcutHelpOpen }),
+  setSettingsModalOpen: (settingsModalOpen) =>
+    set(
+      settingsModalOpen
+        ? { ...CLOSED_MODALS_PATCH, settingsModalOpen: true }
+        : { settingsModalOpen: false },
+    ),
+  setShortcutHelpOpen: (shortcutHelpOpen) =>
+    set(
+      shortcutHelpOpen
+        ? { ...CLOSED_MODALS_PATCH, shortcutHelpOpen: true }
+        : { shortcutHelpOpen: false },
+    ),
   setGamepadStatus: (gamepadConnected, gamepadName) =>
     set({ gamepadConnected, gamepadName: gamepadConnected ? gamepadName : null }),
   applyPersistedSettings: (partial) =>
@@ -560,9 +606,28 @@ export const useAppStore = create<AppState>((set, get) => ({
   setAnalyticsDrawerOpen: (analyticsDrawerOpen) => set({ analyticsDrawerOpen }),
   setVoyageLibraryOpen: (voyageLibraryOpen) => set({ voyageLibraryOpen }),
   setChartTileOverlayEnabled: (chartTileOverlayEnabled) => set({ chartTileOverlayEnabled }),
-  setCourseEditorOpen: (courseEditorOpen) => set({ courseEditorOpen }),
-  setTrainingPanelOpen: (trainingPanelOpen) => set({ trainingPanelOpen }),
-  setScorecardModalOpen: (scorecardModalOpen) => set({ scorecardModalOpen }),
+  setCourseEditorOpen: (courseEditorOpen) =>
+    set(
+      courseEditorOpen
+        ? { ...CLOSED_MODALS_PATCH, courseEditorOpen: true }
+        : { courseEditorOpen: false },
+    ),
+  setTrainingPanelOpen: (trainingPanelOpen) =>
+    set(
+      trainingPanelOpen
+        ? { ...CLOSED_MODALS_PATCH, trainingPanelOpen: true }
+        : { trainingPanelOpen: false },
+    ),
+  setTrainingHudCollapsed: (trainingHudCollapsed) => set({ trainingHudCollapsed }),
+  toggleTrainingHudCollapsed: () =>
+    set(({ trainingHudCollapsed }) => ({ trainingHudCollapsed: !trainingHudCollapsed })),
+  setScorecardModalOpen: (scorecardModalOpen) =>
+    set(
+      scorecardModalOpen
+        ? { ...CLOSED_MODALS_PATCH, scorecardModalOpen: true }
+        : { scorecardModalOpen: false },
+    ),
+  closeAllModals: () => set(CLOSED_MODALS_PATCH),
 
   registerDataset: (dataset) =>
     set((state) => ({

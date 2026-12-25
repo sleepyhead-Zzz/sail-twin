@@ -47,26 +47,47 @@ export function usesSpaceTarget(target: EventTarget | null): boolean {
   );
 }
 
-function hasOpenModalDialog(): boolean {
-  const state = useAppStore.getState();
-  if (
-    state.settingsModalOpen ||
-    state.shortcutHelpOpen ||
-    state.courseEditorOpen ||
-    state.scorecardModalOpen
-  ) {
-    return true;
-  }
+function hasRenderedOpenDialog(): boolean {
   if (typeof document !== "undefined" && typeof document.querySelector === "function") {
     return document.querySelector("dialog[open]") !== null;
   }
   return false;
 }
 
+function hasOpenHeaderMenu(): boolean {
+  if (typeof document !== "undefined" && typeof document.querySelector === "function") {
+    return document.querySelector('[data-header-menu-open="true"]') !== null;
+  }
+  return false;
+}
+
+function hasOpenModalDialog(): boolean {
+  const state = useAppStore.getState();
+  if (state.presentationMode) {
+    // In presentation mode only ShortcutHelpModal & SettingsModal can be mounted;
+    // ignore unrendered store modal flags (e.g. scorecardModalOpen) so P/Esc never deadlock.
+    return state.shortcutHelpOpen || state.settingsModalOpen || hasRenderedOpenDialog();
+  }
+  if (
+    state.settingsModalOpen ||
+    state.shortcutHelpOpen ||
+    state.courseEditorOpen ||
+    state.scorecardModalOpen ||
+    state.trainingPanelOpen
+  ) {
+    return true;
+  }
+  return hasRenderedOpenDialog();
+}
+
 /**
  * Pure keyboard shortcut dispatcher for the workbench.
  * Strictly ignores editable inputs, never steals `Space` from Sim/Training rudder centering,
- * and allows only `Escape` when a modal dialog is open.
+ * and enforces a single-layer `Escape` stack:
+ * 1) Open `<dialog>` -> close ONLY the dialog (never also cancel showcase tour or presentation).
+ * 2) Open header dropdown (`[data-header-menu-open="true"]`) -> let menu close ONLY itself.
+ * 3) Active 30s Showcase Tour -> stop tour.
+ * 4) Active Presentation Mode -> exit presentation.
  */
 export function handleWorkbenchKeyDown(
   event: Pick<
@@ -80,10 +101,7 @@ export function handleWorkbenchKeyDown(
   const state = useAppStore.getState();
 
   if (event.key === "Escape") {
-    if (state.showcaseTourActive || showcaseTourController.getSnapshot().active) {
-      showcaseTourController.stop();
-      return true;
-    }
+    // Layer 1: Open modal dialogs — close ONLY one modal layer, never cascading to tour/presentation.
     if (state.shortcutHelpOpen) {
       state.setShortcutHelpOpen(false);
       return true;
@@ -92,6 +110,35 @@ export function handleWorkbenchKeyDown(
       state.setSettingsModalOpen(false);
       return true;
     }
+    if (!state.presentationMode && state.courseEditorOpen) {
+      state.setCourseEditorOpen(false);
+      return true;
+    }
+    if (!state.presentationMode && state.scorecardModalOpen) {
+      state.setScorecardModalOpen(false);
+      return true;
+    }
+    if (!state.presentationMode && state.trainingPanelOpen) {
+      state.setTrainingPanelOpen(false);
+      return true;
+    }
+    if (hasRenderedOpenDialog()) {
+      // Let native `<dialog>` Escape handler close ImportModal / LiveConnectModal / auto-opened MissionHall ONLY.
+      return false;
+    }
+
+    // Layer 2: Open header dropdown menu — let its own Escape listener close ONLY the menu.
+    if (hasOpenHeaderMenu()) {
+      return false;
+    }
+
+    // Layer 3: Active 30s Showcase Tour.
+    if (state.showcaseTourActive || showcaseTourController.getSnapshot().active) {
+      showcaseTourController.stop();
+      return true;
+    }
+
+    // Layer 4: Full-bleed Presentation Mode.
     if (state.presentationMode) {
       state.setPresentationMode(false);
       return true;

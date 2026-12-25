@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDefaultVoyageRepository } from "@/adapters";
@@ -17,12 +17,16 @@ import { ImportModal } from "../components/ImportModal";
 import { LiveStoryBanner } from "../components/LiveStoryBanner";
 import { PolarDiagram } from "../components/PolarDiagram";
 import { ScorecardModal } from "../components/ScorecardModal";
+import { SimControlPanel } from "../components/SimControlPanel";
 import { TactileHelmBar } from "../components/TactileHelmBar";
+import { TacticalChart2D } from "../components/TacticalChart2D";
 import { TelemetryHud } from "../components/TelemetryHud";
 import { TimelineBar } from "../components/TimelineBar";
 import { TrainingMissionPanel } from "../components/TrainingMissionPanel";
 import { VoyageChartsDrawer } from "../components/VoyageChartsDrawer";
 import { i18next } from "../i18n";
+import { Z_LAYER } from "../layers";
+import { switchMode } from "../recording";
 import { SETTINGS_STORAGE_KEY } from "../settingsPersistence";
 import { showcaseTourController } from "../showcaseTour";
 import { trainingController } from "../trainingController";
@@ -800,5 +804,265 @@ describe("UX Slice C: Showcase vs Pro, Glossary, Story Banner, Tactile Helm, Pol
     // Even if analyticsDrawerOpen is toggled on outside Replay, VoyageChartsDrawer stays hidden.
     useAppStore.getState().setAnalyticsDrawerOpen(true);
     expect(screen.queryByTestId("analytics-drawer")).toBeNull();
+  });
+});
+
+describe("Layering Fix regressions (D1–D15 & No-Go Story)", () => {
+  it("D1: Header uses z-30 above Stage z-10 and Bottom Dock z-20", () => {
+    const { container } = renderWithI18n(<HudRoot />);
+    const header = container.querySelector("header");
+    expect(header).not.toBeNull();
+    expect(header!.className).toContain(Z_LAYER.HEADER);
+
+    const bottomDock = screen.getByTestId("bottom-dock");
+    expect(bottomDock.className).toContain(Z_LAYER.BOTTOM_DOCK);
+
+    const stage = screen.getByTestId("hud-left-column").parentElement;
+    expect(stage).not.toBeNull();
+    expect(stage!.className).toContain(Z_LAYER.STAGE);
+  });
+
+  it("D2/D3/D4: GlossaryTerm and DerivedBadge portal directly into document.body outside overflow-y-auto panels", () => {
+    const derivedDs = makeTestDataset({ derivedSog: true });
+    useAppStore.setState({ mode: "replay", viewMode: "pro", activeDataset: derivedDs });
+
+    renderWithI18n(
+      <>
+        <TelemetryHud />
+        <SimControlPanel />
+      </>,
+    );
+
+    const hudPanel = screen.getByTestId("hud-panel");
+    const simPanel = screen.getByTestId("sim-control-panel");
+    expect(simPanel.className).toContain("min-h-0");
+    fireEvent.click(screen.getByTestId("btn-toggle-sim-panel"));
+    expect(simPanel.className).toContain("shrink-0");
+    fireEvent.click(screen.getByTestId("btn-toggle-sim-panel"));
+
+    // GlossaryTerm inside TelemetryHud portals to document.body (NOT inside hud-panel).
+    const sogTrigger = screen.getByTestId("glossary-trigger-sog");
+    fireEvent.focus(sogTrigger);
+    const sogPopover = screen.getByTestId("glossary-popover-sog");
+    expect(sogPopover.parentElement).toBe(document.body);
+    expect(hudPanel.contains(sogPopover)).toBe(false);
+    expect(sogPopover.className).toContain(Z_LAYER.PORTAL_POPOVER);
+    fireEvent.blur(sogTrigger);
+
+    // DerivedBadge inside TelemetryHud portals to document.body (NOT inside hud-panel).
+    const derivedTrigger = screen.getByTestId("badge-derived-sogMps");
+    fireEvent.focus(derivedTrigger);
+    const derivedTooltip = screen.getByTestId("tooltip-derived-sogMps");
+    expect(derivedTooltip.parentElement).toBe(document.body);
+    expect(hudPanel.contains(derivedTooltip)).toBe(false);
+    expect(derivedTooltip.className).toContain(Z_LAYER.PORTAL_POPOVER);
+    fireEvent.blur(derivedTrigger);
+
+    // GlossaryTerm inside SimControlPanel (autopilot & reef) portals to document.body.
+    const apTrigger = screen.getByTestId("glossary-trigger-autopilot");
+    fireEvent.click(apTrigger);
+    const apPopover = screen.getByTestId("glossary-popover-autopilot");
+    expect(apPopover.parentElement).toBe(document.body);
+    expect(simPanel.contains(apPopover)).toBe(false);
+  });
+
+  it("D5/D9: TacticalChart2D locks section width to canvas and auto-collapses Training HUD on expand", () => {
+    useAppStore.setState({
+      mode: "training",
+      tacticalChartOpen: true,
+      tacticalChartExpanded: false,
+      trainingHudCollapsed: false,
+    });
+    renderWithI18n(<TacticalChart2D />);
+
+    const panel = screen.getByTestId("tactical-chart-panel");
+    const canvas = screen.getByTestId("tactical-chart-canvas");
+    expect(panel.className).toContain("w-[310px]");
+    expect(canvas.style.width).toBe("308px");
+
+    fireEvent.click(screen.getByTestId("btn-chart-expand"));
+    expect(useAppStore.getState().tacticalChartExpanded).toBe(true);
+    expect(useAppStore.getState().trainingHudCollapsed).toBe(true);
+    expect(panel.className).toContain("w-[432px]");
+    expect(canvas.style.width).toBe("430px");
+  });
+
+  it("D7: switchMode closes voyageLibraryOpen & trainingPanelOpen and MissionSelectionHall uses <dialog>", () => {
+    useAppStore.setState({ mode: "replay", voyageLibraryOpen: true, analyticsDrawerOpen: true });
+    switchMode("simulation");
+    expect(useAppStore.getState().voyageLibraryOpen).toBe(false);
+    expect(useAppStore.getState().analyticsDrawerOpen).toBe(false);
+
+    useAppStore.setState({ mode: "training", trainingPanelOpen: true });
+    renderWithI18n(<TrainingMissionPanel />);
+    const hall = screen.getByTestId("training-mission-hall");
+    expect(hall.tagName).toBe("DIALOG");
+
+    switchMode("replay");
+    expect(useAppStore.getState().trainingPanelOpen).toBe(false);
+  });
+
+  it("D10: VoyageChartsDrawer crosshair hover tooltip and PolarDiagram tooltip portal to document.body", () => {
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({
+        headingRad: 60 * DEG_TO_RAD,
+        trueWindDirRad: 0,
+        trueWindSpeedMps: 8,
+        sogMps: 4.5,
+      }),
+    );
+    useAppStore.setState({ mode: "replay", analyticsDrawerOpen: true });
+    renderWithI18n(<VoyageChartsDrawer />);
+
+    const drawer = screen.getByTestId("analytics-drawer");
+    const sogSvg = screen.getByTestId("series-chart-sog").querySelector("svg")!;
+    fireEvent.mouseMove(sogSvg, { clientX: 120, clientY: 16 });
+    const chartTip = screen.getByTestId("analytics-hover-tooltip");
+    expect(chartTip.parentElement).toBe(document.body);
+    expect(drawer.contains(chartTip)).toBe(false);
+    fireEvent.mouseLeave(sogSvg);
+    expect(screen.queryByTestId("analytics-hover-tooltip")).toBeNull();
+
+    // PolarDiagram hover tooltip also portals to document.body.
+    const polarSvg = screen.getByTestId("polar-diagram").querySelector("svg")!;
+    vi.spyOn(polarSvg, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 106,
+      height: 106,
+      right: 106,
+      bottom: 106,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    fireEvent.mouseMove(polarSvg, { clientX: 80, clientY: 40 });
+    const polarTip = screen.getByTestId("polar-hover-tooltip");
+    expect(polarTip.parentElement).toBe(document.body);
+    expect(drawer.contains(polarTip)).toBe(false);
+  });
+
+  it("D11: Header dropdown menus are strictly mutually exclusive and close on Escape", () => {
+    renderWithI18n(<HudRoot />);
+
+    fireEvent.click(screen.getByTestId("btn-demo-packs"));
+    expect(screen.getByTestId("demo-packs-menu")).toBeTruthy();
+    expect(screen.queryByTestId("header-more-menu")).toBeNull();
+
+    // Opening More menu automatically closes Demo Packs menu.
+    fireEvent.click(screen.getByTestId("btn-header-more"));
+    expect(screen.getByTestId("header-more-menu")).toBeTruthy();
+    expect(screen.queryByTestId("demo-packs-menu")).toBeNull();
+
+    // Pressing Escape closes the open header menu cleanly.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("header-more-menu")).toBeNull();
+    expect(screen.queryByTestId("demo-packs-menu")).toBeNull();
+  });
+
+  it("D12: Single-layer Escape closes <dialog> without stopping Showcase Tour, and ScorecardModal closes other modals", async () => {
+    renderWithI18n(<HudRoot />);
+
+    // Start Showcase Tour, then open ShortcutHelpModal.
+    fireEvent.click(screen.getByTestId("btn-showcase-tour"));
+    expect(useAppStore.getState().showcaseTourActive).toBe(true);
+
+    fireEvent.keyDown(window, { key: "?" });
+    await waitFor(() => {
+      expect(screen.getByTestId("shortcut-help-modal")).toBeTruthy();
+    });
+
+    // Pressing Escape while dialog is open must NOT cancel showcaseTourActive!
+    const dialog = screen.getByTestId("shortcut-help-modal") as HTMLDialogElement;
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useAppStore.getState().showcaseTourActive).toBe(true);
+
+    // Native dialog cancel/close closes only the modal; a second Escape stops the tour.
+    dialog.close();
+    await waitFor(() => {
+      expect(screen.queryByTestId("shortcut-help-modal")).toBeNull();
+    });
+    expect(useAppStore.getState().showcaseTourActive).toBe(true);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useAppStore.getState().showcaseTourActive).toBe(false);
+
+    // Opening ScorecardModal via finishMission closes any open store modal (e.g. settings).
+    trainingController.startMission("tack-drill", { useCoachGhost: false });
+    useAppStore.getState().setSettingsModalOpen(true);
+    expect(useAppStore.getState().settingsModalOpen).toBe(true);
+    await trainingController.finishMission();
+    expect(useAppStore.getState().scorecardModalOpen).toBe(true);
+    expect(useAppStore.getState().settingsModalOpen).toBe(false);
+  });
+
+  it("D14: <dialog> drag starting inside and releasing on backdrop does NOT close modal, while backdrop pointerdown+click DOES", () => {
+    const onClose = vi.fn();
+    renderWithI18n(<ImportModal onClose={onClose} />);
+
+    const dialog = screen.getByTestId("import-modal");
+    const innerBtn = screen.getByTestId("btn-load-sample");
+
+    // Drag gesture: pointerdown inside content, click bubbling to dialog backdrop -> must NOT close!
+    fireEvent.pointerDown(innerBtn);
+    fireEvent.click(dialog);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // True backdrop click: pointerdown directly on dialog backdrop + click on dialog backdrop -> closes!
+    fireEvent.pointerDown(dialog);
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("D15: CollisionNotice renders independently in HudRoot even when layers.hud === false", () => {
+    useAppStore.getState().enterSimulation({ mode: "simulation" });
+    useAppStore.getState().setLayers({ hud: false });
+    const firstMark = useAppStore.getState().activeCourse.marks[0]!;
+    collisionChannel.pushFields("buoy", firstMark.id, 2.8, 12, 0, 0);
+
+    renderWithI18n(<HudRoot />);
+
+    expect(screen.queryByTestId("hud-panel")).toBeNull();
+    const notice = screen.getByTestId("collision-indicator");
+    expect(notice).toBeTruthy();
+    expect(notice.textContent).toContain(firstMark.label);
+  });
+
+  it("No-Go / low-target LiveStoryBanner renders '—' instead of '0%' when polarEfficiencyPct is null", async () => {
+    vi.useFakeTimers();
+    await i18next.changeLanguage("zh-CN");
+    useAppStore.setState({ mode: "simulation", vesselProfileId: "racer-11m" });
+    const racer = getVesselProfile("racer-11m");
+    const noGoEdgeDeg = Math.floor(racer.noGoRad * (180 / Math.PI)) - 1;
+
+    // Start close-hauled at 40° so hysteresis keeps pointOfSail = "close-hauled".
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({
+        headingRad: 40 * DEG_TO_RAD,
+        trueWindDirRad: 0,
+        trueWindSpeedMps: 8,
+        sogMps: 3.2,
+      }),
+    );
+
+    renderWithI18n(<LiveStoryBanner />);
+
+    // Pinch 1° inside no-go zone while maintaining speed -> polarEfficiencyPct === null, polarPct === null!
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({
+        headingRad: noGoEdgeDeg * DEG_TO_RAD,
+        trueWindDirRad: 0,
+        trueWindSpeedMps: 8,
+        sogMps: 2.0,
+      }),
+    );
+    act(() => {
+      vi.advanceTimersByTime(550);
+    });
+
+    const banner = screen.getByTestId("live-story-banner");
+    expect(banner.getAttribute("data-point-of-sail")).toBe("close-hauled");
+    expect(banner.textContent).toContain("极速效能 —");
+    expect(banner.textContent).not.toContain("0%");
   });
 });

@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "@/store";
+import { useSafeDialogBackdrop } from "../layers";
 import { FOCUS_RING } from "./controls";
 
 interface ShortcutItem {
@@ -62,6 +63,8 @@ export function ShortcutHelpModal() {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const open = useAppStore((state) => state.shortcutHelpOpen);
   const setOpen = useAppStore((state) => state.setShortcutHelpOpen);
+  const handleClose = useCallback(() => setOpen(false), [setOpen]);
+  const backdropHandlers = useSafeDialogBackdrop(handleClose);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -76,10 +79,8 @@ export function ShortcutHelpModal() {
       data-testid="shortcut-help-modal"
       aria-modal="true"
       aria-labelledby="shortcut-help-title"
-      onClose={() => setOpen(false)}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) setOpen(false);
-      }}
+      onClose={handleClose}
+      {...backdropHandlers}
       className="pointer-events-auto m-auto w-[min(36rem,calc(100vw-2rem))] rounded-2xl border border-white/15 bg-slate-950/92 text-slate-100 shadow-2xl backdrop-blur-xl backdrop:bg-slate-950/55"
     >
       <div className="flex max-h-[calc(100dvh-4rem)] flex-col">

@@ -180,7 +180,42 @@ export function evictFailedTiles<T extends { readonly failed: boolean }>(
   return removed;
 }
 
-const CHART_BTN = `h-6 cursor-pointer rounded-md px-1.5 text-[10px] font-medium transition-colors ${FOCUS_RING}`;
+const CHART_BTN = `h-5.5 shrink-0 cursor-pointer rounded-md px-1 text-[10px] font-medium whitespace-nowrap transition-colors ${FOCUS_RING}`;
+const COLLAPSED_CANVAS_W = 308;
+const EXPANDED_CANVAS_W = 430;
+const COLLAPSED_MIN_H = 124;
+const COLLAPSED_MAX_H = 188;
+const COLLAPSED_DEFAULT_H = 180;
+const EXPANDED_MIN_H = 200;
+const EXPANDED_MAX_H = 320;
+const EXPANDED_DEFAULT_H = 300;
+const HARD_MIN_CANVAS_H = 84;
+const LABEL_MARGIN_X = 8;
+const LABEL_BOTTOM_CLEARANCE = 30;
+
+/**
+ * Clamps a 2D canvas mark label inside `[8, width - labelWidth - 8]` horizontally
+ * and keeps it clear of the top edge and bottom lead/lag badge (`y <= height - 30`).
+ */
+export function clampCanvasLabelPosition(
+  anchorX: number,
+  anchorY: number,
+  labelWidth: number,
+  canvasWidth: number,
+  canvasHeight: number,
+): CanvasPoint {
+  const safeLabelW = Number.isFinite(labelWidth) ? Math.max(0, labelWidth) : 0;
+  let x = anchorX + 7;
+  if (x + safeLabelW > canvasWidth - LABEL_MARGIN_X) {
+    x = anchorX - 7 - safeLabelW;
+  }
+  const maxX = Math.max(LABEL_MARGIN_X, canvasWidth - safeLabelW - LABEL_MARGIN_X);
+  x = Math.min(Math.max(x, LABEL_MARGIN_X), maxX);
+
+  const maxY = Math.max(12, canvasHeight - LABEL_BOTTOM_CLEARANCE);
+  const y = Math.min(Math.max(anchorY + 3, 12), maxY);
+  return { x, y };
+}
 
 export interface ChartOverlayDataset {
   readonly id: string;
@@ -361,6 +396,7 @@ export function TacticalChart2D() {
   const expanded = useAppStore((state) => state.tacticalChartExpanded);
   const setOpen = useAppStore((state) => state.setTacticalChartOpen);
   const setExpanded = useAppStore((state) => state.setTacticalChartExpanded);
+  const setTrainingHudCollapsed = useAppStore((state) => state.setTrainingHudCollapsed);
   const tileOverlayEnabled = useAppStore((state) => state.chartTileOverlayEnabled);
   const setTileOverlayEnabled = useAppStore((state) => state.setChartTileOverlayEnabled);
   const mode = useAppStore((state) => state.mode);
@@ -398,6 +434,9 @@ export function TacticalChart2D() {
   const [tilesOffline, setTilesOffline] = useState(false);
   const [tileTick, setTileTick] = useState(0);
 
+  const sectionRef = useRef<HTMLElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+  const canvasWrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const tileCacheRef = useRef<Map<string, TileCacheEntry>>(new Map());
   const dragRef = useRef<{
@@ -409,8 +448,83 @@ export function TacticalChart2D() {
     origPanZ: number;
   }>({ active: false, moved: false, startX: 0, startY: 0, origPanX: 0, origPanZ: 0 });
 
-  const width = expanded ? 430 : 272;
-  const height = expanded ? 320 : 196;
+  const width = expanded ? EXPANDED_CANVAS_W : COLLAPSED_CANVAS_W;
+  const minH = expanded ? EXPANDED_MIN_H : COLLAPSED_MIN_H;
+  const maxH = expanded ? EXPANDED_MAX_H : COLLAPSED_MAX_H;
+  const defaultH = expanded ? EXPANDED_DEFAULT_H : COLLAPSED_DEFAULT_H;
+  const [measuredAvailH, setMeasuredAvailH] = useState<number | null>(null);
+
+  // Adapt canvas height smoothly to available stage height so 720p + Bottom Dock never overflows.
+  useEffect(() => {
+    if (!open || typeof window === "undefined") return;
+
+    const findBoundedColumn = (el: HTMLElement): HTMLElement | null => {
+      let cur: HTMLElement | null = el.parentElement;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        if (cur.dataset.testid === "hud-right-column") return cur;
+        if (typeof window.getComputedStyle === "function") {
+          const pos = window.getComputedStyle(cur).position;
+          if (pos === "absolute" || pos === "fixed") return cur;
+        }
+        cur = cur.parentElement;
+      }
+      return null;
+    };
+
+    const recomputeHeight = () => {
+      const sectionEl = sectionRef.current;
+      if (!sectionEl) return;
+
+      const headerH = headerRef.current?.getBoundingClientRect().height || 32;
+      const stageCol = findBoundedColumn(sectionEl);
+
+      if (stageCol && stageCol.clientHeight > 60 && stageCol.clientHeight < window.innerHeight) {
+        const directChild =
+          sectionEl.parentElement === stageCol ? sectionEl : sectionEl.parentElement;
+        const firstChild = stageCol.firstElementChild;
+        const hasUpperSibling =
+          firstChild !== null &&
+          firstChild !== directChild &&
+          firstChild.childElementCount > 0 &&
+          (mode === "simulation" || mode === "training");
+        const upperReserve = hasUpperSibling ? 52 : 0;
+        const avail = Math.floor(stageCol.clientHeight - headerH - upperReserve - 6);
+        if (avail > 0) {
+          setMeasuredAvailH((prev) => (prev === avail ? prev : avail));
+          return;
+        }
+      }
+
+      setMeasuredAvailH((prev) => (prev === null ? prev : null));
+    };
+
+    const rafId = window.requestAnimationFrame(recomputeHeight);
+    window.addEventListener("resize", recomputeHeight);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && sectionRef.current) {
+      observer = new ResizeObserver(recomputeHeight);
+      const stageCol = findBoundedColumn(sectionRef.current);
+      if (stageCol) {
+        observer.observe(stageCol);
+      } else if (canvasWrapRef.current) {
+        observer.observe(canvasWrapRef.current);
+      }
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", recomputeHeight);
+      observer?.disconnect();
+    };
+  }, [open, expanded, mode]);
+
+  const height =
+    measuredAvailH === null
+      ? defaultH
+      : measuredAvailH < minH
+        ? Math.max(HARD_MIN_CANVAS_H, measuredAvailH)
+        : Math.min(maxH, Math.max(minH, measuredAvailH));
 
   const viewport = useMemo<ChartViewport>(
     () => ({
@@ -736,7 +850,7 @@ export function TacticalChart2D() {
       if (started) ctx.stroke();
     }
 
-    // Course marks.
+    // Course marks (labels clamped inside canvas bounds and clear of bottom lead/lag badge).
     for (const mark of activeCourse.marks) {
       const mp = worldToChartCanvas(mark.anchorX, mark.anchorZ, viewport);
       ctx.beginPath();
@@ -747,9 +861,15 @@ export function TacticalChart2D() {
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = "rgba(226, 232, 240, 0.9)";
+      if (mp.x < -12 || mp.x > width + 12 || mp.y < -12 || mp.y > height + 12) continue;
+      ctx.fillStyle = "rgba(226, 232, 240, 0.92)";
       ctx.font = "500 9px ui-sans-serif, system-ui, sans-serif";
-      ctx.fillText(mark.label, mp.x + 7, mp.y + 3);
+      ctx.textAlign = "left";
+      const measuredW = ctx.measureText
+        ? ctx.measureText(mark.label).width
+        : mark.label.length * 5.5;
+      const labelPos = clampCanvasLabelPosition(mp.x, mp.y, measuredW, width, height);
+      ctx.fillText(mark.label, labelPos.x, labelPos.y);
     }
 
     // Live ghost & comparison boat chevrons from multiVesselChannel.
@@ -831,14 +951,22 @@ export function TacticalChart2D() {
 
   return (
     <section
+      ref={sectionRef}
       data-testid="tactical-chart-panel"
       data-expanded={expanded ? "true" : "false"}
       aria-label={t("chart.title")}
-      className="pointer-events-auto flex flex-col overflow-hidden rounded-xl border border-white/10 bg-slate-950/78 text-slate-100 shadow-2xl backdrop-blur-md"
+      className={`pointer-events-auto flex min-h-0 max-h-full flex-col overflow-hidden rounded-xl border border-white/10 bg-slate-950/78 text-slate-100 shadow-2xl backdrop-blur-md ${
+        expanded ? "w-[432px]" : "w-[310px]"
+      }`}
     >
-      <header className="flex items-center justify-between gap-1.5 border-b border-white/10 px-2.5 py-1.5">
-        <span className="text-[11px] font-medium text-slate-200">{t("chart.title")}</span>
-        <div className="flex items-center gap-1">
+      <header
+        ref={headerRef}
+        className="flex shrink-0 items-center justify-between gap-1 border-b border-white/10 px-2 py-1"
+      >
+        <span className="min-w-0 truncate text-[10px] font-medium text-slate-200">
+          {t("chart.title")}
+        </span>
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             data-testid="btn-chart-orientation"
@@ -903,7 +1031,13 @@ export function TacticalChart2D() {
             data-testid="btn-chart-expand"
             aria-label={t(expanded ? "chart.collapse" : "chart.expand")}
             title={t(expanded ? "chart.collapse" : "chart.expand")}
-            onClick={() => setExpanded(!expanded)}
+            onClick={() => {
+              const next = !expanded;
+              setExpanded(next);
+              if (next && mode === "training") {
+                setTrainingHudCollapsed(true);
+              }
+            }}
             className={`${CHART_BTN} bg-white/5 text-slate-300 hover:bg-white/10`}
           >
             {expanded ? "⤡" : "⤢"}
@@ -921,12 +1055,12 @@ export function TacticalChart2D() {
         </div>
       </header>
 
-      <div className="relative">
+      <div ref={canvasWrapRef} className="relative min-h-0 flex-1 overflow-hidden">
         <canvas
           ref={canvasRef}
           data-testid="tactical-chart-canvas"
           style={{ width, height }}
-          className="block cursor-crosshair touch-none"
+          className="block w-full cursor-crosshair touch-none"
           onClick={handleCanvasClick}
           onPointerDown={(event) => {
             event.currentTarget.setPointerCapture(event.pointerId);

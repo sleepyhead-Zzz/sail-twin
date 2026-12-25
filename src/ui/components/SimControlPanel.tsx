@@ -451,7 +451,9 @@ export function SimControlPanel({
     <aside
       data-testid="sim-control-panel"
       aria-label={t("sim.title")}
-      className="glass-surface-2 pointer-events-auto flex max-h-full w-72 flex-col rounded-xl text-slate-100"
+      className={`glass-surface-2 pointer-events-auto flex max-h-full w-72 flex-col rounded-xl text-slate-100 ${
+        expanded ? "min-h-0" : "shrink-0"
+      }`}
     >
       <button
         type="button"
@@ -703,7 +705,7 @@ export function SimControlPanel({
             <div className="space-y-1.5">
               <div className="flex items-baseline justify-between">
                 <span className="text-xs text-slate-300">
-                  <GlossaryTerm term="autopilot" align="right">
+                  <GlossaryTerm term="autopilot" preferredSide="top" align="left">
                     {t("sim.autopilot")}
                   </GlossaryTerm>
                 </span>
@@ -749,7 +751,7 @@ export function SimControlPanel({
           <section className="space-y-2 border-t border-white/10 px-4 py-3">
             <div className="space-y-1.5">
               <span className="block text-xs text-slate-300">
-                <GlossaryTerm term="reef" align="right">
+                <GlossaryTerm term="reef" preferredSide="top" align="left">
                   {t("sim.reefing")}
                 </GlossaryTerm>
               </span>

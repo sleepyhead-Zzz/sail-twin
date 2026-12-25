@@ -30,6 +30,7 @@ function formatStoryHeadline(t: TFunction, narrative: SailingNarrative): string 
 
 function formatStoryDetail(t: TFunction, narrative: SailingNarrative): string {
   const p = narrative.params;
+  const polarText = p.polarPct === null ? t("hud.polarNa") : `${p.polarPct}%`;
   switch (narrative.detailKey) {
     case "story.detail.calm":
       return t("story.detail.calm", { twsKt: p.twsKt });
@@ -40,20 +41,20 @@ function formatStoryDetail(t: TFunction, narrative: SailingNarrative): string {
     case "story.detail.peak":
       return t("story.detail.peak", {
         sogKt: p.sogKt,
-        polarPct: p.polarPct,
+        polarText,
         twaDeg: p.twaDeg,
       });
     case "story.detail.good":
       return t("story.detail.good", {
         sogKt: p.sogKt,
-        polarPct: p.polarPct,
+        polarText,
         twaDeg: p.twaDeg,
         heelDeg: p.heelDeg,
       });
     case "story.detail.moderate":
       return t("story.detail.moderate", {
         sogKt: p.sogKt,
-        polarPct: p.polarPct,
+        polarText,
         twaDeg: p.twaDeg,
       });
     default:

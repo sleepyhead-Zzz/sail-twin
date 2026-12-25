@@ -152,8 +152,14 @@ export function createTrainingController(
       activeMissionId: missionId,
       missionStatus: "running",
       activeScorecard: null,
+      settingsModalOpen: false,
+      shortcutHelpOpen: false,
+      courseEditorOpen: false,
       scorecardModalOpen: false,
       trainingPanelOpen: false,
+      trainingHudCollapsed: false,
+      voyageLibraryOpen: false,
+      analyticsDrawerOpen: false,
       layers: { ...state.layers, courseOverlay: true, laylines: true },
       simResetVersion: state.simResetVersion + 1,
     }));
@@ -264,6 +270,10 @@ export function createTrainingController(
       latest.addScorecardHistory(scorecard);
       // Only update live Training status or open ScorecardModal if the user is still on this run.
       if (token === runToken && latest.mode === "training") {
+        if (latest.presentationMode) {
+          latest.setPresentationMode(false);
+        }
+        latest.closeAllModals();
         latest.setActiveScorecard(scorecard);
         latest.setMissionStatus(scorecard.completionStatus);
         latest.setScorecardModalOpen(true);

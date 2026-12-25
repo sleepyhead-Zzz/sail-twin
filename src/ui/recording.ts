@@ -184,8 +184,15 @@ export function switchMode(mode: AppMode): void {
     beforeLeaveTrainingHandler?.();
   }
   if (useAppStore.getState().isRecording) finishRecording();
-  if (mode !== "replay" && useAppStore.getState().analyticsDrawerOpen) {
-    useAppStore.getState().setAnalyticsDrawerOpen(false);
+  const nextState = useAppStore.getState();
+  if (mode !== "replay" && nextState.analyticsDrawerOpen) {
+    nextState.setAnalyticsDrawerOpen(false);
+  }
+  if (mode !== "replay" && mode !== "live" && nextState.voyageLibraryOpen) {
+    nextState.setVoyageLibraryOpen(false);
+  }
+  if (mode !== "training" && nextState.trainingPanelOpen) {
+    nextState.setTrainingPanelOpen(false);
   }
   if (mode === "simulation" || mode === "training") {
     enterSimulationWithCoupledSeaState(mode);
@@ -203,6 +210,9 @@ export function replayRecording(dataset: TelemetryDataset): boolean {
   }
   if (prevMode === "training") {
     beforeLeaveTrainingHandler?.();
+    if (useAppStore.getState().trainingPanelOpen) {
+      useAppStore.getState().setTrainingPanelOpen(false);
+    }
   }
   const { setActiveDataset, setMode, setPlayback } = useAppStore.getState();
   // setMode and setActiveDataset both rewind and pause, so playback has to start last.
@@ -224,6 +234,9 @@ export function selectTrackDataset(id: string): boolean {
   }
   if (state.mode === "training") {
     beforeLeaveTrainingHandler?.();
+    if (useAppStore.getState().trainingPanelOpen) {
+      useAppStore.getState().setTrainingPanelOpen(false);
+    }
   }
   if (useAppStore.getState().isRecording) finishRecording();
   if (useAppStore.getState().mode !== "replay") {

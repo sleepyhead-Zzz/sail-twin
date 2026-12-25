@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getDefaultVoyageRepository } from "@/adapters";
 import {
@@ -11,6 +11,7 @@ import {
 } from "@/contracts";
 import { useAppStore } from "@/store";
 import { setAppLocale } from "../i18n";
+import { useSafeDialogBackdrop } from "../layers";
 import { resetPersistedSettings } from "../settingsPersistence";
 import { FOCUS_RING, SegmentedControl } from "./controls";
 
@@ -52,6 +53,8 @@ export function SettingsModal() {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const open = useAppStore((state) => state.settingsModalOpen);
   const setOpen = useAppStore((state) => state.setSettingsModalOpen);
+  const handleClose = useCallback(() => setOpen(false), [setOpen]);
+  const backdropHandlers = useSafeDialogBackdrop(handleClose);
 
   const speedUnit = useAppStore((state) => state.speedUnit);
   const setSpeedUnit = useAppStore((state) => state.setSpeedUnit);
@@ -114,10 +117,8 @@ export function SettingsModal() {
       data-testid="settings-modal"
       aria-modal="true"
       aria-labelledby="settings-title"
-      onClose={() => setOpen(false)}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) setOpen(false);
-      }}
+      onClose={handleClose}
+      {...backdropHandlers}
       className="pointer-events-auto m-auto w-[min(36rem,calc(100vw-2rem))] rounded-2xl border border-white/15 bg-slate-950/92 text-slate-100 shadow-2xl backdrop-blur-xl backdrop:bg-slate-950/55"
     >
       <div className="flex max-h-[calc(100dvh-4rem)] flex-col">

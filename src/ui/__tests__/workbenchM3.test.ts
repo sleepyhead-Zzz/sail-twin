@@ -48,9 +48,11 @@ import {
 import { ScorecardModal, buildScorecardHtmlReport } from "../components/ScorecardModal";
 import {
   TacticalChart2D,
+  clampCanvasLabelPosition,
   computeLeadLagDelta,
   selectChartOverlayDatasets,
 } from "../components/TacticalChart2D";
+import { computePopoverPosition } from "../components/ViewportPopover";
 import { DatasetSourceBadge } from "../components/ModeSwitchBar";
 import { TrainingMissionPanel } from "../components/TrainingMissionPanel";
 import {
@@ -641,5 +643,47 @@ describe("Final adversarial regression suite (#68)", () => {
     // In SVG coordinates, larger Y is lower on screen: slow boat (2 m/s) MUST plot below fast boat (6 m/s).
     const parseFirstY = (d: string) => Number(d.split(" ")[1]);
     expect(parseFirstY(slowPath.pathD)).toBeGreaterThan(parseFirstY(fastPath.pathD));
+  });
+
+  it("D7/D9/Portal helpers: switchMode closes drawers, canvas labels clamp cleanly, and ViewportPopover flips/clamps", () => {
+    // D7: switchMode closes voyageLibraryOpen when leaving replay/live and trainingPanelOpen when leaving training.
+    useAppStore.getState().setActiveDataset(builtin);
+    useAppStore.getState().setVoyageLibraryOpen(true);
+    useAppStore.getState().setAnalyticsDrawerOpen(true);
+    switchMode("simulation");
+    expect(useAppStore.getState().voyageLibraryOpen).toBe(false);
+    expect(useAppStore.getState().analyticsDrawerOpen).toBe(false);
+
+    switchMode("training");
+    useAppStore.getState().setTrainingPanelOpen(true);
+    switchMode("replay");
+    expect(useAppStore.getState().trainingPanelOpen).toBe(false);
+
+    // D9: Canvas buoy/mark labels flip left at right edge and stay clear of bottom lead/lag badge.
+    const rightEdge = clampCanvasLabelPosition(295, 175, 90, 308, 180);
+    expect(rightEdge.x).toBeGreaterThanOrEqual(8);
+    expect(rightEdge.x + 90).toBeLessThanOrEqual(308 - 8);
+    expect(rightEdge.y).toBeLessThanOrEqual(180 - 30);
+
+    const leftEdge = clampCanvasLabelPosition(2, 4, 60, 308, 180);
+    expect(leftEdge.x).toBeGreaterThanOrEqual(8);
+    expect(leftEdge.y).toBeGreaterThanOrEqual(12);
+
+    // Portal popover flips bottom -> top when near bottom edge and clamps right edge strictly inside padding.
+    const bottomFlip = computePopoverPosition(
+      { left: 1200, top: 680, width: 40, height: 20 },
+      240,
+      120,
+      1280,
+      720,
+      "bottom",
+      "start",
+      6,
+      8,
+    );
+    expect(bottomFlip.side).toBe("top");
+    expect(bottomFlip.left + 240).toBeLessThanOrEqual(1280 - 8);
+    expect(bottomFlip.top).toBeGreaterThanOrEqual(8);
+    expect(bottomFlip.top + 120).toBeLessThanOrEqual(720 - 8);
   });
 });

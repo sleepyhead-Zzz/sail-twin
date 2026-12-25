@@ -22,6 +22,7 @@ import {
 import { useAppStore } from "@/store";
 import { formatBearing, formatClock, formatKnots, formatSignedDeg } from "../format";
 import { assignUniqueDatasetId, attachDatasetSeaState, loadImported } from "../recording";
+import { useSafeDialogBackdrop } from "../layers";
 import { FOCUS_RING } from "./controls";
 
 const PREVIEW_ROWS = 5;
@@ -314,6 +315,7 @@ function Preview({ dataset: { frames, fieldProvenance } }: { dataset: TelemetryD
 export function ImportModal({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const backdropHandlers = useSafeDialogBackdrop(onClose);
   /** The newest open request, so a slower file read cannot replace a later choice. */
   const requestIdRef = useRef(0);
   const parseIdRef = useRef(0);
@@ -454,10 +456,7 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
       aria-modal="true"
       aria-labelledby="import-title"
       onClose={onClose}
-      onClick={(event) => {
-        // The panel covers the whole dialog box, so only the backdrop targets the dialog itself.
-        if (event.target === event.currentTarget) onClose();
-      }}
+      {...backdropHandlers}
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
         event.preventDefault();

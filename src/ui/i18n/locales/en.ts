@@ -67,6 +67,8 @@ export const en = {
     hallTitle: "Training Missions",
     closeHall: "Close missions",
     openHall: "Missions",
+    collapseHud: "Collapse",
+    expandHud: "Expand",
     startMission: "Start Mission",
     finishAndScore: "Finish & Score",
     restartMission: "Restart",
@@ -347,10 +349,10 @@ export const en = {
       calm: "Wind {{twsKt}} kn — gentle breeze across the water.",
       irons: "Bow inside ±{{noGoDeg}}° head-to-wind — sails luffing without forward lift.",
       heavyHeel: "Heeling {{heelDeg}}° at {{sogKt}} kn — strong side pressure on the rig.",
-      peak: "{{sogKt}} kn ({{polarPct}}% Polar) · TWA {{twaDeg}}° — razor-sharp pro trim!",
-      good: "{{sogKt}} kn ({{polarPct}}% Polar) · TWA {{twaDeg}}° · Heel {{heelDeg}}°.",
+      peak: "{{sogKt}} kn (Polar {{polarText}}) · TWA {{twaDeg}}° — razor-sharp pro trim!",
+      good: "{{sogKt}} kn (Polar {{polarText}}) · TWA {{twaDeg}}° · Heel {{heelDeg}}°.",
       moderate:
-        "{{sogKt}} kn ({{polarPct}}% Polar) · TWA {{twaDeg}}° — room to squeeze more speed.",
+        "{{sogKt}} kn (Polar {{polarText}}) · TWA {{twaDeg}}° — room to squeeze more speed.",
       stalled: "{{sogKt}} kn · building momentum through the breeze.",
     },
     hint: {

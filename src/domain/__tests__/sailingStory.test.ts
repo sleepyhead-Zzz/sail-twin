@@ -195,4 +195,53 @@ describe("evaluateSailingNarrative", () => {
     );
     expect(transitioned.pointOfSail).toBe("beam-reach");
   });
+
+  it("returns null polarPct whenever polarEfficiencyPct is null (no-go zone / calm / hysteresis edge) instead of 0", () => {
+    // Deep inside no-go zone (irons): polarEfficiencyPct is null -> polarPct must be null, never 0.
+    const irons = buildCase({ headingDeg: 10, twdDeg: 0, twsMps: 8, sogMps: 0.4 });
+    expect(irons.polar.polarEfficiencyPct).toBeNull();
+    const ironsStory = evaluateSailingNarrative(
+      irons.frame,
+      racer,
+      irons.polar,
+      null,
+      "simulation",
+    );
+    expect(ironsStory.pointOfSail).toBe("irons");
+    expect(ironsStory.params.polarPct).toBeNull();
+
+    // Dead calm: polarEfficiencyPct is null -> polarPct must be null.
+    const calm = buildCase({ headingDeg: 90, twdDeg: 0, twsMps: 0.1, sogMps: 0.05 });
+    expect(calm.polar.polarEfficiencyPct).toBeNull();
+    const calmStory = evaluateSailingNarrative(calm.frame, racer, calm.polar, null, "simulation");
+    expect(calmStory.params.polarPct).toBeNull();
+
+    // Hysteresis edge: previously close-hauled at 40°, briefly pinches 1° inside no-go zone with speed.
+    // Even if pointOfSail holds "close-hauled", polarPct must stay null (not fake 0%).
+    const closeHauled = buildCase({ headingDeg: 40, twdDeg: 0, twsMps: 8, sogMps: 3.2 });
+    const prevClose = evaluateSailingNarrative(
+      closeHauled.frame,
+      racer,
+      closeHauled.polar,
+      null,
+      "simulation",
+    );
+    expect(prevClose.pointOfSail).toBe("close-hauled");
+    expect(prevClose.params.polarPct).toBeTypeOf("number");
+    expect(prevClose.params.polarPct).toBe(Math.round(closeHauled.polar.polarEfficiencyPct!));
+
+    const noGoEdgeDeg = Math.floor(racer.noGoRad * (180 / Math.PI)) - 1;
+    const pinched = buildCase({ headingDeg: noGoEdgeDeg, twdDeg: 0, twsMps: 8, sogMps: 2.0 });
+    expect(pinched.polar.polarEfficiencyPct).toBeNull();
+    const pinchedStory = evaluateSailingNarrative(
+      pinched.frame,
+      racer,
+      pinched.polar,
+      null,
+      "simulation",
+      prevClose,
+    );
+    expect(pinchedStory.pointOfSail).toBe("close-hauled");
+    expect(pinchedStory.params.polarPct).toBeNull();
+  });
 });

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { LiveProtocol, LiveStreamStatus } from "@/contracts";
 import { useAppStore } from "@/store";
 import { liveController } from "../liveController";
+import { useSafeDialogBackdrop } from "../layers";
 import { FOCUS_RING, SegmentedControl } from "./controls";
 
 const PROTOCOLS: readonly {
@@ -61,6 +62,7 @@ export function liveStatusDotClass(status: LiveStreamStatus): string {
 export function LiveConnectModal({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const backdropHandlers = useSafeDialogBackdrop(onClose);
   const liveConfig = useAppStore((state) => state.liveConfig);
   const liveStatus = useAppStore((state) => state.liveStatus);
   const liveStats = useAppStore((state) => state.liveStats);
@@ -92,9 +94,7 @@ export function LiveConnectModal({ onClose }: { onClose: () => void }) {
       aria-modal="true"
       aria-labelledby="live-modal-title"
       onClose={onClose}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+      {...backdropHandlers}
       className="pointer-events-auto m-auto w-[min(34rem,calc(100vw-2rem))] rounded-2xl border border-white/10 bg-slate-950/88 text-slate-100 shadow-2xl backdrop-blur-xl backdrop:bg-slate-950/50"
     >
       <div className="flex flex-col">

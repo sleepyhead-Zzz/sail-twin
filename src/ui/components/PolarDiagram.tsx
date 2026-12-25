@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   DEG_TO_RAD,
@@ -18,6 +18,7 @@ import { useAppStore } from "@/store";
 import { formatSpeed, formatSpeedWithUnit, speedUnitLabel } from "../format";
 import { GlossaryTerm } from "./GlossaryTerm";
 import { formatPolarEfficiency } from "./TelemetryHud";
+import { ViewportPopover } from "./ViewportPopover";
 
 const SVG_RADIUS = 84;
 const REFERENCE_TWS_KNOTS = [6, 10, 15, 20] as const;
@@ -110,6 +111,7 @@ export function PolarDiagram({
 }) {
   const { t } = useTranslation();
   const speedUnit = useAppStore((state) => state.speedUnit);
+  const svgContainerRef = useRef<HTMLDivElement>(null);
   const [hoverTwaRad, setHoverTwaRad] = useState<number | null>(null);
 
   const maxKn = useMemo(() => maxVesselSpeedKnots(vessel), [vessel]);
@@ -212,15 +214,23 @@ export function PolarDiagram({
   return (
     <div
       data-testid="polar-diagram"
-      className={`flex flex-col ${compact ? "gap-1" : "gap-1.5"} select-none`}
+      className={`flex flex-col ${compact ? "gap-0.5" : "gap-1.5"} select-none`}
     >
       <div className="flex items-baseline justify-between gap-2">
-        <GlossaryTerm term="polar" className="text-[11px] font-medium text-slate-300">
+        <GlossaryTerm
+          term="polar"
+          preferredSide="top"
+          className={
+            compact
+              ? "text-[10px] font-medium text-slate-300"
+              : "text-[11px] font-medium text-slate-300"
+          }
+        >
           {t("polar.title")}
         </GlossaryTerm>
         <span
           data-testid="polar-efficiency-badge"
-          className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
+          className={`rounded border px-1.5 py-0 font-mono ${compact ? "text-[10px]" : "py-0.5 text-[11px]"} font-semibold tabular-nums ${
             metrics.polarEfficiencyPct === null
               ? "border-white/10 bg-white/5 text-slate-400"
               : metrics.polarEfficiencyPct >= 95
@@ -234,10 +244,10 @@ export function PolarDiagram({
         </span>
       </div>
 
-      <div className="relative">
+      <div ref={svgContainerRef} className="relative">
         <svg
           viewBox="-106 -104 212 208"
-          className={compact ? "mx-auto h-36 w-36" : "mx-auto h-44 w-44"}
+          className={compact ? "mx-auto h-[106px] w-[106px]" : "mx-auto h-44 w-44"}
           role="img"
           aria-label={t("polar.title")}
           onMouseMove={handleSvgPointerMove}
@@ -435,23 +445,31 @@ export function PolarDiagram({
           />
         </svg>
 
-        {hoverTwaRad !== null && hoverSpeedMps !== null && (
-          <div
-            data-testid="polar-hover-tooltip"
-            className="glass-surface-3 pointer-events-none absolute top-1 left-1/2 -translate-x-1/2 rounded-md px-2 py-0.5 font-mono text-[10px] whitespace-nowrap tabular-nums text-cyan-100"
-          >
-            {t("polar.hoverReadout", {
-              twa: Math.round(Math.abs(hoverTwaRad * RAD_TO_DEG)),
-              speed: formatSpeedWithUnit(hoverSpeedMps, speedUnit),
-            })}
-          </div>
-        )}
+        <ViewportPopover
+          open={hoverTwaRad !== null && hoverSpeedMps !== null}
+          anchorRef={svgContainerRef}
+          preferredSide="top"
+          preferredAlign="center"
+          offset={4}
+          padding={8}
+          interactive={false}
+          role="tooltip"
+          data-testid="polar-hover-tooltip"
+          className="glass-surface-3 rounded-md px-2 py-0.5 font-mono text-[10px] whitespace-nowrap tabular-nums text-cyan-100"
+        >
+          {hoverTwaRad !== null && hoverSpeedMps !== null
+            ? t("polar.hoverReadout", {
+                twa: Math.round(Math.abs(hoverTwaRad * RAD_TO_DEG)),
+                speed: formatSpeedWithUnit(hoverSpeedMps, speedUnit),
+              })
+            : null}
+        </ViewportPopover>
       </div>
 
       {/* Compact color legend */}
       <div
         data-testid="polar-legend"
-        className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[9px] text-slate-400"
+        className={`flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0 ${compact ? "text-[8.5px] leading-tight" : "text-[9px]"} text-slate-400`}
       >
         <span className="inline-flex items-center gap-1">
           <span className="h-0.5 w-2.5 rounded-full bg-cyan-300" />
@@ -467,7 +485,9 @@ export function PolarDiagram({
         </span>
       </div>
 
-      <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-mono text-[10px] tabular-nums text-slate-300">
+      <div
+        className={`grid grid-cols-2 gap-x-2 ${compact ? "gap-y-0 text-[9px] leading-tight" : "gap-y-0.5 text-[10px]"} font-mono tabular-nums text-slate-300`}
+      >
         <div className="flex justify-between">
           <span className="text-slate-400">{t("polar.target")}</span>
           <span>
