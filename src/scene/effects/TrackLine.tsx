@@ -63,18 +63,61 @@ function createRibbonMaterial(color: string, opacity: number, tailOpacity: numbe
 
 const createReferenceMaterial = () => createRibbonMaterial("#7f93ab", 0.5, 0.5, 0.1);
 
-/** The sailed trail: a ribbon refilled in place from the telemetry history. */
-class Trail {
-  readonly ribbon = new TrackRibbon(telemetryChannel.capacity, 0.13, 0.05);
+/**
+ * The sailed trail: appends new telemetry vertices incrementally in-place and falls back to a
+ * full rebuild only on initial sync, reset/clear, multi-frame jump, or ring-buffer wrap.
+ */
+export class SailedTrailBuffer {
+  readonly ribbon: TrackRibbon;
   readonly material = createRibbonMaterial("#38d6f8", 0.95, 0.25, 0.14);
   private lastTimeSec = 0;
   private lastVersion = -1;
+  private lastSize = 0;
+
+  constructor(private readonly channel = telemetryChannel) {
+    this.ribbon = new TrackRibbon(channel.capacity, 0.13, 0.05);
+  }
 
   refresh(): void {
-    if (this.lastVersion === telemetryChannel.version) return;
-    this.lastVersion = telemetryChannel.version;
+    const version = this.channel.version;
+    if (this.lastVersion === version) return;
+    const size = this.channel.size;
+
+    if (size === 0) {
+      this.lastVersion = version;
+      this.lastSize = 0;
+      this.ribbon.clear();
+      this.ribbon.commit();
+      this.material.uniforms.uPointCount!.value = 0;
+      return;
+    }
+
+    const canAppend =
+      this.lastVersion !== -1 &&
+      version === this.lastVersion + 1 &&
+      size === this.lastSize + 1 &&
+      this.ribbon.pointCount < this.channel.capacity;
+
+    this.lastVersion = version;
+    this.lastSize = size;
+
+    if (canAppend) {
+      const latest = this.channel.getLiveFrame();
+      const step = latest.timestampSec - this.lastTimeSec;
+      const gapBreak = step < 0 || step > TRAIL_GAP_SEC;
+      this.lastTimeSec = latest.timestampSec;
+      if (gapBreak) this.ribbon.clear();
+      const prevCount = this.ribbon.pointCount;
+      this.ribbon.push(latest.x, latest.z);
+      if (gapBreak || this.ribbon.pointCount !== prevCount) {
+        this.ribbon.commit();
+        this.material.uniforms.uPointCount!.value = this.ribbon.pointCount;
+      }
+      return;
+    }
+
     this.ribbon.clear();
-    telemetryChannel.forEachHistory(this.visit);
+    this.channel.forEachHistory(this.visit);
     this.ribbon.commit();
     this.material.uniforms.uPointCount!.value = this.ribbon.pointCount;
   }
@@ -92,7 +135,7 @@ class Trail {
   };
 }
 
-const createTrail = () => new Trail();
+const createTrail = () => new SailedTrailBuffer();
 
 function ReferenceRoute({ dataset }: { dataset: TelemetryDataset }) {
   const material = useDisposable(createReferenceMaterial);

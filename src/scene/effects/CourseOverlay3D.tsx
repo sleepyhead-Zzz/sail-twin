@@ -9,7 +9,7 @@ import {
   ShaderMaterial,
 } from "three";
 import type { CourseGateSpec, CourseMarkSpec, Vec2, VesselProfileId } from "@/contracts";
-import { computeLaylines, computeOptimalVmgAngles, getVesselProfile } from "@/domain";
+import { computeOptimalVmgAngles, getVesselProfile, normalizeAngle2Pi } from "@/domain";
 import { telemetryChannel, useAppStore } from "@/store";
 import { WAVE_GLSL, oceanWaves } from "../ocean/waveUniforms";
 import { atmosphereUniforms } from "../sky/atmosphere";
@@ -260,13 +260,53 @@ function MarkTargetRings({ marks }: { readonly marks: readonly CourseMarkSpec[] 
   );
 }
 
-interface LaylineCache {
+interface MutableVec2 {
+  x: number;
+  z: number;
+}
+
+interface LaylineScratch {
   markId: string;
   markX: number;
   markZ: number;
   windDirRad: number;
   windSpeedMps: number;
   vesselId: VesselProfileId | "";
+  readonly markPos: MutableVec2;
+  readonly portTo: MutableVec2;
+  readonly stbdTo: MutableVec2;
+}
+
+function createLaylineScratch(): LaylineScratch {
+  return {
+    markId: "",
+    markX: Number.NaN,
+    markZ: Number.NaN,
+    windDirRad: Number.NaN,
+    windSpeedMps: Number.NaN,
+    vesselId: "",
+    markPos: { x: 0, z: 0 },
+    portTo: { x: 0, z: 0 },
+    stbdTo: { x: 0, z: 0 },
+  };
+}
+
+/** Computes port & starboard layline endpoints into pre-allocated scratch points (zero allocations). */
+function writeLaylineEndpointsInto(
+  markPos: Vec2,
+  windDirRad: number,
+  optimalTwaRad: number,
+  lengthM: number,
+  outPortTo: MutableVec2,
+  outStbdTo: MutableVec2,
+): void {
+  const absTwa = Math.min(Math.PI, Math.max(0, Math.abs(optimalTwaRad)));
+  const stbdBearing = normalizeAngle2Pi(normalizeAngle2Pi(windDirRad - absTwa) + Math.PI);
+  const portBearing = normalizeAngle2Pi(normalizeAngle2Pi(windDirRad + absTwa) + Math.PI);
+  outPortTo.x = markPos.x + lengthM * Math.sin(portBearing);
+  outPortTo.z = markPos.z - lengthM * Math.cos(portBearing);
+  outStbdTo.x = markPos.x + lengthM * Math.sin(stbdBearing);
+  outStbdTo.z = markPos.z - lengthM * Math.cos(stbdBearing);
 }
 
 function WaterLaylines({ mark }: { readonly mark: CourseMarkSpec }) {
@@ -289,16 +329,10 @@ function WaterLaylines({ mark }: { readonly mark: CourseMarkSpec }) {
     };
   });
 
-  const cacheRef = useRef<LaylineCache>({
-    markId: "",
-    markX: Number.NaN,
-    markZ: Number.NaN,
-    windDirRad: Number.NaN,
-    windSpeedMps: Number.NaN,
-    vesselId: "",
-  });
+  const cacheRef = useRef<LaylineScratch | null>(null);
 
   useFrame(() => {
+    const cache = (cacheRef.current ??= createLaylineScratch());
     const state = useAppStore.getState();
     const frame = telemetryChannel.getLiveFrame();
     const windDirRad =
@@ -310,7 +344,6 @@ function WaterLaylines({ mark }: { readonly mark: CourseMarkSpec }) {
         ? state.wind.trueWindSpeedMps
         : frame.trueWindSpeedMps;
     const vesselId = state.vesselProfileId;
-    const cache = cacheRef.current;
 
     const dirty =
       cache.markId !== mark.id ||
@@ -331,24 +364,28 @@ function WaterLaylines({ mark }: { readonly mark: CourseMarkSpec }) {
     const vessel = getVesselProfile(vesselId);
     const optimal = computeOptimalVmgAngles(vessel, Math.max(2, windSpeedMps));
     const isLeeward = mark.role === "leeward";
-    const laylines = computeLaylines(
-      { x: mark.anchorX, z: mark.anchorZ },
+    cache.markPos.x = mark.anchorX;
+    cache.markPos.z = mark.anchorZ;
+    writeLaylineEndpointsInto(
+      cache.markPos,
       windDirRad,
       isLeeward ? optimal.downwindTwaRad : optimal.upwindTwaRad,
       LAYLINE_LENGTH_M,
+      cache.portTo,
+      cache.stbdTo,
     );
     writeRibbonSegment(
       bundle.portGeom,
       LAYLINE_SEGMENTS,
-      laylines.port.from,
-      laylines.port.to,
+      cache.markPos,
+      cache.portTo,
       LAYLINE_HALF_WIDTH_M,
     );
     writeRibbonSegment(
       bundle.stbdGeom,
       LAYLINE_SEGMENTS,
-      laylines.starboard.from,
-      laylines.starboard.to,
+      cache.markPos,
+      cache.stbdTo,
       LAYLINE_HALF_WIDTH_M,
     );
   });

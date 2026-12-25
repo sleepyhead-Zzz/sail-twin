@@ -29,7 +29,7 @@ import {
   resolveMarkThreeYawRad,
   resolveMarkWaveTiltFollow,
 } from "../effects/markAssets";
-import { NearshoreHarbor } from "../world/NearshoreHarbor";
+import { NearshoreHarbor } from "../world/harbor/NearshoreHarbor";
 
 describe("shouldShowVisualCourseMarks", () => {
   it("shows 3D course buoys during Replay debrief of recorded training/sim runs", () => {

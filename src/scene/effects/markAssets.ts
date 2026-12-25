@@ -1,9 +1,10 @@
 import type { CourseMarkRole, CourseMarkSpec } from "@/contracts";
+import { MODEL_ASSETS } from "../assets";
 
 export const MARK_MODEL_URLS = {
-  buoy: "/models/buoy.glb",
-  raceMark: "/models/race-mark.glb",
-  committeeBoat: "/models/committee-boat.glb",
+  buoy: MODEL_ASSETS.buoyGlb,
+  raceMark: MODEL_ASSETS.raceMarkGlb,
+  committeeBoat: MODEL_ASSETS.committeeBoatGlb,
 } as const;
 
 export type MarkModelUrl = (typeof MARK_MODEL_URLS)[keyof typeof MARK_MODEL_URLS];

@@ -23,7 +23,7 @@ import {
   createHullGeometry,
   createMastGeometry,
   createRudderGeometry,
-} from "./hullGeometry";
+} from "./procedural";
 import { PROCEDURAL_RIG, createSailGeometry } from "./sailGeometry";
 
 const HOLO_VERTEX = /* glsl */ `
@@ -265,15 +265,89 @@ function createGhostSlotMaterials() {
   };
 }
 
-interface GhostSlotRefs {
-  root: Group | null;
-  rudderPivot: Group | null;
-  boomPivot: Group | null;
-  forestayPivot: Group | null;
-  jibMesh: Mesh | null;
-}
+type GhostGeometries = ReturnType<typeof createGhostGeometries>;
+type GhostSlotMaterials = ReturnType<typeof createGhostSlotMaterials>;
 
 const SLOT_INDICES = Array.from({ length: MAX_COMPARISON_VESSELS }, (_, i) => i);
+
+function GhostVesselSlot({
+  slotIndex,
+  geom,
+  slotMaterials,
+}: {
+  readonly slotIndex: number;
+  readonly geom: GhostGeometries;
+  readonly slotMaterials: GhostSlotMaterials;
+}) {
+  const rootRef = useRef<Group>(null);
+  const rudderPivotRef = useRef<Group>(null);
+  const boomPivotRef = useRef<Group>(null);
+  const forestayPivotRef = useRef<Group>(null);
+  const jibMeshRef = useRef<Mesh>(null);
+  const undoPivotRef = useRef<Quaternion | null>(null);
+
+  useFrame(() => {
+    const root = rootRef.current;
+    if (!root) return;
+
+    const slot = multiVesselChannel.getSlot(slotIndex);
+    if (!slot || !slot.active) {
+      root.visible = false;
+      return;
+    }
+
+    root.visible = true;
+    const pose = slot.pose;
+    applyBoatPose(root, pose);
+
+    if (rudderPivotRef.current) rudderPivotRef.current.rotation.y = pose.rudderAngleRad;
+    if (boomPivotRef.current) boomPivotRef.current.rotation.y = pose.mainSailAngleRad;
+    if (forestayPivotRef.current) {
+      forestayPivotRef.current.rotation.y = pose.jibSailAngleRad;
+      if (jibMeshRef.current) {
+        const undoPivot = (undoPivotRef.current ??= new Quaternion());
+        jibMeshRef.current.quaternion
+          .setFromAxisAngle(PROCEDURAL_RIG.forestayAxis, pose.jibSailAngleRad)
+          .premultiply(undoPivot.copy(forestayPivotRef.current.quaternion).invert());
+      }
+    }
+
+    slotMaterials.syncAppearance(slotIndex, slot.color, slot.isGhost);
+  });
+
+  const solidMaterial = slotMaterials.solidMaterials[slotIndex]!;
+  const sailMaterial = slotMaterials.sailMaterials[slotIndex]!;
+  const depthPrepass = slotMaterials.depthPrepass;
+
+  return (
+    <group ref={rootRef} name={`GhostVesselSlot-${slotIndex}`} visible={false}>
+      {/* Depth-only outer shell pass prevents hollow interior wall bleed-through from astern. */}
+      <mesh geometry={geom.hull} material={depthPrepass} renderOrder={3} />
+      <mesh geometry={geom.deck} material={depthPrepass} renderOrder={3} />
+      <mesh geometry={geom.sternCap} material={depthPrepass} renderOrder={3} />
+      <mesh geometry={geom.coachroof} material={depthPrepass} renderOrder={3} />
+
+      {/* Outer holographic Fresnel shell */}
+      <mesh geometry={geom.hull} material={solidMaterial} renderOrder={4} />
+      <mesh geometry={geom.deck} material={solidMaterial} renderOrder={4} />
+      <mesh geometry={geom.sternCap} material={solidMaterial} renderOrder={4} />
+      <mesh geometry={geom.coachroof} material={solidMaterial} renderOrder={4} />
+      <group ref={rudderPivotRef} position={[...PROCEDURAL_RIG.rudderPivot]}>
+        <mesh geometry={geom.rudder} material={solidMaterial} renderOrder={4} />
+      </group>
+      <group position={[...PROCEDURAL_RIG.mastGroup]}>
+        <mesh geometry={geom.mast} material={solidMaterial} renderOrder={4} />
+        <group ref={boomPivotRef} position={[...PROCEDURAL_RIG.boomPivot]}>
+          <mesh geometry={geom.boom} material={solidMaterial} renderOrder={4} />
+          <mesh geometry={geom.mainSail} material={sailMaterial} renderOrder={4} />
+        </group>
+        <group ref={forestayPivotRef} position={[...PROCEDURAL_RIG.forestayPivot]}>
+          <mesh ref={jibMeshRef} geometry={geom.jibSail} material={sailMaterial} renderOrder={4} />
+        </group>
+      </group>
+    </group>
+  );
+}
 
 /**
  * Renders up to 6 translucent holographic Fresnel comparison / coach ghost boats
@@ -282,114 +356,17 @@ const SLOT_INDICES = Array.from({ length: MAX_COMPARISON_VESSELS }, (_, i) => i)
 export function GhostSailboat() {
   const geom = useDisposable(createGhostGeometries);
   const slotMaterials = useDisposable(createGhostSlotMaterials);
-  const undoPivotRef = useRef(new Quaternion());
-  const slotsRef = useRef<GhostSlotRefs[]>(
-    SLOT_INDICES.map(() => ({
-      root: null,
-      rudderPivot: null,
-      boomPivot: null,
-      forestayPivot: null,
-      jibMesh: null,
-    })),
-  );
-
-  useFrame(() => {
-    const slotRefs = slotsRef.current;
-    const undoPivot = undoPivotRef.current;
-    for (let i = 0; i < MAX_COMPARISON_VESSELS; i++) {
-      const refs = slotRefs[i]!;
-      const root = refs.root;
-      if (!root) continue;
-
-      const slot = multiVesselChannel.getSlot(i);
-      if (!slot || !slot.active) {
-        root.visible = false;
-        continue;
-      }
-
-      root.visible = true;
-      const pose = slot.pose;
-      applyBoatPose(root, pose);
-
-      if (refs.rudderPivot) refs.rudderPivot.rotation.y = pose.rudderAngleRad;
-      if (refs.boomPivot) refs.boomPivot.rotation.y = pose.mainSailAngleRad;
-      if (refs.forestayPivot) {
-        refs.forestayPivot.rotation.y = pose.jibSailAngleRad;
-        if (refs.jibMesh) {
-          refs.jibMesh.quaternion
-            .setFromAxisAngle(PROCEDURAL_RIG.forestayAxis, pose.jibSailAngleRad)
-            .premultiply(undoPivot.copy(refs.forestayPivot.quaternion).invert());
-        }
-      }
-
-      slotMaterials.syncAppearance(i, slot.color, slot.isGhost);
-    }
-  });
 
   return (
     <group name="GhostFleetRoot">
-      {SLOT_INDICES.map((slotIndex) => {
-        const solidMaterial = slotMaterials.solidMaterials[slotIndex]!;
-        const sailMaterial = slotMaterials.sailMaterials[slotIndex]!;
-        const depthPrepass = slotMaterials.depthPrepass;
-        return (
-          <group
-            key={slotIndex}
-            name={`GhostVesselSlot-${slotIndex}`}
-            visible={false}
-            ref={(el) => {
-              slotsRef.current[slotIndex]!.root = el;
-            }}
-          >
-            {/* Depth-only outer shell pass prevents hollow interior wall bleed-through from astern. */}
-            <mesh geometry={geom.hull} material={depthPrepass} renderOrder={3} />
-            <mesh geometry={geom.deck} material={depthPrepass} renderOrder={3} />
-            <mesh geometry={geom.sternCap} material={depthPrepass} renderOrder={3} />
-            <mesh geometry={geom.coachroof} material={depthPrepass} renderOrder={3} />
-
-            {/* Outer holographic Fresnel shell */}
-            <mesh geometry={geom.hull} material={solidMaterial} renderOrder={4} />
-            <mesh geometry={geom.deck} material={solidMaterial} renderOrder={4} />
-            <mesh geometry={geom.sternCap} material={solidMaterial} renderOrder={4} />
-            <mesh geometry={geom.coachroof} material={solidMaterial} renderOrder={4} />
-            <group
-              position={[...PROCEDURAL_RIG.rudderPivot]}
-              ref={(el) => {
-                slotsRef.current[slotIndex]!.rudderPivot = el;
-              }}
-            >
-              <mesh geometry={geom.rudder} material={solidMaterial} renderOrder={4} />
-            </group>
-            <group position={[...PROCEDURAL_RIG.mastGroup]}>
-              <mesh geometry={geom.mast} material={solidMaterial} renderOrder={4} />
-              <group
-                position={[...PROCEDURAL_RIG.boomPivot]}
-                ref={(el) => {
-                  slotsRef.current[slotIndex]!.boomPivot = el;
-                }}
-              >
-                <mesh geometry={geom.boom} material={solidMaterial} renderOrder={4} />
-                <mesh geometry={geom.mainSail} material={sailMaterial} renderOrder={4} />
-              </group>
-              <group
-                position={[...PROCEDURAL_RIG.forestayPivot]}
-                ref={(el) => {
-                  slotsRef.current[slotIndex]!.forestayPivot = el;
-                }}
-              >
-                <mesh
-                  geometry={geom.jibSail}
-                  material={sailMaterial}
-                  renderOrder={4}
-                  ref={(el) => {
-                    slotsRef.current[slotIndex]!.jibMesh = el;
-                  }}
-                />
-              </group>
-            </group>
-          </group>
-        );
-      })}
+      {SLOT_INDICES.map((slotIndex) => (
+        <GhostVesselSlot
+          key={slotIndex}
+          slotIndex={slotIndex}
+          geom={geom}
+          slotMaterials={slotMaterials}
+        />
+      ))}
     </group>
   );
 }

@@ -45,18 +45,8 @@ function createNavLightAssets() {
   };
 }
 
-/**
- * COLREGs marine navigation lights (Port Red 112.5°, Starboard Green 112.5°, Stern White,
- * Masthead all-round white, and warm cockpit illumination) lit automatically in dusk & squall.
- */
-export function NavigationLights() {
-  const weather = useAppStore((state) => state.weatherPreset);
+function NavigationLightsContent({ strength }: { readonly strength: number }) {
   const assets = useDisposable(createNavLightAssets);
-  const spec = getWeatherAtmosphere(weather);
-
-  if (!spec.navLightsActive) return null;
-
-  const strength = spec.navLightStrength;
   const bowZ = BOAT_RIG_DIMENSIONS.bowZ + 0.55;
   const sternZ = BOAT_RIG_DIMENSIONS.sternZ - 0.2;
   const mastTopY = BOAT_RIG_DIMENSIONS.mastHeightM + 0.25;
@@ -119,4 +109,18 @@ export function NavigationLights() {
       />
     </group>
   );
+}
+
+/**
+ * COLREGs marine navigation lights (Port Red 112.5°, Starboard Green 112.5°, Stern White,
+ * Masthead all-round white, and warm cockpit illumination) lit automatically in dusk & squall.
+ * Allocates GPU geometries and materials only while active.
+ */
+export function NavigationLights() {
+  const weather = useAppStore((state) => state.weatherPreset);
+  const spec = getWeatherAtmosphere(weather);
+
+  if (!spec.navLightsActive) return null;
+
+  return <NavigationLightsContent strength={spec.navLightStrength} />;
 }

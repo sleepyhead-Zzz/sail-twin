@@ -1,5 +1,5 @@
 import { normalizeAnglePi } from "@/domain";
-import type { CanonicalTelemetryFrame, Vec3 } from "@/contracts";
+import type { CanonicalTelemetryFrame } from "@/contracts";
 
 const SPRAY_MIN_SOG_MPS = 0.1;
 export const MAX_SPRAY_RATE_HZ = 260;
@@ -53,22 +53,4 @@ export function computeWindArrowTransforms(
   out.apparentYawRad = normalizeAnglePi(-(apparentFromRad + Math.PI));
   out.apparentLengthM = arrowLengthM(frame.apparentWindSpeedMps);
   return out;
-}
-
-/** World XZ inside the built-in track's two turns: the upwind tack and the mark rounding. */
-export const COURSE_MARK_POSITIONS: readonly Pick<Vec3, "x" | "z">[] = [
-  { x: -9.5, z: -23.5 },
-  { x: 91, z: -37.5 },
-];
-
-/** A ballasted mark leans with the slope without lying flat on it. */
-const TILT_FOLLOW = 0.8;
-
-/** Leans an upright object's +Y towards the water's surface normal, (-slopeX, 1, -slopeZ). */
-export function leanOnWater(
-  rotation: { x: number; z: number },
-  { slopeX, slopeZ }: { readonly slopeX: number; readonly slopeZ: number },
-): void {
-  rotation.x = -Math.atan(slopeZ) * TILT_FOLLOW;
-  rotation.z = Math.atan(slopeX) * TILT_FOLLOW;
 }

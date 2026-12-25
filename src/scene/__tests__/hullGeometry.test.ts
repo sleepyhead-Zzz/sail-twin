@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BufferGeometry } from "three";
 import { BOAT_RIG_DIMENSIONS } from "@/contracts";
-import * as boat from "../boat/hullGeometry";
+import * as boat from "../boat/procedural";
 
 const { bowZ, sternZ, beamM, draftM, freeboardM, rudderDepthM } = BOAT_RIG_DIMENSIONS;
 

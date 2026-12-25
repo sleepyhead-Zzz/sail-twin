@@ -38,10 +38,6 @@ export const VESSEL_INSIGNIA_SPECS: Readonly<Record<VesselProfileId, VesselInsig
   },
 };
 
-export function getVesselSailNumber(vesselId: VesselProfileId): string {
-  return VESSEL_INSIGNIA_SPECS[vesselId].number;
-}
-
 function createTransparentFallbackTexture(): DataTexture {
   const texture = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, RGBAFormat, UnsignedByteType);
   texture.colorSpace = SRGBColorSpace;

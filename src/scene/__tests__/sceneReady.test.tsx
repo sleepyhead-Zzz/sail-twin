@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { BoxGeometry, Mesh, MeshStandardMaterial, Object3D } from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BOAT_NODE_NAMES } from "@/contracts";
@@ -89,15 +89,17 @@ describe("Scene readiness reporting (GLB happy path, SailboatRig fallback, and S
     errorSpy.mockRestore();
   });
 
-  it("reports sceneReady=true via useEffect when SailboatRig falls back to ProceduralSailboatModel", () => {
+  it("reports sceneReady=true via useEffect when SailboatRig falls back to ProceduralSailboatModel", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     gltfMockMode = "throw";
     expect(useAppStore.getState().sceneReady).toBe(false);
 
     const { container } = render(<SailboatRig />);
 
-    expect(useAppStore.getState().sceneReady).toBe(true);
-    expect(container.querySelector(`[name="${BOAT_NODE_NAMES.DeckAndFittings}"]`)).not.toBeNull();
+    await waitFor(() => {
+      expect(useAppStore.getState().sceneReady).toBe(true);
+      expect(container.querySelector(`[name="${BOAT_NODE_NAMES.DeckAndFittings}"]`)).not.toBeNull();
+    });
     expect(container.querySelector('[name="GlbStandingRigging"]')).toBeNull();
     errorSpy.mockRestore();
   });

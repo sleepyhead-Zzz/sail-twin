@@ -149,19 +149,22 @@ function createArrowAssets() {
   };
 }
 
-function ForceVectorsMesh() {
-  const assets = useDisposable(createArrowAssets);
-  const sailDriveRef = useRef<Group>(null);
-  const sailSideRef = useRef<Group>(null);
-  const keelSideRef = useRef<Group>(null);
-
-  const scratchRef = useRef({
+function createForceVectorScratch() {
+  return {
     boat: new Object3D(),
     sailCeLocal: new Vector3(),
     keelCeLocal: new Vector3(),
     dir: new Vector3(),
     quat: new Quaternion(),
-  });
+  };
+}
+
+function ForceVectorsMesh() {
+  const assets = useDisposable(createArrowAssets);
+  const sailDriveRef = useRef<Group>(null);
+  const sailSideRef = useRef<Group>(null);
+  const keelSideRef = useRef<Group>(null);
+  const scratchRef = useRef<ReturnType<typeof createForceVectorScratch> | null>(null);
 
   useFrame(() => {
     const driveArrow = sailDriveRef.current;
@@ -180,7 +183,8 @@ function ForceVectorsMesh() {
     const frame = telemetryChannel.getLiveFrame();
     const { vesselProfileId } = useAppStore.getState();
     const vessel = getVesselProfile(vesselProfileId);
-    const { boat, sailCeLocal, keelCeLocal, dir, quat } = scratchRef.current;
+    const { boat, sailCeLocal, keelCeLocal, dir, quat } = (scratchRef.current ??=
+      createForceVectorScratch());
 
     applyBoatPose(boat, frame);
     boat.scale.setScalar(vessel.visualScale);

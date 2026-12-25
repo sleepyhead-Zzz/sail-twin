@@ -12,6 +12,7 @@ import {
 import { BOAT_RIG_DIMENSIONS, type CanonicalTelemetryFrame } from "@/contracts";
 import { createWaveFieldSampler, type WaveSlopeTarget } from "@/domain";
 import { telemetryChannel, useAppStore } from "@/store";
+import { TEXTURE_ASSETS } from "../assets";
 import { BLACK_TEXEL, TextureUniform } from "../TextureUniform";
 import { useDisposable } from "../useDisposable";
 import { applyBoatPose } from "../boat/boatPose";
@@ -212,12 +213,12 @@ function throwSpray(
 /** Foam trailing from the transom and droplets breaking off the bow. */
 export function WakeAndSpray() {
   const effects = useDisposable(createEffects);
-  const motionRef = useRef(createSprayMotion());
+  const motionRef = useRef<SprayMotion | null>(null);
   const sprayRef = useRef<Points<BufferGeometry, ShaderMaterial>>(null);
   const { wake, spray, wakeMaterial, sprayMaterial } = effects;
 
   useFrame(({ gl }) => {
-    const motion = motionRef.current;
+    const motion = (motionRef.current ??= createSprayMotion());
     const frame = telemetryChannel.getLiveFrame();
     const points = sprayRef.current;
     if (points) points.material.uniforms.uViewportHeight!.value = gl.domElement.height;
@@ -275,7 +276,7 @@ export function WakeAndSpray() {
         frustumCulled={false}
         renderOrder={3}
       />
-      <TextureUniform url="/textures/foam_noise.webp" uniform={effects.uFoam} />
+      <TextureUniform url={TEXTURE_ASSETS.foamNoise} uniform={effects.uFoam} />
     </>
   );
 }

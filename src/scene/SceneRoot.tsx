@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { Environment } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import { Bloom, EffectComposer, ToneMapping } from "@react-three/postprocessing";
@@ -8,8 +8,8 @@ import { NoToneMapping } from "three";
 import type { GraphicsQuality } from "@/contracts";
 import { useAppStore } from "@/store";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { ENV_ASSETS } from "./assets";
 import { OceanAudio } from "./audio/OceanAudio";
-import { GhostSailboat } from "./boat/GhostSailboat";
 import { SailboatRig } from "./boat/SailboatRig";
 import { BoatCameraRig } from "./camera/BoatCameraRig";
 import { LiveDriver } from "./drivers/LiveDriver";
@@ -31,7 +31,7 @@ import { SkyDome } from "./sky/SkyDome";
 import { SunLight } from "./sky/SunLight";
 import { HDRI_YAW_RAD, getWeatherAtmosphere } from "./sky/atmosphere";
 import { DistantCoastline } from "./world/DistantCoastline";
-import { NearshoreHarbor } from "./world/NearshoreHarbor";
+import { NearshoreHarbor } from "./world/harbor/NearshoreHarbor";
 
 export interface GraphicsQualityProfile {
   readonly dpr: number | [number, number];
@@ -153,12 +153,28 @@ function SkyLight() {
     <ErrorBoundary fallback={proceduralSky}>
       <Suspense fallback={proceduralSky}>
         <Environment
-          files="/env/ocean_golden.hdr"
+          files={ENV_ASSETS.oceanGoldenHdr}
           environmentIntensity={spec.environmentIntensity}
           environmentRotation={[0, HDRI_YAW_RAD, 0]}
         />
       </Suspense>
     </ErrorBoundary>
+  );
+}
+
+const LazyGhostSailboat = lazy(() =>
+  import("./boat/GhostSailboat").then((mod) => ({ default: mod.GhostSailboat })),
+);
+
+function GhostFleetGate() {
+  const hasGhosts = useAppStore(
+    (state) => state.comparisonTracks.length > 0 || state.ghostDatasetId !== null,
+  );
+  if (!hasGhosts) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyGhostSailboat />
+    </Suspense>
   );
 }
 
@@ -215,7 +231,7 @@ export function SceneRoot() {
             <DistantCoastline />
             <NearshoreHarbor />
             <SailboatRig />
-            <GhostSailboat />
+            <GhostFleetGate />
             <WakeAndSpray />
             <WeatherRain />
             <CourseMarks />

@@ -13,6 +13,7 @@ import {
 import type { WeatherPresetId } from "@/contracts";
 import { useAppStore } from "@/store";
 import { ErrorBoundary } from "../ErrorBoundary";
+import { TEXTURE_ASSETS } from "../assets";
 import { BLACK_TEXEL } from "../TextureUniform";
 import { useDisposable } from "../useDisposable";
 import { SKY_GLSL, atmosphereUniforms, createAtmosphereUniforms } from "./atmosphere";
@@ -28,10 +29,10 @@ const CLOUD_ORDER = ["midday", "golden", "squall", "dusk"] as const;
 
 /** Photographs of the upper hemisphere: north at mid-width, zenith along the top row. */
 export const SKY_CLOUD_TEXTURE_URLS: Readonly<Record<WeatherPresetId, string>> = {
-  midday: "/textures/sky_clouds_midday.webp",
-  golden: "/textures/sky_clouds_golden.webp",
-  squall: "/textures/sky_clouds_squall.webp",
-  dusk: "/textures/sky_clouds_dusk.webp",
+  midday: TEXTURE_ASSETS.skyCloudsMidday,
+  golden: TEXTURE_ASSETS.skyCloudsGolden,
+  squall: TEXTURE_ASSETS.skyCloudsSquall,
+  dusk: TEXTURE_ASSETS.skyCloudsDusk,
 };
 
 export interface CloudLook {

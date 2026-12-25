@@ -124,7 +124,7 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
   const jibPivotAlignRef = useRef<Group>(null);
   const mainTellTaleRefs = useRef<(Mesh | null)[]>([null, null, null]);
   const jibTellTaleRefs = useRef<(Mesh | null)[]>([null, null, null, null, null, null]);
-  const motionRef = useRef(createMotion());
+  const motionRef = useRef<ReturnType<typeof createMotion> | null>(null);
   const sails = useDisposable(() => createSails(layout), [layout]);
   const tellTales = useDisposable(createTellTaleAssets);
   const insigniaTexture = useDisposable(
@@ -151,7 +151,7 @@ export function ArticulatedRig({ layout, hull, rudder, spars, boom }: Props) {
     const frame = telemetryChannel.getLiveFrame();
     const { vesselProfileId: liveVesselId, reefLevel } = useAppStore.getState();
     const vessel = getVesselProfile(liveVesselId);
-    const motion = motionRef.current;
+    const motion = (motionRef.current ??= createMotion());
 
     applyBoatPose(boatRoot, frame);
     // Smoothly scale the 3D vessel to match the active 7m / 11m / 13m profile.

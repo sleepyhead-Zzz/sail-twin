@@ -1,25 +1,15 @@
 import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
-  DEFAULT_CONTROL_INPUTS,
-  copyTelemetryFrame,
-  createEmptyForceBreakdown,
   createNeutralTelemetryFrame,
   type ComparisonTrackConfig,
-  type CurrentParams,
   type PlaybackState,
-  type ReefLevel,
   type TelemetryDataset,
-  type VesselProfile,
 } from "@/contracts";
-import {
-  computeForceBreakdownInto,
-  createWaveFieldSampler,
-  getVesselProfile,
-  trySampleDatasetAtTime,
-} from "@/domain";
-import { forceChannel, multiVesselChannel, telemetryChannel, useAppStore } from "@/store";
+import { trySampleDatasetAtTime } from "@/domain";
+import { multiVesselChannel, telemetryChannel, useAppStore } from "@/store";
 import { resolveEffectiveSeaState } from "../ocean/waveUniforms";
+import { createForceBreakdownPublisher } from "./forceBreakdownPublisher";
 import {
   clearMultiVesselStepper,
   createMultiVesselStepperState,
@@ -123,43 +113,28 @@ export function stepReplayClock(
   clock.shouldPublish = true;
 }
 
+function createReplayDriverRuntime() {
+  return {
+    scratchFrame: createNeutralTelemetryFrame(),
+    clock: createReplayClockState(),
+    fleetStepper: createMultiVesselStepperState(),
+    forcePublisher: createForceBreakdownPublisher(),
+    fleetCache: {
+      tracks: null as readonly ComparisonTrackConfig[] | null,
+      ghostId: null as string | null,
+      registry: null as readonly TelemetryDataset[] | null,
+      timeSec: Number.NaN,
+    },
+  };
+}
+
 /** Loops or plays the active dataset into the telemetry channel. The store is read, never written. */
 export function ReplayDriver() {
-  const scratchFrameRef = useRef(createNeutralTelemetryFrame());
-  const clockRef = useRef(createReplayClockState());
-  const fleetStepperRef = useRef(createMultiVesselStepperState());
-  const forceScratchRef = useRef({
-    waves: createWaveFieldSampler(),
-    breakdown: createEmptyForceBreakdown(),
-    hull: Object.assign(createNeutralTelemetryFrame(), {
-      angularVelocityWorld: { x: 0, y: 0, z: 0 },
-    }),
-    wind: { trueWindSpeedMps: 0, trueWindDirRad: 0 },
-    sheets: { ...DEFAULT_CONTROL_INPUTS, autoTrim: false },
-    hydroOptions: {
-      vessel: getVesselProfile("racer-11m") as VesselProfile,
-      current: { speedMps: 0, setDirRad: 0 } as CurrentParams,
-      reefLevel: 0 as ReefLevel,
-    },
-    wasEnabled: false,
-  });
-  const fleetCacheRef = useRef<{
-    tracks: readonly ComparisonTrackConfig[] | null;
-    ghostId: string | null;
-    registry: readonly TelemetryDataset[] | null;
-    timeSec: number;
-  }>({
-    tracks: null,
-    ghostId: null,
-    registry: null,
-    timeSec: Number.NaN,
-  });
+  const runtimeRef = useRef<ReturnType<typeof createReplayDriverRuntime> | null>(null);
 
   useFrame((_, delta) => {
-    const clock = clockRef.current;
-    const fleetStepper = fleetStepperRef.current;
-    const fleetCache = fleetCacheRef.current;
-    const forceScratch = forceScratchRef.current;
+    const { scratchFrame, clock, fleetStepper, forcePublisher, fleetCache } =
+      (runtimeRef.current ??= createReplayDriverRuntime());
     const {
       mode,
       activeDataset,
@@ -177,10 +152,7 @@ export function ReplayDriver() {
       if (clock.lastDataset !== null) {
         clock.lastDataset = null;
         fleetCache.timeSec = Number.NaN;
-        if (forceScratch.wasEnabled) {
-          forceScratch.wasEnabled = false;
-          forceChannel.clear();
-        }
+        forcePublisher.clear();
         if (mode !== "simulation" && mode !== "training") {
           clearMultiVesselStepper(fleetStepper, multiVesselChannel);
         }
@@ -191,40 +163,20 @@ export function ReplayDriver() {
     stepReplayClock(clock, activeDataset, playback, delta);
     if (clock.shouldResetTrail) telemetryChannel.reset();
     if (clock.shouldPublish) {
-      if (trySampleDatasetAtTime(activeDataset, clock.localTimeSec, scratchFrameRef.current)) {
-        telemetryChannel.publishFrame(scratchFrameRef.current);
+      if (trySampleDatasetAtTime(activeDataset, clock.localTimeSec, scratchFrame)) {
+        telemetryChannel.publishFrame(scratchFrame);
       }
     }
 
-    if (layers.forceVectors) {
-      if (clock.shouldPublish || !forceScratch.wasEnabled) {
-        const live = telemetryChannel.getLiveFrame();
-        copyTelemetryFrame(forceScratch.hull, live);
-        forceScratch.wind.trueWindSpeedMps = live.trueWindSpeedMps;
-        forceScratch.wind.trueWindDirRad = live.trueWindDirRad;
-        forceScratch.sheets.mainSailAngleRad = live.mainSailAngleRad;
-        forceScratch.sheets.jibSailAngleRad = live.jibSailAngleRad;
-        forceScratch.sheets.rudderAngleRad = live.rudderAngleRad;
-        forceScratch.hydroOptions.vessel = getVesselProfile(vesselProfileId);
-        forceScratch.hydroOptions.current = current;
-        forceScratch.hydroOptions.reefLevel = reefLevel;
-        const effectiveSeaState = resolveEffectiveSeaState(mode, seaState, activeDataset);
-        computeForceBreakdownInto(
-          forceScratch.breakdown,
-          forceScratch.hull,
-          forceScratch.wind,
-          effectiveSeaState,
-          forceScratch.sheets,
-          forceScratch.waves,
-          forceScratch.hydroOptions,
-        );
-        forceChannel.publishSnapshot(forceScratch.breakdown);
-        forceScratch.wasEnabled = true;
-      }
-    } else if (forceScratch.wasEnabled) {
-      forceScratch.wasEnabled = false;
-      forceChannel.clear();
-    }
+    forcePublisher.sync(
+      layers.forceVectors,
+      clock.shouldPublish,
+      telemetryChannel.getLiveFrame(),
+      resolveEffectiveSeaState(mode, seaState, activeDataset),
+      vesselProfileId,
+      current,
+      reefLevel,
+    );
 
     const fleetDirty =
       clock.shouldPublish ||

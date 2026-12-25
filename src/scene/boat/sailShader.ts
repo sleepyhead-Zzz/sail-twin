@@ -7,20 +7,13 @@ import {
   Vector2,
   type Texture,
 } from "three";
-import {
-  DEG_TO_RAD,
-  type CanonicalTelemetryFrame,
-  type ReefLevel,
-  type VesselProfileId,
-} from "@/contracts";
+import type { CanonicalTelemetryFrame, ReefLevel, VesselProfileId } from "@/contracts";
 import { computeRigSailState, type MutableSailAerodynamicState } from "@/domain";
+import { TEXTURE_ASSETS } from "../assets";
 import { WHITE_TEXEL } from "../TextureUniform";
 import { SKY_GLSL, atmosphereUniforms } from "../sky/atmosphere";
 import { sailChords, type SailPlan } from "./sailGeometry";
 
-/** Luffing starts here and is complete at LUFF_FULL_RAD, close to head to wind. */
-export const LUFF_ONSET_RAD = 36 * DEG_TO_RAD;
-const LUFF_FULL_RAD = 14 * DEG_TO_RAD;
 /** Longer than one clamped 4x replay step, so only seeks and resets skip the easing. */
 const SEEK_GAP_SEC = 0.6;
 const CAMBER_TIME_SEC = 0.4;
@@ -55,7 +48,7 @@ export interface VesselSailStyle {
  */
 export const VESSEL_SAIL_STYLES: Readonly<Record<VesselProfileId, VesselSailStyle>> = {
   "trainer-7m": {
-    textureUrl: "/textures/sail_weave.webp",
+    textureUrl: TEXTURE_ASSETS.sailWeave,
     weaveScaleM: 0.8,
     sailTint: "#f5f9fc",
     draftStripeColor: "#0284c7",
@@ -65,7 +58,7 @@ export const VESSEL_SAIL_STYLES: Readonly<Record<VesselProfileId, VesselSailStyl
     translucencyGamma: 4.5,
   },
   "racer-11m": {
-    textureUrl: "/textures/sail_carbon.webp",
+    textureUrl: TEXTURE_ASSETS.sailCarbon,
     weaveScaleM: 0.95,
     sailTint: "#9aa5b2",
     draftStripeColor: "#22d3ee",
@@ -75,7 +68,7 @@ export const VESSEL_SAIL_STYLES: Readonly<Record<VesselProfileId, VesselSailStyl
     translucencyGamma: 2.1,
   },
   "cruiser-13m": {
-    textureUrl: "/textures/sail_weave.webp",
+    textureUrl: TEXTURE_ASSETS.sailWeave,
     weaveScaleM: 0.8,
     sailTint: "#f6efe2",
     draftStripeColor: "#334155",
@@ -99,29 +92,6 @@ export const REEF_HOIST_SCALES: Readonly<Record<ReefLevel, number>> = {
 
 export function getReefHoistScale(reefLevel: ReefLevel): number {
   return REEF_HOIST_SCALES[reefLevel];
-}
-
-/**
- * Fullness grows with apparent wind speed and angle, always to leeward: wind from starboard
- * (AWA > 0) fills the sail to port, the side the boom swings to.
- */
-export function computeSailVisualState(
-  frame: CanonicalTelemetryFrame,
-  prevCamber: number,
-  dtSec: number,
-  out: SailVisualState = { camberSigned: 0, luffIntensity: 0 },
-): SailVisualState {
-  const angle = Math.abs(frame.apparentWindAngleRad);
-  const pressure = 1 - Math.exp(-frame.apparentWindSpeedMps / 3);
-  const fullness = 0.55 * (1 - Math.exp(-angle / 0.2)) + 0.45 * Math.sin(angle / 2) ** 2;
-  const target = -Math.sign(frame.apparentWindAngleRad) * pressure * fullness;
-  const settles = dtSec < 0 || dtSec > SEEK_GAP_SEC;
-  const blend = settles ? 1 : 1 - Math.exp(-dtSec / CAMBER_TIME_SEC);
-  out.camberSigned = prevCamber + (target - prevCamber) * blend;
-
-  const t = Math.min(1, Math.max(0, (LUFF_ONSET_RAD - angle) / (LUFF_ONSET_RAD - LUFF_FULL_RAD)));
-  out.luffIntensity = t * t * (3 - 2 * t);
-  return out;
 }
 
 /**

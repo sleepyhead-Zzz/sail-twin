@@ -5,7 +5,6 @@ import {
   MAX_SPRAY_RATE_HZ,
   computeSprayEmissionRate,
   computeWindArrowTransforms,
-  leanOnWater,
 } from "../effects/wakeMath";
 
 describe("computeSprayEmissionRate", () => {
@@ -113,24 +112,6 @@ describe("computeWindArrowTransforms", () => {
       expect(apparentLengthM).toBeGreaterThan(trueLengthM);
       expect(apparentLengthM).toBeLessThan(7);
       previous = trueLengthM;
-    }
-  });
-});
-
-describe("leanOnWater", () => {
-  it("tips a mark towards the downhill side of the wave", () => {
-    for (const [slopeX, slopeZ] of [
-      [0.2, 0],
-      [-0.2, 0],
-      [0, 0.2],
-      [0.1, -0.15],
-    ] as const) {
-      const rotation = new Euler();
-      leanOnWater(rotation, { slopeX, slopeZ });
-      const up = new Vector3(0, 1, 0).applyEuler(rotation);
-      const normal = new Vector3(-slopeX, 1, -slopeZ).normalize();
-      expect(up.angleTo(normal)).toBeGreaterThan(0);
-      expect(up.angleTo(normal)).toBeLessThan(new Vector3(0, 1, 0).angleTo(normal) / 2);
     }
   });
 });

@@ -1,8 +1,9 @@
 import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { BufferAttribute, BufferGeometry, ShaderMaterial, Vector4, type Mesh } from "three";
-import { BOAT_RIG_DIMENSIONS, type GraphicsQuality, type Vec3 } from "@/contracts";
+import { BOAT_RIG_DIMENSIONS, type GraphicsQuality } from "@/contracts";
 import { telemetryChannel, useAppStore } from "@/store";
+import { TEXTURE_ASSETS } from "../assets";
 import { SKY_GLSL, atmosphereUniforms } from "../sky/atmosphere";
 import { BLACK_TEXEL, FLAT_NORMAL_TEXEL, TextureUniform } from "../TextureUniform";
 import { useDisposable } from "../useDisposable";
@@ -18,22 +19,6 @@ export function detailQualityLevel(quality: GraphicsQuality): 0 | 1 | 2 {
     case "high":
       return 2;
   }
-}
-
-/**
- * Horizontal XZ offset of a shadow cast onto y=0 by a rig point at `heightM` above the waterline.
- * Matches `boatWaterShadow()` in the ocean fragment shader (clamped at low grazing elevations).
- */
-export function computeProjectedShadowOffsetXZ(
-  sunDir: Vec3,
-  heightM: number,
-): { readonly dx: number; readonly dz: number } {
-  const horiz = Math.hypot(sunDir.x, sunDir.z);
-  const elev = Math.max(sunDir.y, 0.22);
-  const ratio = Math.min(3.6, horiz / elev);
-  if (horiz < 1e-6 || heightM <= 0) return { dx: 0, dz: 0 };
-  const scale = (-heightM * ratio) / horiz;
-  return { dx: sunDir.x * scale, dz: sunDir.z * scale };
 }
 
 /** The outermost flat skirt reaches far enough for haze to hide its edge. */
@@ -463,10 +448,10 @@ export function OceanSurface() {
     <>
       <mesh ref={meshRef} geometry={geometry} material={material} frustumCulled={false} />
       <TextureUniform
-        url="/textures/water_normal.webp"
+        url={TEXTURE_ASSETS.waterNormal}
         uniform={material.uniforms.uDetailNormals!}
       />
-      <TextureUniform url="/textures/foam_noise.webp" uniform={material.uniforms.uFoam!} />
+      <TextureUniform url={TEXTURE_ASSETS.foamNoise} uniform={material.uniforms.uFoam!} />
     </>
   );
 }

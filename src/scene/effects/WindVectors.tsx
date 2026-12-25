@@ -59,7 +59,7 @@ function WindArrows() {
   const anchorRef = useRef<Group>(null);
   const trueRef = useRef<Group>(null);
   const apparentRef = useRef<Group>(null);
-  const scratchRef = useRef(createScratch());
+  const scratchRef = useRef<ReturnType<typeof createScratch> | null>(null);
 
   useFrame(() => {
     const anchor = anchorRef.current;
@@ -67,7 +67,7 @@ function WindArrows() {
     const apparentArrow = apparentRef.current;
     if (!anchor || !trueArrow || !apparentArrow) return;
     const frame = telemetryChannel.getLiveFrame();
-    const { boat, arrows } = scratchRef.current;
+    const { boat, arrows } = (scratchRef.current ??= createScratch());
     // Follow the heeling masthead, but keep the arrows level in the world frame.
     applyBoatPose(boat, frame);
     boat.updateMatrixWorld();

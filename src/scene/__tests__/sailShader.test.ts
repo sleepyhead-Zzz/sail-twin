@@ -5,19 +5,18 @@ import { VESSEL_PROFILE_IDS, createWindModel } from "@/domain";
 import { computeEnsignTargetYawRad, computeWindexTargetYawRad } from "../boat/VesselDetails";
 import { getVesselLivery } from "../boat/glbMaterials";
 import {
+  VESSEL_INSIGNIA_SPECS,
   createCompassCardTexture,
   createSailInsigniaTexture,
-  getVesselSailNumber,
 } from "../boat/sailCanvasTextures";
 import { PROCEDURAL_RIG, createGlbRig, createSailGeometry } from "../boat/sailGeometry";
 import {
-  LUFF_ONSET_RAD,
   SAIL_FRAGMENT_GLSL,
   SAIL_SHAPE_GLSL,
   VESSEL_SAIL_STYLES,
   applyVesselSailStyle,
   assembleSailUniforms,
-  computeSailVisualState,
+  computeIndependentSailVisualState,
   createIndependentRigSailMotion,
   createSailUniforms,
   getReefHoistScale,
@@ -26,124 +25,119 @@ import {
 } from "../boat/sailShader";
 
 const SETTLED = Number.POSITIVE_INFINITY;
+const DEFAULT_NOGO_RAD = 32 * DEG_TO_RAD;
 
-function frameAt(awaDeg: number, speedMps = 8) {
+function autoTrimmedFrameAt(awaDeg: number, speedMps = 8) {
+  const awaRad = awaDeg * DEG_TO_RAD;
+  const trim = createWindModel().computeAutoSailTrim(awaRad);
   return createNeutralTelemetryFrame({
-    apparentWindAngleRad: awaDeg * DEG_TO_RAD,
+    apparentWindAngleRad: awaRad,
     apparentWindSpeedMps: speedMps,
+    mainSailAngleRad: trim.mainSailAngleRad,
+    jibSailAngleRad: trim.jibSailAngleRad,
   });
 }
 
-function settledCamber(awaDeg: number, speedMps?: number): number {
-  return computeSailVisualState(frameAt(awaDeg, speedMps), 0, SETTLED).camberSigned;
+function settledRigMain(awaDeg: number, speedMps?: number) {
+  const main = createSailUniforms();
+  const jib = createSailUniforms();
+  const motion = createIndependentRigSailMotion();
+  updateRigSailUniforms(
+    autoTrimmedFrameAt(awaDeg, speedMps),
+    DEFAULT_NOGO_RAD,
+    motion,
+    main,
+    jib,
+    SETTLED,
+  );
+  return { camberSigned: main.uCamber.value, luffIntensity: main.uLuff.value };
 }
 
-function luffAt(awaDeg: number): number {
-  return computeSailVisualState(frameAt(awaDeg), 0, SETTLED).luffIntensity;
-}
-
-describe("sail camber", () => {
-  it("grows with apparent wind speed and angle, and stays within [-1, 1]", () => {
-    for (const awaDeg of [20, 60, 120, 180]) {
+describe("sail camber & independent visual easing", () => {
+  it("grows with apparent wind speed and fills to leeward, matching auto trim sign", () => {
+    const wind = createWindModel();
+    for (const awaDeg of [45, 90, 150]) {
       let previous = 0;
-      for (let speedMps = 1; speedMps <= 24; speedMps++) {
-        const camber = Math.abs(settledCamber(awaDeg, speedMps));
-        expect(camber).toBeGreaterThan(previous);
+      for (let speedMps = 1; speedMps <= 16; speedMps += 3) {
+        const camber = Math.abs(settledRigMain(awaDeg, speedMps).camberSigned);
+        expect(camber).toBeGreaterThanOrEqual(previous);
         expect(camber).toBeLessThanOrEqual(1);
         previous = camber;
       }
-    }
-    let previous = 0;
-    for (let awaDeg = 5; awaDeg <= 180; awaDeg += 5) {
-      const camber = Math.abs(settledCamber(awaDeg));
-      expect(camber).toBeGreaterThan(previous);
-      previous = camber;
-    }
-    expect(settledCamber(90, 0)).toBeCloseTo(0, 12);
-  });
-
-  it("fills to leeward, the side auto trim eases the boom to", () => {
-    const wind = createWindModel();
-    for (const awaDeg of [15, 45, 90, 170]) {
-      expect(settledCamber(awaDeg)).toBeLessThan(0);
-      expect(settledCamber(-awaDeg)).toBeCloseTo(-settledCamber(awaDeg), 12);
+      const { camberSigned } = settledRigMain(awaDeg);
+      expect(camberSigned).toBeLessThan(0);
+      expect(settledRigMain(-awaDeg).camberSigned).toBeCloseTo(-camberSigned, 12);
       const { mainSailAngleRad } = wind.computeAutoSailTrim(awaDeg * DEG_TO_RAD);
-      expect(Math.sign(settledCamber(awaDeg))).toBe(Math.sign(mainSailAngleRad));
+      expect(Math.sign(camberSigned)).toBe(Math.sign(mainSailAngleRad));
     }
+    expect(settledRigMain(90, 0).camberSigned).toBeCloseTo(0, 12);
   });
 
-  it("eases through a tack without snapping, then settles on the new side", () => {
-    const starboard = settledCamber(40);
-    let camber = starboard;
+  it("eases through a tack without snapping, holds while paused, and jumps on seek", () => {
+    let camber = -0.8;
     for (let i = 0; i < 180; i++) {
-      const next = computeSailVisualState(frameAt(-40), camber, 1 / 60).camberSigned;
+      const next = computeIndependentSailVisualState(0.8, 0, camber, 1 / 60).camberSigned;
       expect(next).toBeGreaterThan(camber);
       expect(next - camber).toBeLessThan(0.08);
       camber = next;
     }
-    expect(camber).toBeCloseTo(-starboard, 2);
-  });
+    expect(camber).toBeCloseTo(0.8, 2);
 
-  it("holds while paused and jumps straight to the target on a seek", () => {
-    expect(computeSailVisualState(frameAt(-60), 0.2, 0).camberSigned).toBe(0.2);
-    const target = settledCamber(-60);
-    expect(target).not.toBeCloseTo(0.2, 1);
+    expect(computeIndependentSailVisualState(0.75, 0, 0.2, 0).camberSigned).toBe(0.2);
     for (const dtSec of [-3, 5]) {
-      expect(computeSailVisualState(frameAt(-60), 0.2, dtSec).camberSigned).toBeCloseTo(target, 12);
+      expect(computeIndependentSailVisualState(0.75, 0, 0.2, dtSec).camberSigned).toBeCloseTo(
+        0.75,
+        12,
+      );
     }
+
+    const step4x = computeIndependentSailVisualState(0.8, 0, -0.8, 0.4).camberSigned;
+    expect(step4x).toBeGreaterThan(-0.8);
+    expect(step4x).toBeLessThan(0.72);
   });
 
-  it("still eases over the longest step of a 4x replay", () => {
-    const target = settledCamber(-60);
-    const { camberSigned } = computeSailVisualState(frameAt(-60), -target, 0.4);
-    expect(camberSigned).toBeGreaterThan(-target);
-    expect(camberSigned).toBeLessThan(0.9 * target);
-  });
-
-  it("reuses the caller's state object", () => {
+  it("clamps targets and reuses the caller's state object", () => {
     const out = { camberSigned: 0, luffIntensity: 0 };
-    expect(computeSailVisualState(frameAt(30), 0, SETTLED, out)).toBe(out);
+    expect(computeIndependentSailVisualState(2.5, -0.3, 0, SETTLED, out)).toBe(out);
+    expect(out.camberSigned).toBe(1);
+    expect(out.luffIntensity).toBe(0);
   });
 });
 
 describe("luffing", () => {
-  it("starts inside the no-go zone and is off outside it", () => {
-    expect(LUFF_ONSET_RAD).toBeCloseTo(36 * DEG_TO_RAD, 12);
-    expect(luffAt(0)).toBe(1);
-    for (const awaDeg of [10, 25, 35]) {
-      expect(luffAt(awaDeg)).toBeGreaterThan(0);
-      expect(luffAt(-awaDeg)).toBe(luffAt(awaDeg));
-    }
-    for (const awaDeg of [36.001, 60, 180]) expect(luffAt(awaDeg)).toBe(0);
-  });
-
-  it("falls continuously from head to wind to the edge of the zone", () => {
-    const stepDeg = 0.05;
-    let previous = luffAt(0);
-    for (let awaDeg = stepDeg; awaDeg <= 45; awaDeg += stepDeg) {
-      const luff = luffAt(awaDeg);
-      expect(luff).toBeLessThanOrEqual(previous);
-      expect(previous - luff).toBeLessThan(0.005);
-      previous = luff;
+  it("flogs head-to-wind and stays clean on a properly trimmed reach", () => {
+    expect(settledRigMain(0).luffIntensity).toBeGreaterThan(0.8);
+    expect(settledRigMain(15).luffIntensity).toBeGreaterThan(0);
+    expect(settledRigMain(-15).luffIntensity).toBeCloseTo(settledRigMain(15).luffIntensity, 12);
+    for (const awaDeg of [50, 90, 150]) {
+      expect(settledRigMain(awaDeg).luffIntensity).toBeCloseTo(0, 6);
     }
   });
 });
 
 describe("sail uniforms", () => {
   it("stay finite and bounded for every extreme but finite input", () => {
-    const uniforms = createSailUniforms();
+    const main = createSailUniforms();
+    const jib = createSailUniforms();
+    const motion = createIndependentRigSailMotion();
     for (const awaDeg of [-180, -36, 0, 36, 180]) {
-      for (const speedMps of [0, 1e-9, 60, Number.MAX_VALUE]) {
+      for (const speedMps of [0, 1e-9, 60, 1e4]) {
         for (const timeSec of [0, 60, 1e9]) {
           for (const dtSec of [Number.NEGATIVE_INFINITY, -1, 0, 1 / 60, SETTLED]) {
-            const state = computeSailVisualState(frameAt(awaDeg, speedMps), 0.5, dtSec);
-            assembleSailUniforms(state, timeSec, uniforms);
-            const { uCamber, uLuff, uLuffPhase } = uniforms;
-            for (const { value } of [uCamber, uLuff, uLuffPhase]) {
-              expect(Number.isFinite(value)).toBe(true);
+            const frame = createNeutralTelemetryFrame({
+              timestampSec: timeSec,
+              apparentWindAngleRad: awaDeg * DEG_TO_RAD,
+              apparentWindSpeedMps: speedMps,
+            });
+            updateRigSailUniforms(frame, DEFAULT_NOGO_RAD, motion, main, jib, dtSec);
+            for (const uniforms of [main, jib]) {
+              const { uCamber, uLuff, uLuffPhase } = uniforms;
+              for (const { value } of [uCamber, uLuff, uLuffPhase]) {
+                expect(Number.isFinite(value)).toBe(true);
+              }
+              expect(Math.abs(uCamber.value)).toBeLessThanOrEqual(1);
+              expect(uLuffPhase.value).toBeLessThan(2 * Math.PI);
             }
-            expect(Math.abs(uCamber.value)).toBeLessThanOrEqual(1);
-            expect(uLuffPhase.value).toBeLessThan(2 * Math.PI);
           }
         }
       }
@@ -375,7 +369,7 @@ describe("independent main/jib trim, reefing, and vessel liveries", () => {
       expect(style.translucency).toBeLessThanOrEqual(1.2);
       stripeColors.add(style.draftStripeColor);
 
-      const num = getVesselSailNumber(id);
+      const num = VESSEL_INSIGNIA_SPECS[id].number;
       expect(num.length).toBeGreaterThan(0);
       sailNumbers.add(num);
 

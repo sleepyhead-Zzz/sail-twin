@@ -301,9 +301,10 @@ function createBowArcAssets() {
 function TacticalBowArcMesh() {
   const assets = useDisposable(createBowArcAssets);
 
-  const bearingsRef = useRef(createTacticalArcBearings());
+  const bearingsRef = useRef<ReturnType<typeof createTacticalArcBearings> | null>(null);
 
   useFrame(() => {
+    const bearingsBuf = (bearingsRef.current ??= createTacticalArcBearings());
     const frame = telemetryChannel.getLiveFrame();
     const state = useAppStore.getState();
     const vessel = getVesselProfile(state.vesselProfileId);
@@ -317,7 +318,7 @@ function TacticalBowArcMesh() {
         : frame.trueWindSpeedMps;
 
     const bearings = computeTacticalArcBearingsInto(
-      bearingsRef.current,
+      bearingsBuf,
       windDirRad,
       frame.headingRad,
       vessel,

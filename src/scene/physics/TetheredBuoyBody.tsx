@@ -1,5 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef } from "react";
-import { useGLTF } from "@react-three/drei";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   CuboidCollider,
   CylinderCollider,
@@ -17,13 +16,12 @@ import {
   type WaveSlopeTarget,
 } from "@/domain";
 import { collisionChannel, telemetryChannel, useAppStore, type AppState } from "@/store";
-import { ErrorBoundary } from "../ErrorBoundary";
+import { CourseMarkVisual } from "../effects/CourseMarkVisual";
 import {
   resolveMarkHeadingRad,
   resolveMarkModelUrl,
   resolveMarkThreeYawRad,
   resolveMarkWaveTiltFollow,
-  type MarkModelUrl,
 } from "../effects/markAssets";
 
 const ZERO = { x: 0, y: 0, z: 0 };
@@ -185,39 +183,6 @@ export function createBuoyController(mark: CourseMarkSpec, simClock: SimClock) {
   return { reset, step, handleCollisionEnter };
 }
 
-function MarkGlbVisual({ url }: { readonly url: MarkModelUrl }) {
-  const { scene } = useGLTF(url, false, false);
-  const cloned = useMemo(() => scene.clone(), [scene]);
-  return <primitive object={cloned} />;
-}
-
-function ProceduralBuoyFallback({ mark }: { readonly mark: CourseMarkSpec }) {
-  const geometry = useMemo(() => resolveCourseMarkPhysicsGeometry(mark), [mark]);
-  if (geometry.kind === "boat-hull") {
-    const { x, y, z } = geometry.halfExtents;
-    return (
-      <group>
-        <mesh position={[0, geometry.centerY, 0]} castShadow>
-          <boxGeometry args={[x * 2, y * 1.4, z * 2]} />
-          <meshStandardMaterial color="#eef2f6" roughness={0.25} metalness={0.05} />
-        </mesh>
-        <mesh position={[0, y * 1.65, -z * 0.05]} castShadow>
-          <boxGeometry args={[x * 1.25, y * 1.15, z * 0.65]} />
-          <meshStandardMaterial color={mark.color ?? "#f97316"} roughness={0.35} metalness={0.05} />
-        </mesh>
-      </group>
-    );
-  }
-  return (
-    <mesh position={[0, geometry.centerY, 0]} castShadow>
-      <cylinderGeometry
-        args={[geometry.radius * 0.65, geometry.radius, geometry.halfHeight * 2, 16]}
-      />
-      <meshStandardMaterial color={mark.color ?? "#f97316"} roughness={0.45} metalness={0.1} />
-    </mesh>
-  );
-}
-
 interface Props {
   readonly mark: CourseMarkSpec;
   readonly simClock: SimClock;
@@ -293,13 +258,7 @@ export function TetheredBuoyBody({ mark, simClock }: Props) {
           friction={0.15}
         />
       )}
-      {hasDom && (
-        <ErrorBoundary fallback={<ProceduralBuoyFallback mark={mark} />}>
-          <Suspense fallback={<ProceduralBuoyFallback mark={mark} />}>
-            <MarkGlbVisual url={modelUrl} />
-          </Suspense>
-        </ErrorBoundary>
-      )}
+      {hasDom && <CourseMarkVisual mark={mark} url={modelUrl} />}
     </RigidBody>
   );
 }

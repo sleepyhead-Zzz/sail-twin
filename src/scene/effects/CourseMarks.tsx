@@ -1,5 +1,4 @@
-import { Suspense, useMemo, useRef } from "react";
-import { useGLTF } from "@react-three/drei";
+import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import type { Group } from "three";
 import {
@@ -9,16 +8,15 @@ import {
   type DatasetSourceKind,
   type PhysicsEngineStatus,
 } from "@/contracts";
-import { createWaveFieldSampler, resolveCourseMarkPhysicsGeometry } from "@/domain";
+import { createWaveFieldSampler } from "@/domain";
 import { telemetryChannel, useAppStore } from "@/store";
-import { ErrorBoundary } from "../ErrorBoundary";
 import { resolveEffectiveSeaState } from "../ocean/waveUniforms";
+import { CourseMarkVisual } from "./CourseMarkVisual";
 import {
   applyMarkWaveTilt,
   resolveMarkModelUrl,
   resolveMarkThreeYawRad,
   resolveMarkWaveTiltFollow,
-  type MarkModelUrl,
 } from "./markAssets";
 
 export interface VisualCourseMarksQuery {
@@ -58,39 +56,6 @@ export function shouldShowVisualCourseMarks({
   );
 }
 
-function RoleMarkGlb({ url }: { readonly url: MarkModelUrl }) {
-  const { scene } = useGLTF(url, false, false);
-  const cloned = useMemo(() => scene.clone(), [scene]);
-  return <primitive object={cloned} />;
-}
-
-function ProceduralCourseMarkFallback({ mark }: { readonly mark: CourseMarkSpec }) {
-  const geometry = useMemo(() => resolveCourseMarkPhysicsGeometry(mark), [mark]);
-  if (geometry.kind === "boat-hull") {
-    const { x, y, z } = geometry.halfExtents;
-    return (
-      <group>
-        <mesh position={[0, geometry.centerY, 0]} castShadow>
-          <boxGeometry args={[x * 2, y * 1.4, z * 2]} />
-          <meshStandardMaterial color="#eef2f6" roughness={0.25} metalness={0.05} />
-        </mesh>
-        <mesh position={[0, y * 1.65, -z * 0.05]} castShadow>
-          <boxGeometry args={[x * 1.25, y * 1.15, z * 0.65]} />
-          <meshStandardMaterial color={mark.color ?? "#f97316"} roughness={0.35} metalness={0.05} />
-        </mesh>
-      </group>
-    );
-  }
-  return (
-    <mesh position={[0, geometry.centerY, 0]} castShadow>
-      <cylinderGeometry
-        args={[geometry.radius * 0.72, geometry.radius, geometry.halfHeight * 2, 16]}
-      />
-      <meshStandardMaterial color={mark.color ?? "#f97316"} roughness={0.45} metalness={0.1} />
-    </mesh>
-  );
-}
-
 function FloatingMarks({ marksSpec }: { readonly marksSpec: readonly CourseMarkSpec[] }) {
   const markConfigs = useMemo(
     () =>
@@ -104,12 +69,12 @@ function FloatingMarks({ marksSpec }: { readonly marksSpec: readonly CourseMarkS
   );
   const groupRef = useRef<Group>(null);
   const waves = useMemo(() => createWaveFieldSampler(), []);
-  const waterRef = useRef({ elevationM: 0, slopeX: 0, slopeZ: 0 });
+  const waterRef = useRef<{ elevationM: number; slopeX: number; slopeZ: number } | null>(null);
 
   useFrame(() => {
     const group = groupRef.current;
     if (!group) return;
-    const water = waterRef.current;
+    const water = (waterRef.current ??= { elevationM: 0, slopeX: 0, slopeZ: 0 });
     const { timestampSec } = telemetryChannel.getLiveFrame();
     const { mode, seaState, activeDataset } = useAppStore.getState();
     const effectiveSea = resolveEffectiveSeaState(mode, seaState, activeDataset);
@@ -128,11 +93,7 @@ function FloatingMarks({ marksSpec }: { readonly marksSpec: readonly CourseMarkS
       {markConfigs.map(({ mark, url, yawRad }) => (
         <group key={mark.id} position={[mark.anchorX, 0, mark.anchorZ]}>
           <group rotation={[0, yawRad, 0]}>
-            <ErrorBoundary fallback={<ProceduralCourseMarkFallback mark={mark} />}>
-              <Suspense fallback={<ProceduralCourseMarkFallback mark={mark} />}>
-                <RoleMarkGlb url={url} />
-              </Suspense>
-            </ErrorBoundary>
+            <CourseMarkVisual mark={mark} url={url} />
           </group>
         </group>
       ))}

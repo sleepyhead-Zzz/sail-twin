@@ -3,8 +3,10 @@ import { useTexture } from "@react-three/drei";
 import { act, createRoot, extend } from "@react-three/fiber";
 import {
   Box3,
+  BufferGeometry,
   ClampToEdgeWrapping,
   Group,
+  Material,
   Mesh,
   MeshStandardMaterial,
   NoColorSpace,
@@ -16,7 +18,6 @@ import {
   TextureLoader,
   Vector2,
   Vector3,
-  type BufferGeometry,
   type Object3D,
   type WebGLRenderer,
 } from "three";
@@ -24,13 +25,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_COURSE_SPEC, type WeatherPresetId } from "@/contracts";
 import { getCoursePreset, getObstacleCollisionPaddingM } from "@/domain";
 import { useAppStore } from "@/store";
+import { NavigationLights } from "../boat/NavigationLights";
 import {
   HARBOR_PBR_TEXTURE_URLS,
   NearshoreHarbor,
   buildBreakwaterArmorGeometry,
   computeLighthouseBeamStrength,
   resolveHarborLighthousePose,
-} from "../world/NearshoreHarbor";
+} from "../world/harbor/NearshoreHarbor";
+import {
+  createBreakwaterParts,
+  createChannelPostParts,
+  createLighthouseGeometries,
+  createPierParts,
+} from "../world/harbor/geometries";
 
 const harbor = getCoursePreset("nearshore-harbor");
 const westBreakwater = harbor.obstacles.find(({ id }) => id === "bw-west")!;
@@ -310,5 +318,147 @@ describe("NearshoreHarbor scene", () => {
     expect(beam.visible).toBe(false);
     expect(scene.getObjectByProperty("isPointLight", true)).toBeUndefined();
     await act(async () => root.unmount());
+  });
+
+  it("disposes every intermediate and cloned BufferGeometry during harbor & lighthouse construction", () => {
+    const disposeSpy = vi.spyOn(BufferGeometry.prototype, "dispose");
+
+    const breakwater = harbor.obstacles.find((o) => o.kind === "breakwater")!;
+    const pier = harbor.obstacles.find((o) => o.kind === "pier" || o.kind === "dock")!;
+    const post = harbor.obstacles.find((o) => o.kind === "channel-post")!;
+
+    disposeSpy.mockClear();
+    const bwParts = createBreakwaterParts(breakwater, harbor.obstacles);
+    const bwIntermediateDisposals = disposeSpy.mock.calls.length;
+    expect(bwIntermediateDisposals).toBeGreaterThan(2);
+    bwParts.dispose();
+
+    disposeSpy.mockClear();
+    const pierParts = createPierParts(pier);
+    const pierIntermediateDisposals = disposeSpy.mock.calls.length;
+    expect(pierIntermediateDisposals).toBeGreaterThan(5);
+    pierParts.dispose();
+
+    disposeSpy.mockClear();
+    const postParts = createChannelPostParts(post);
+    const postIntermediateDisposals = disposeSpy.mock.calls.length;
+    expect(postIntermediateDisposals).toBeGreaterThan(8);
+    postParts.dispose();
+
+    disposeSpy.mockClear();
+    const lhGeoms = createLighthouseGeometries(-4.25);
+    const lhIntermediateDisposals = disposeSpy.mock.calls.length;
+    expect(lhIntermediateDisposals).toBeGreaterThan(20);
+    for (const geom of Object.values(lhGeoms)) geom.dispose();
+  });
+
+  it("gives channel posts of the same color independent lantern materials without cross-post mutation", async () => {
+    const basePost = harbor.obstacles.find((o) => o.kind === "channel-post")!;
+    const twoRedPostsCourse = {
+      ...harbor,
+      obstacles: [
+        {
+          ...basePost,
+          id: "post-red-alpha",
+          beaconColor: "red" as const,
+          x: -20,
+          center: { ...basePost.center, x: -20 },
+        },
+        {
+          ...basePost,
+          id: "post-red-beta",
+          beaconColor: "red" as const,
+          x: 20,
+          center: { ...basePost.center, x: 20 },
+        },
+      ],
+    };
+
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    extend({ Group, Mesh, PointLight });
+    vi.spyOn(TextureLoader.prototype, "load").mockImplementation(
+      () => new Texture<HTMLImageElement>(),
+    );
+    const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
+    const root = createRoot(canvas as unknown as HTMLCanvasElement);
+    await root.configure({
+      frameloop: "never",
+      size: { width: 1, height: 1, top: 0, left: 0 },
+      gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
+    });
+    useAppStore.setState({
+      activeCourse: twoRedPostsCourse,
+      mode: "simulation",
+      weatherPreset: "dusk",
+    });
+
+    const store = await act(async () => root.render(createElement(NearshoreHarbor)));
+    const { scene, advance } = store.getState();
+    const postA = scene.getObjectByName("harbor-beacon-post-red-alpha")!;
+    const postB = scene.getObjectByName("harbor-beacon-post-red-beta")!;
+    const lanternA = postA.getObjectByName("harbor-beacon-lantern") as Mesh;
+    const lanternB = postB.getObjectByName("harbor-beacon-lantern") as Mesh;
+    const matA = lanternA.material as MeshStandardMaterial;
+    const matB = lanternB.material as MeshStandardMaterial;
+    expect(matA).not.toBe(matB);
+
+    const lightA = postA.getObjectByProperty("isPointLight", true) as PointLight;
+    const lightB = postB.getObjectByProperty("isPointLight", true) as PointLight;
+
+    advance(0.1);
+    expect(matA.emissiveIntensity).toBeCloseTo(0.35 + (2 / 6.5) * lightA.intensity, 6);
+    expect(matB.emissiveIntensity).toBeCloseTo(0.35 + (2 / 6.5) * lightB.intensity, 6);
+    expect(matA.emissiveIntensity).not.toBeCloseTo(matB.emissiveIntensity, 3);
+
+    const disposeA = vi.spyOn(matA, "dispose");
+    const disposeB = vi.spyOn(matB, "dispose");
+    await act(async () => root.unmount());
+    expect(disposeA).toHaveBeenCalledTimes(1);
+    expect(disposeB).toHaveBeenCalledTimes(1);
+  });
+
+  it("allocates zero harbor or navigation-light GPU resources while inactive", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    extend({ Group, Mesh, PointLight });
+    const loadSpy = vi
+      .spyOn(TextureLoader.prototype, "load")
+      .mockImplementation(() => new Texture<HTMLImageElement>());
+    const geomDisposeSpy = vi.spyOn(BufferGeometry.prototype, "dispose");
+    const matDisposeSpy = vi.spyOn(Material.prototype, "dispose");
+
+    const canvas = Object.assign(new EventTarget(), { width: 1, height: 1 });
+    const root = createRoot(canvas as unknown as HTMLCanvasElement);
+    await root.configure({
+      frameloop: "never",
+      size: { width: 1, height: 1, top: 0, left: 0 },
+      gl: { render() {}, setSize() {}, setPixelRatio() {} } as unknown as WebGLRenderer,
+    });
+
+    // Open-water course & midday weather: neither NearshoreHarbor nor NavigationLights should allocate GPU assets.
+    useAppStore.setState({
+      activeCourse: getCoursePreset("windward-leeward"),
+      mode: "simulation",
+      weatherPreset: "midday",
+    });
+    const store = await act(async () =>
+      root.render(
+        createElement(
+          "group",
+          null,
+          createElement(NearshoreHarbor),
+          createElement(NavigationLights),
+        ),
+      ),
+    );
+    expect(store.getState().scene.getObjectByName("NearshoreHarborRoot")).toBeUndefined();
+    expect(store.getState().scene.getObjectByName("NavigationLightsRoot")).toBeUndefined();
+    expect(loadSpy).not.toHaveBeenCalled();
+
+    // Unmounting while inactive should have zero materials/geometries to dispose.
+    geomDisposeSpy.mockClear();
+    matDisposeSpy.mockClear();
+    await act(async () => root.unmount());
+    expect(geomDisposeSpy).not.toHaveBeenCalled();
+    expect(matDisposeSpy).not.toHaveBeenCalled();
   });
 });

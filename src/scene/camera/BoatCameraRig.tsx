@@ -169,13 +169,13 @@ function createRigState() {
 
 export function BoatCameraRig() {
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
-  const rigRef = useRef(createRigState());
+  const rigRef = useRef<ReturnType<typeof createRigState> | null>(null);
 
   // Runs after OrbitControls (-1), adding boat motion on top of the user's orbit.
   useFrame(({ camera }, delta) => {
     const controls = controlsRef.current;
-    const rig = rigRef.current;
     if (!controls) return;
+    const rig = (rigRef.current ??= createRigState());
     const { timestampSec, x, y, z, headingRad, rollRad } = telemetryChannel.getLiveFrame();
     const { cameraPreset, mode, seaState, activeDataset } = useAppStore.getState();
     const effectiveSeaState = resolveEffectiveSeaState(mode, seaState, activeDataset);
@@ -303,6 +303,7 @@ export function BoatCameraRig() {
       minPolarAngle={MIN_POLAR_ANGLE}
       maxPolarAngle={MAX_POLAR_ANGLE}
       onStart={() => {
+        if (!rigRef.current) rigRef.current = createRigState();
         rigRef.current.transitioning = false;
         yieldCinematicDirector(rigRef.current.cinematic);
       }}

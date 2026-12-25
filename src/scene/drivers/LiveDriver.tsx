@@ -1,26 +1,14 @@
 import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
-  DEFAULT_CONTROL_INPUTS,
   copyTelemetryFrame,
-  createEmptyForceBreakdown,
   createNeutralTelemetryFrame,
-  type CurrentParams,
   type MutableTelemetryFrame,
-  type ReefLevel,
-  type VesselProfile,
 } from "@/contracts";
-import {
-  computeForceBreakdownInto,
-  createWaveFieldSampler,
-  getVesselProfile,
-  normalizeAngle2Pi,
-  shortestAngleDelta,
-} from "@/domain";
+import { normalizeAngle2Pi, shortestAngleDelta } from "@/domain";
 import {
   DEFAULT_MAX_EXTRAPOLATION_SEC,
   createLiveBufferPair,
-  forceChannel,
   liveBuffer,
   recordingBuffer,
   telemetryChannel,
@@ -28,6 +16,7 @@ import {
   type LiveBuffer,
   type LiveBufferPair,
 } from "@/store";
+import { createForceBreakdownPublisher } from "./forceBreakdownPublisher";
 
 /** Ahead of OrbitControls (-1) and every pose consumer (0). Negative keeps auto-rendering on. */
 const DRIVER_PRIORITY = -2;
@@ -326,83 +315,52 @@ export function stepLiveDriver(
   return true;
 }
 
+function createLiveDriverRuntime() {
+  return {
+    scratchFrame: createNeutralTelemetryFrame(),
+    driver: createLiveDriverState(),
+    forcePublisher: createForceBreakdownPublisher(),
+  };
+}
+
 /**
  * Drives the 3D scene at 60fps from `liveBuffer` when `mode === "live"`.
  * Strictly zero React/Zustand writes and zero per-frame allocations inside `useFrame`.
  */
 export function LiveDriver() {
-  const scratchFrameRef = useRef(createNeutralTelemetryFrame());
-  const driverRef = useRef(createLiveDriverState());
-  const forceScratchRef = useRef({
-    waves: createWaveFieldSampler(),
-    breakdown: createEmptyForceBreakdown(),
-    hull: Object.assign(createNeutralTelemetryFrame(), {
-      angularVelocityWorld: { x: 0, y: 0, z: 0 },
-    }),
-    wind: { trueWindSpeedMps: 0, trueWindDirRad: 0 },
-    sheets: { ...DEFAULT_CONTROL_INPUTS, autoTrim: false },
-    hydroOptions: {
-      vessel: getVesselProfile("racer-11m") as VesselProfile,
-      current: { speedMps: 0, setDirRad: 0 } as CurrentParams,
-      reefLevel: 0 as ReefLevel,
-    },
-    wasEnabled: false,
-  });
+  const runtimeRef = useRef<ReturnType<typeof createLiveDriverRuntime> | null>(null);
 
   useFrame((_, delta) => {
-    const driver = driverRef.current;
-    const forceScratch = forceScratchRef.current;
+    const { scratchFrame, driver, forcePublisher } = (runtimeRef.current ??=
+      createLiveDriverRuntime());
     const { mode, isRecording, layers, seaState, vesselProfileId, current, reefLevel } =
       useAppStore.getState();
     if (mode !== "live") {
       if (driver.initialized) resetLiveDriverState(driver);
-      if (forceScratch.wasEnabled) {
-        forceScratch.wasEnabled = false;
-        forceChannel.clear();
-      }
+      forcePublisher.clear();
       return;
     }
 
-    const frame = scratchFrameRef.current;
-    const stepped = stepLiveDriver(driver, liveBuffer, delta, frame);
+    const stepped = stepLiveDriver(driver, liveBuffer, delta, scratchFrame);
     if (stepped) {
       if (driver.shouldResetTrail) telemetryChannel.reset();
       if (driver.shouldPublish) {
-        telemetryChannel.publishFrame(frame);
+        telemetryChannel.publishFrame(scratchFrame);
         if (isRecording && recordingBuffer.isRecording()) {
-          recordingBuffer.recordFrame(frame);
+          recordingBuffer.recordFrame(scratchFrame);
         }
       }
     }
 
-    if (layers.forceVectors) {
-      if ((stepped && driver.shouldPublish) || !forceScratch.wasEnabled) {
-        const live = telemetryChannel.getLiveFrame();
-        copyTelemetryFrame(forceScratch.hull, live);
-        forceScratch.wind.trueWindSpeedMps = live.trueWindSpeedMps;
-        forceScratch.wind.trueWindDirRad = live.trueWindDirRad;
-        forceScratch.sheets.mainSailAngleRad = live.mainSailAngleRad;
-        forceScratch.sheets.jibSailAngleRad = live.jibSailAngleRad;
-        forceScratch.sheets.rudderAngleRad = live.rudderAngleRad;
-        forceScratch.hydroOptions.vessel = getVesselProfile(vesselProfileId);
-        forceScratch.hydroOptions.current = current;
-        forceScratch.hydroOptions.reefLevel = reefLevel;
-        computeForceBreakdownInto(
-          forceScratch.breakdown,
-          forceScratch.hull,
-          forceScratch.wind,
-          seaState,
-          forceScratch.sheets,
-          forceScratch.waves,
-          forceScratch.hydroOptions,
-        );
-        forceChannel.publishSnapshot(forceScratch.breakdown);
-        forceScratch.wasEnabled = true;
-      }
-    } else if (forceScratch.wasEnabled) {
-      forceScratch.wasEnabled = false;
-      forceChannel.clear();
-    }
+    forcePublisher.sync(
+      layers.forceVectors,
+      stepped && driver.shouldPublish,
+      telemetryChannel.getLiveFrame(),
+      seaState,
+      vesselProfileId,
+      current,
+      reefLevel,
+    );
   }, DRIVER_PRIORITY);
 
   return null;
