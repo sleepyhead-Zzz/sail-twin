@@ -1,10 +1,45 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_COURSE_SPEC,
   createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
+  type CourseSpec,
+  type MissionScorecard,
   type TelemetryDataset,
 } from "@/contracts";
 import { createIndexedDbVoyageRepository, createMemoryVoyageRepository } from "../index";
+
+function makeScorecard(id: string, completedAtMs: number, totalScore = 88.5): MissionScorecard {
+  return {
+    id,
+    missionId: "tack-drill",
+    vesselProfileId: "racer-11m",
+    courseId: "windward-leeward",
+    completedAtMs,
+    durationSec: 45,
+    distanceM: 180,
+    completionStatus: "completed",
+    totalScore,
+    grade: "A",
+    baseScore: totalScore,
+    totalPenaltyPoints: 0,
+    meanPolarEfficiencyPct: 90,
+    validPolarRatio: 0.95,
+    maxAbsRollRad: 0.35,
+    dimensions: [],
+    penalties: [],
+    objectives: [],
+  };
+}
+
+function makeCourse(id: string, name: string): CourseSpec {
+  return {
+    ...DEFAULT_COURSE_SPEC,
+    id,
+    name,
+    presetId: "custom",
+  };
+}
 
 function makeDataset(id: string, name: string, durationSec = 10): TelemetryDataset {
   return {
@@ -301,5 +336,50 @@ describe("createIndexedDbVoyageRepository", () => {
     });
     expect(await repo.get("bad-1")).toBeNull();
     expect((await repo.get("good-1"))?.meta.id).toBe("good-1");
+  });
+
+  it("persists training scorecards and custom courses in IndexedDB and memory fallback", async () => {
+    const { factory } = createMockIndexedDb();
+    const repoA = createIndexedDbVoyageRepository({
+      dbName: "vela-training-db",
+      indexedDB: factory,
+    });
+
+    const sc1 = await repoA.saveScorecard(makeScorecard("sc-1", 1000, 78.0));
+    const sc2 = await repoA.saveScorecard(makeScorecard("sc-2", 2000, 92.5));
+    expect(sc1.totalScore).toBe(78.0);
+    expect(sc2.grade).toBe("A");
+
+    await repoA.saveCourse(makeCourse("course-b", "Bravo Triangle"));
+    await repoA.saveCourse(makeCourse("course-a", "Alpha Gate"));
+
+    // Second instance verifies persistence across sessions
+    const repoB = createIndexedDbVoyageRepository({
+      dbName: "vela-training-db",
+      indexedDB: factory,
+    });
+    const scorecards = await repoB.listScorecards();
+    expect(scorecards.map((s) => s.id)).toEqual(["sc-2", "sc-1"]); // newest first
+    const courses = await repoB.listCourses();
+    expect(courses.map((c) => c.id)).toEqual(["course-a", "course-b"]); // name sorted
+
+    expect(await repoB.deleteScorecard("sc-1")).toBe(true);
+    expect(await repoB.deleteScorecard("sc-1")).toBe(false);
+    expect((await repoB.listScorecards()).map((s) => s.id)).toEqual(["sc-2"]);
+
+    expect(await repoB.deleteCourse("course-a")).toBe(true);
+    expect(await repoB.deleteCourse("course-a")).toBe(false);
+    expect((await repoB.listCourses()).map((c) => c.id)).toEqual(["course-b"]);
+
+    // Memory fallback parity
+    const mem = createMemoryVoyageRepository();
+    await mem.saveScorecard(makeScorecard("mem-sc", 3000, 84.0));
+    await mem.saveCourse(makeCourse("mem-c", "Local Harbor"));
+    expect((await mem.listScorecards()).map((s) => s.id)).toEqual(["mem-sc"]);
+    expect((await mem.listCourses()).map((c) => c.id)).toEqual(["mem-c"]);
+    expect(await mem.deleteScorecard("mem-sc")).toBe(true);
+    expect(await mem.deleteCourse("mem-c")).toBe(true);
+    expect(await mem.listScorecards()).toEqual([]);
+    expect(await mem.listCourses()).toEqual([]);
   });
 });

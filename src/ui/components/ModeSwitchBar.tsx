@@ -44,15 +44,31 @@ function formatDatasetOption(
   return `${sourceLabel} · ${duration}`;
 }
 
+function isPrimaryBuiltinMeta(meta: TelemetryDatasetMeta | null | undefined): boolean {
+  return (
+    meta !== null &&
+    meta !== undefined &&
+    meta.source === "builtin" &&
+    meta.id.startsWith("builtin")
+  );
+}
+
+function shouldShowDatasetName(meta: TelemetryDatasetMeta): boolean {
+  return (
+    isImportedSource(meta.source) || (meta.source === "builtin" && !meta.id.startsWith("builtin"))
+  );
+}
+
 export function DatasetSourceBadge() {
   const { t } = useTranslation();
   const meta = useAppStore((state) => state.activeDatasetMeta);
   const activeDatasetId = useAppStore((state) => state.activeDatasetId);
   const registry = useAppStore((state) => state.datasetRegistry);
-  // Only an imported voyage carries a name of its own, taken from the file.
-  const title =
-    meta?.source === "builtin" || meta?.source === "recorded"
-      ? t(`source.${meta.source}Title`)
+  // Primary built-in & recorded tracks use localized titles; imported, rival, and coach tracks keep their names.
+  const title = isPrimaryBuiltinMeta(meta)
+    ? t("source.builtinTitle")
+    : meta?.source === "recorded"
+      ? t("source.recordedTitle")
       : meta?.name;
 
   if (registry.length > 1) {
@@ -78,7 +94,7 @@ export function DatasetSourceBadge() {
               {formatDatasetOption(
                 entry,
                 t(`source.${entry.source}`),
-                isImportedSource(entry.source),
+                shouldShowDatasetName(entry),
               )}
             </option>
           ))}

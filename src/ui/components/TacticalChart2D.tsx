@@ -1,15 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { DEG_TO_RAD, MPS_TO_KNOTS, type CanonicalTelemetryFrame, type GeoCoord } from "@/contracts";
+import {
+  DEG_TO_RAD,
+  MPS_TO_KNOTS,
+  type AppMode,
+  type CanonicalTelemetryFrame,
+  type ComparisonTrackConfig,
+  type GeoCoord,
+  type HarborObstacleSpec,
+  type TelemetryDataset,
+  type VesselPoseSnapshot,
+} from "@/contracts";
 import {
   computeLaylines,
   computeOptimalVmgAngles,
   computeVoyageAnalytics,
   createGeoProjector,
   getVesselProfile,
+  headingToForwardXZ,
   type VoyageAnalyticsPoint,
 } from "@/domain";
-import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
+import { multiVesselChannel, telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { FOCUS_RING } from "./controls";
 
 export type ChartOrientation = "north-up" | "head-up";
@@ -171,8 +182,118 @@ export function evictFailedTiles<T extends { readonly failed: boolean }>(
 
 const CHART_BTN = `h-6 cursor-pointer rounded-md px-1.5 text-[10px] font-medium transition-colors ${FOCUS_RING}`;
 
-function drawBoatGlyph(ctx: CanvasRenderingContext2D, x: number, y: number, headingRad: number) {
+export interface ChartOverlayDataset {
+  readonly id: string;
+  readonly color: string;
+  readonly frames: readonly CanonicalTelemetryFrame[];
+}
+
+/** Selects dashed comparison/ghost polylines for 2D chart rendering (none in Live; skips active Replay track). */
+export function selectChartOverlayDatasets(
+  mode: AppMode,
+  activeDatasetId: string | null,
+  datasetRegistry: readonly TelemetryDataset[],
+  comparisonTracks: readonly ComparisonTrackConfig[],
+  ghostDatasetId: string | null,
+): readonly ChartOverlayDataset[] {
+  if (mode === "live") return [];
+  const skipId = mode === "replay" ? activeDatasetId : null;
+  const overlays: ChartOverlayDataset[] = [];
+  for (const track of comparisonTracks) {
+    if (skipId !== null && track.datasetId === skipId) continue;
+    const ds = datasetRegistry.find((d) => d.meta.id === track.datasetId);
+    if (ds && ds.frames.length > 1) {
+      overlays.push({ id: ds.meta.id, color: track.color, frames: ds.frames });
+    }
+  }
+  if (
+    ghostDatasetId &&
+    ghostDatasetId !== skipId &&
+    !overlays.some((o) => o.id === ghostDatasetId)
+  ) {
+    const ghost = datasetRegistry.find((d) => d.meta.id === ghostDatasetId);
+    if (ghost && ghost.frames.length > 1) {
+      overlays.push({ id: ghost.meta.id, color: "#38bdf8", frames: ghost.frames });
+    }
+  }
+  return overlays;
+}
+
+function findPrimaryRival(
+  frame: Pick<CanonicalTelemetryFrame, "x" | "z" | "headingRad" | "sogMps">,
+): { readonly color: string; readonly deltaMeters: number; readonly deltaSec: number } | null {
+  let found: {
+    readonly color: string;
+    readonly deltaMeters: number;
+    readonly deltaSec: number;
+  } | null = null;
+  multiVesselChannel.forEachActive((slot) => {
+    if (found !== null) return;
+    const delta = computeLeadLagDelta(frame, slot.pose);
+    found = {
+      color: slot.color,
+      deltaMeters: delta.deltaMeters,
+      deltaSec: delta.deltaSec,
+    };
+  });
+  return found;
+}
+
+/** Computes along-heading lead/lag distance (m) and time (s) relative to a ghost/comparison boat. */
+export function computeLeadLagDelta(
+  primary: Pick<CanonicalTelemetryFrame, "x" | "z" | "headingRad" | "sogMps">,
+  rival: Pick<VesselPoseSnapshot, "x" | "z" | "sogMps">,
+): { readonly deltaMeters: number; readonly deltaSec: number } {
+  const fwd = headingToForwardXZ(primary.headingRad);
+  const dx = primary.x - rival.x;
+  const dz = primary.z - rival.z;
+  const deltaMeters = dx * fwd.x + dz * fwd.z;
+  const refSpeed = Math.max(0.5, (primary.sogMps + rival.sogMps) * 0.5);
+  return { deltaMeters, deltaSec: deltaMeters / refSpeed };
+}
+
+function drawHarborObstacle(
+  ctx: CanvasRenderingContext2D,
+  obstacle: HarborObstacleSpec,
+  vp: ChartViewport,
+) {
+  const center = worldToChartCanvas(obstacle.x, obstacle.z, vp);
+  const wPx = Math.max(3, obstacle.halfWidthM * 2 * vp.pixelsPerMeter);
+  const lPx = Math.max(3, obstacle.halfLengthM * 2 * vp.pixelsPerMeter);
   ctx.save();
+  ctx.translate(center.x, center.y);
+  ctx.rotate(obstacle.yawRad + vp.rotationRad);
+  if (obstacle.kind === "channel-post") {
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(3, wPx * 0.5), 0, Math.PI * 2);
+    ctx.fillStyle =
+      obstacle.beaconColor === "red"
+        ? "#ef4444"
+        : obstacle.beaconColor === "green"
+          ? "#22c55e"
+          : "#e2e8f0";
+    ctx.fill();
+  } else {
+    ctx.fillStyle =
+      obstacle.kind === "breakwater" ? "rgba(100, 116, 139, 0.85)" : "rgba(180, 140, 96, 0.85)";
+    ctx.strokeStyle = "rgba(226, 232, 240, 0.45)";
+    ctx.lineWidth = 1;
+    ctx.fillRect(-wPx / 2, -lPx / 2, wPx, lPx);
+    ctx.strokeRect(-wPx / 2, -lPx / 2, wPx, lPx);
+  }
+  ctx.restore();
+}
+
+function drawBoatGlyph(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  headingRad: number,
+  fillStyle = "#34d399",
+  alpha = 1,
+) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
   ctx.translate(x, y);
   ctx.rotate(headingRad);
   ctx.beginPath();
@@ -181,7 +302,7 @@ function drawBoatGlyph(ctx: CanvasRenderingContext2D, x: number, y: number, head
   ctx.lineTo(-4.5, 8);
   ctx.quadraticCurveTo(-5.5, -3, 0, -10);
   ctx.closePath();
-  ctx.fillStyle = "#34d399";
+  ctx.fillStyle = fillStyle;
   ctx.strokeStyle = "#020617";
   ctx.lineWidth = 1.5;
   ctx.fill();
@@ -244,6 +365,9 @@ export function TacticalChart2D() {
   const setTileOverlayEnabled = useAppStore((state) => state.setChartTileOverlayEnabled);
   const mode = useAppStore((state) => state.mode);
   const activeDataset = useAppStore((state) => state.activeDataset);
+  const datasetRegistry = useAppStore((state) => state.datasetRegistry);
+  const comparisonTracks = useAppStore((state) => state.comparisonTracks);
+  const ghostDatasetId = useAppStore((state) => state.ghostDatasetId);
   const activeCourse = useAppStore((state) => state.activeCourse);
   const vesselProfileId = useAppStore((state) => state.vesselProfileId);
   const seekPlayback = useAppStore((state) => state.seekPlayback);
@@ -253,6 +377,17 @@ export function TacticalChart2D() {
   const analytics = useMemo(
     () => (activeDataset ? computeVoyageAnalytics(activeDataset, vessel) : null),
     [activeDataset, vessel],
+  );
+  const overlayDatasets = useMemo(
+    () =>
+      selectChartOverlayDatasets(
+        mode,
+        activeDataset?.meta.id ?? null,
+        datasetRegistry,
+        comparisonTracks,
+        ghostDatasetId,
+      ),
+    [mode, activeDataset, comparisonTracks, ghostDatasetId, datasetRegistry],
   );
 
   const [orientation, setOrientation] = useState<ChartOrientation>("north-up");
@@ -434,6 +569,91 @@ export function TacticalChart2D() {
     }
     ctx.stroke();
 
+    // Course boundary circle, start/finish gates, and nearshore harbor obstacles.
+    if (activeCourse.boundary || activeCourse.boundsRadiusM !== undefined) {
+      const cx = activeCourse.boundary?.centerX ?? 0;
+      const cz = activeCourse.boundary?.centerZ ?? 0;
+      const radiusM = activeCourse.boundary?.radiusM ?? activeCourse.boundsRadiusM ?? 0;
+      if (radiusM > 0) {
+        const bc = worldToChartCanvas(cx, cz, viewport);
+        ctx.save();
+        ctx.setLineDash([6, 6]);
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.35)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(bc.x, bc.y, radiusM * viewport.pixelsPerMeter, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    if (activeCourse.startGate) {
+      const pA = worldToChartCanvas(
+        activeCourse.startGate.port.x,
+        activeCourse.startGate.port.z,
+        viewport,
+      );
+      const pB = worldToChartCanvas(
+        activeCourse.startGate.starboard.x,
+        activeCourse.startGate.starboard.z,
+        viewport,
+      );
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = "rgba(250, 204, 21, 0.85)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(pA.x, pA.y);
+      ctx.lineTo(pB.x, pB.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (activeCourse.finishGate && activeCourse.finishGate !== activeCourse.startGate) {
+      const pA = worldToChartCanvas(
+        activeCourse.finishGate.port.x,
+        activeCourse.finishGate.port.z,
+        viewport,
+      );
+      const pB = worldToChartCanvas(
+        activeCourse.finishGate.starboard.x,
+        activeCourse.finishGate.starboard.z,
+        viewport,
+      );
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(pA.x, pA.y);
+      ctx.lineTo(pB.x, pB.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const obstacle of activeCourse.obstacles) {
+      drawHarborObstacle(ctx, obstacle, viewport);
+    }
+
+    // Comparison & ghost boat tracks overlaid beneath the primary track.
+    for (const overlay of overlayDatasets) {
+      const stride = Math.max(1, Math.floor(overlay.frames.length / 320));
+      ctx.save();
+      ctx.strokeStyle = overlay.color;
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      for (let i = 0; i < overlay.frames.length; i += stride) {
+        const f = overlay.frames[i]!;
+        const pt = worldToChartCanvas(f.x, f.z, viewport);
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Laylines from course marks.
     if (showLaylines && activeCourse.marks.length > 0) {
       const optimal = computeOptimalVmgAngles(vessel, frame.trueWindSpeedMps);
@@ -532,6 +752,19 @@ export function TacticalChart2D() {
       ctx.fillText(mark.label, mp.x + 7, mp.y + 3);
     }
 
+    // Live ghost & comparison boat chevrons from multiVesselChannel.
+    multiVesselChannel.forEachActive((slot) => {
+      const gp = worldToChartCanvas(slot.pose.x, slot.pose.z, viewport);
+      drawBoatGlyph(
+        ctx,
+        gp.x,
+        gp.y,
+        slot.pose.headingRad + viewport.rotationRad,
+        slot.color,
+        slot.isGhost ? 0.65 : 0.9,
+      );
+    });
+
     // Live boat position & velocity vector.
     const boatPt = worldToChartCanvas(frame.x, frame.z, viewport);
     const velEnd = worldToChartCanvas(frame.x + frame.vx * 3, frame.z + frame.vz * 3, viewport);
@@ -569,6 +802,7 @@ export function TacticalChart2D() {
     activeDataset,
     activeCourse,
     analytics,
+    overlayDatasets,
     colorMode,
     frame,
     mode,
@@ -583,6 +817,7 @@ export function TacticalChart2D() {
   if (!open) return null;
 
   const tileUnavailable = tileOverlayEnabled && (tilesOffline || !activeDataset?.meta.originGeo);
+  const rivalBadge = findPrimaryRival(frame);
 
   function handleCanvasClick(event: React.MouseEvent<HTMLCanvasElement>) {
     if (dragRef.current.moved) return;
@@ -739,6 +974,25 @@ export function TacticalChart2D() {
           <span className="pointer-events-none absolute top-1.5 left-2 rounded bg-slate-950/70 px-1.5 py-0.5 text-[9px] text-slate-400">
             {t("chart.clickToSeek")}
           </span>
+        )}
+        {rivalBadge && (
+          <div
+            data-testid="chart-lead-lag"
+            className="pointer-events-none absolute bottom-2 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/85 px-2.5 py-0.5 font-mono text-[10px] tabular-nums text-slate-100"
+          >
+            <span className="size-1.5 rounded-full" style={{ backgroundColor: rivalBadge.color }} />
+            <span>
+              {rivalBadge.deltaMeters >= 0
+                ? t("chart.aheadDelta", {
+                    meters: Math.abs(rivalBadge.deltaMeters).toFixed(0),
+                    sec: Math.abs(rivalBadge.deltaSec).toFixed(1),
+                  })
+                : t("chart.behindDelta", {
+                    meters: Math.abs(rivalBadge.deltaMeters).toFixed(0),
+                    sec: Math.abs(rivalBadge.deltaSec).toFixed(1),
+                  })}
+            </span>
+          </div>
         )}
       </div>
     </section>

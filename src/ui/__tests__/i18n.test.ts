@@ -112,6 +112,31 @@ describe("dictionaries", () => {
       expect(en.importIssue[issue]).toBeTruthy();
       expect(zhCN.importIssue[issue]).toBeTruthy();
     }
+    for (const mission of [
+      "tack-drill",
+      "gybe-trim",
+      "windward-leeward",
+      "heavy-weather",
+      "harbor-approach",
+    ] as const) {
+      expect(en.training.mission[mission]).toBeTruthy();
+      expect(zhCN.training.mission[mission]).toBeTruthy();
+      expect(en.training.missionDesc[mission]).toBeTruthy();
+      expect(zhCN.training.missionDesc[mission]).toBeTruthy();
+    }
+    for (const pen of ["buoy", "dock", "breakwater", "boundary", "irons-stall"] as const) {
+      expect(en.training.penaltyKind[pen]).toBeTruthy();
+      expect(zhCN.training.penaltyKind[pen]).toBeTruthy();
+    }
+    for (const preset of [
+      "windward-leeward",
+      "triangle-regatta",
+      "nearshore-harbor",
+      "custom",
+    ] as const) {
+      expect(en.course.presetName[preset]).toBeTruthy();
+      expect(zhCN.course.presetName[preset]).toBeTruthy();
+    }
   });
 });
 

@@ -1,0 +1,417 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// In React SSR, Zustand's getServerSnapshot reads initial state instead of live state.
+vi.mock("@/store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/store")>();
+  const liveUseAppStore = Object.assign(
+    <T>(selector: (state: ReturnType<typeof actual.useAppStore.getState>) => T): T =>
+      selector(actual.useAppStore.getState()),
+    actual.useAppStore,
+  );
+  return { ...actual, useAppStore: liveUseAppStore };
+});
+
+import {
+  createBuiltinTrackGenerator,
+  createCoachReferenceTrack,
+  createDemoComparisonTrack,
+  createMemoryVoyageRepository,
+} from "@/adapters";
+import { createNeutralTelemetryFrame } from "@/contracts";
+import { getCoursePreset, getVesselProfile } from "@/domain";
+import {
+  collisionChannel,
+  multiVesselChannel,
+  recordingBuffer,
+  telemetryChannel,
+  useAppStore,
+} from "@/store";
+import { HudRoot, launchDemoPack } from "../HudRoot";
+import {
+  CourseEditorModal,
+  addMarkToCourse,
+  createEditableCourseDraft,
+  finalizeCustomCourse,
+  removeMarkFromCourse,
+  updateMarkInCourse,
+} from "../components/CourseEditorModal";
+import { ScorecardModal, buildScorecardHtmlReport } from "../components/ScorecardModal";
+import {
+  TacticalChart2D,
+  computeLeadLagDelta,
+  selectChartOverlayDatasets,
+} from "../components/TacticalChart2D";
+import { DatasetSourceBadge } from "../components/ModeSwitchBar";
+import { TrainingMissionPanel } from "../components/TrainingMissionPanel";
+import { VoyageChartsDrawer } from "../components/VoyageChartsDrawer";
+import { VoyageLibraryDrawer } from "../components/VoyageLibraryDrawer";
+import { ViewportControls } from "../components/controls";
+import { i18next } from "../i18n";
+import { liveController } from "../liveController";
+import { replayRecording, selectTrackDataset, switchMode } from "../recording";
+import { createTrainingController, trainingController } from "../trainingController";
+import { hydrateVoyageLibrary, persistCustomCourse, removeCustomCourse } from "../voyageLibrary";
+
+const builtin = createBuiltinTrackGenerator().generate();
+
+function renderHtml(element: ReturnType<typeof createElement>): string {
+  return renderToStaticMarkup(createElement(I18nextProvider, { i18n: i18next }, element));
+}
+
+beforeEach(async () => {
+  liveController.disconnect();
+  trainingController.reset();
+  useAppStore.setState(useAppStore.getInitialState(), true);
+  telemetryChannel.reset();
+  collisionChannel.reset();
+  multiVesselChannel.clearAll();
+  recordingBuffer.clear();
+  await i18next.changeLanguage("en");
+});
+
+afterEach(async () => {
+  liveController.disconnect();
+  trainingController.reset();
+  await i18next.changeLanguage("en");
+});
+
+describe("Training controller lifecycle, incomplete cap, complete run, and penalties", () => {
+  it("starts a mission with coach ghost boat and scores an empty/aborted run as Incomplete <= 59.9", async () => {
+    const repo = createMemoryVoyageRepository();
+    const ctrl = createTrainingController(() => repo);
+
+    const runtime = ctrl.startMission("windward-leeward", { useCoachGhost: true });
+    expect(runtime.spec.id).toBe("windward-leeward");
+
+    const state = useAppStore.getState();
+    expect(state.mode).toBe("training");
+    expect(state.activeMissionId).toBe("windward-leeward");
+    expect(state.missionStatus).toBe("running");
+    expect(state.activeCourse.presetId).toBe("windward-leeward");
+    expect(state.vesselProfileId).toBe("racer-11m");
+    expect(state.ghostDatasetId).not.toBeNull();
+    expect(state.isRecording).toBe(true);
+
+    // Immediately aborting with 0 frames MUST yield Incomplete and score <= 59.9 (never 100).
+    const card = await ctrl.finishMission();
+    expect(card).not.toBeNull();
+    expect(card?.completionStatus).toBe("incomplete");
+    expect(card?.grade).toBe("Incomplete");
+    expect(card?.totalScore).toBeLessThanOrEqual(59.9);
+    expect(useAppStore.getState().scorecardModalOpen).toBe(true);
+    expect((await repo.listScorecards()).length).toBe(1);
+  });
+
+  it("completes a mission from coach track frames, deducts buoy collisions, and inspects in Replay", async () => {
+    const repo = createMemoryVoyageRepository();
+    const ctrl = createTrainingController(() => repo);
+    const coachTrack = createCoachReferenceTrack("tack-drill");
+
+    ctrl.startMission("tack-drill", { useCoachGhost: false });
+    expect(useAppStore.getState().ghostDatasetId).toBeNull();
+
+    // Feed coach track frames through telemetryChannel + recordingBuffer and step mission runtime.
+    for (let i = 0; i < coachTrack.frames.length; i++) {
+      const f = coachTrack.frames[i]!;
+      telemetryChannel.publishFrame(f);
+      recordingBuffer.recordFrame(f);
+      if (i === 40) {
+        collisionChannel.pushFields("buoy", "wl-windward", 2.2, f.timestampSec, f.x, f.z);
+      }
+      ctrl.tickMission();
+    }
+
+    const card = await ctrl.finishMission();
+    expect(card).not.toBeNull();
+    expect(card?.completionStatus).toBe("completed");
+    expect(card?.totalPenaltyPoints).toBe(10);
+    expect(card?.penalties).toHaveLength(1);
+    expect(card?.datasetId).toBeTruthy();
+
+    // Hydrating into a fresh store restores the persisted scorecard and mission voyage.
+    useAppStore.setState(useAppStore.getInitialState(), true);
+    const hydrated = await hydrateVoyageLibrary(repo);
+    expect(hydrated.scorecardCount).toBe(1);
+    expect(hydrated.loadedCount).toBe(1);
+    expect(useAppStore.getState().scorecardHistory).toHaveLength(1);
+
+    // Inspecting the scorecard jumps straight into Replay at the chosen timestamp.
+    expect(ctrl.inspectScorecardInReplay(card!, 5)).toBe(true);
+    const replayState = useAppStore.getState();
+    expect(replayState.mode).toBe("replay");
+    expect(replayState.activeDatasetId).toBe(card!.datasetId);
+    expect(replayState.analyticsDrawerOpen).toBe(true);
+    expect(replayState.playback.timeSec).toBe(5);
+  });
+});
+
+describe("TrainingMissionPanel, ScorecardModal, and offline HTML report export", () => {
+  it("renders all 5 missions in the Mission Selection Hall and live HUD when a mission runs", () => {
+    useAppStore.getState().setTrainingPanelOpen(true);
+    const hallHtml = renderHtml(createElement(TrainingMissionPanel));
+    expect(hallHtml).toContain('data-testid="training-mission-hall"');
+    expect(hallHtml).toContain('data-testid="toggle-coach-ghost"');
+    expect(hallHtml).toContain('data-testid="btn-start-mission-tack-drill"');
+    expect(hallHtml).toContain('data-testid="btn-start-mission-gybe-trim"');
+    expect(hallHtml).toContain('data-testid="btn-start-mission-windward-leeward"');
+    expect(hallHtml).toContain('data-testid="btn-start-mission-heavy-weather"');
+    expect(hallHtml).toContain('data-testid="btn-start-mission-harbor-approach"');
+
+    trainingController.startMission("harbor-approach", { useCoachGhost: true });
+    const hudHtml = renderHtml(createElement(TrainingMissionPanel));
+    expect(hudHtml).toContain('data-testid="training-mission-hud"');
+    expect(hudHtml).toContain('data-testid="btn-finish-mission"');
+    expect(hudHtml).toContain('data-testid="btn-restart-mission"');
+    expect(hudHtml).toContain('data-testid="training-objectives"');
+  });
+
+  it("renders ScorecardModal and generates self-contained offline HTML reports with zero external URLs", async () => {
+    trainingController.startMission("tack-drill", { useCoachGhost: false });
+    const card = (await trainingController.finishMission())!;
+
+    const modalHtml = renderHtml(createElement(ScorecardModal));
+    expect(modalHtml).toContain('data-testid="scorecard-modal"');
+    expect(modalHtml).toContain('data-testid="scorecard-grade"');
+    expect(modalHtml).toContain("Incomplete");
+    expect(modalHtml).toContain('data-testid="btn-scorecard-export-html"');
+    expect(modalHtml).toContain('data-testid="btn-scorecard-export-json"');
+    expect(modalHtml).toContain('data-testid="btn-scorecard-retry"');
+
+    const enReport = buildScorecardHtmlReport(card, "en", "Upwind Tack Drill");
+    expect(enReport.toLowerCase()).toContain("<!doctype html>");
+    expect(enReport).toContain("Upwind Tack Drill");
+    expect(enReport).not.toMatch(/https?:\/\//i);
+
+    const zhReport = buildScorecardHtmlReport(card, "zh-CN", "迎风抢风换舷专练");
+    expect(zhReport).toContain("迎风抢风换舷专练");
+    expect(zhReport).not.toMatch(/https?:\/\//i);
+  });
+});
+
+describe("CourseEditorModal helpers, custom course persistence, and rendering", () => {
+  it("edits marks immutably, persists custom courses, and renders all 3 built-in venues", async () => {
+    const repo = createMemoryVoyageRepository();
+    const base = getCoursePreset("nearshore-harbor");
+    let draft = createEditableCourseDraft(base);
+    expect(draft.marks.length).toBe(base.marks.length);
+
+    draft = addMarkToCourse(draft);
+    expect(draft.marks.length).toBe(base.marks.length + 1);
+    const addedId = draft.marks[draft.marks.length - 1]!.id;
+
+    draft = updateMarkInCourse(draft, addedId, {
+      label: "Training Turn",
+      anchorX: 25,
+      anchorZ: -60,
+      roundingSide: "starboard",
+    });
+    const updated = draft.marks.find((m) => m.id === addedId)!;
+    expect(updated.label).toBe("Training Turn");
+    expect(updated.anchorX).toBe(25);
+    expect(updated.roundingSide).toBe("starboard");
+    expect(updated.rounding).toBe("starboard");
+
+    draft = removeMarkFromCourse(draft, addedId);
+    expect(draft.marks.length).toBe(base.marks.length);
+
+    const custom = finalizeCustomCourse({ ...draft, name: "Harbor Custom Alpha" });
+    expect(custom.presetId).toBe("custom");
+    await persistCustomCourse(custom, repo);
+    expect(useAppStore.getState().customCourses).toHaveLength(1);
+
+    // Hydrate into a fresh store and verify custom course survives.
+    useAppStore.setState(useAppStore.getInitialState(), true);
+    const hydrated = await hydrateVoyageLibrary(repo);
+    expect(hydrated.courseCount).toBe(1);
+    expect(useAppStore.getState().customCourses[0]?.name).toBe("Harbor Custom Alpha");
+
+    useAppStore.getState().setCourseEditorOpen(true);
+    const html = renderHtml(createElement(CourseEditorModal));
+    expect(html).toContain('data-testid="course-editor-modal"');
+    expect(html).toContain('data-testid="btn-course-preset-windward-leeward"');
+    expect(html).toContain('data-testid="btn-course-preset-triangle-regatta"');
+    expect(html).toContain('data-testid="btn-course-preset-nearshore-harbor"');
+    expect(html).toContain("Harbor Custom Alpha");
+
+    await removeCustomCourse(custom.id, repo);
+    expect(useAppStore.getState().customCourses).toHaveLength(0);
+  });
+});
+
+describe("Ghost Boat, Multi-Vessel Comparison UI, Viewport layers, and M3 Demo Packs", () => {
+  it("computes lead/lag delta and renders chart delta, comparison polar/SOG, library toggles, and 3D layer toggles", () => {
+    // Heading north (0 rad -> forward is -Z): primary at z=-30 is 20m ahead of rival at z=-10.
+    const ahead = computeLeadLagDelta(
+      { x: 0, z: -30, headingRad: 0, sogMps: 4 },
+      { x: 0, z: -10, sogMps: 4 },
+    );
+    expect(ahead.deltaMeters).toBeCloseTo(20, 6);
+    expect(ahead.deltaSec).toBeCloseTo(5, 6);
+
+    const behind = computeLeadLagDelta(
+      { x: 0, z: 10, headingRad: 0, sogMps: 4 },
+      { x: 0, z: -10, sogMps: 4 },
+    );
+    expect(behind.deltaMeters).toBeCloseTo(-20, 6);
+
+    // Set up primary + comparison track & active multiVesselChannel slot.
+    const rival = createDemoComparisonTrack();
+    useAppStore.getState().setActiveDataset(builtin);
+    useAppStore.getState().upsertPersistedDataset(rival);
+    useAppStore.getState().toggleComparisonTrack({
+      datasetId: rival.meta.id,
+      label: rival.meta.name,
+      alignment: "timestamp",
+      isGhost: true,
+    });
+    useAppStore.getState().setGhostDatasetId(rival.meta.id);
+    useAppStore.getState().setAnalyticsDrawerOpen(true);
+    useAppStore.getState().setVoyageLibraryOpen(true);
+
+    telemetryChannel.publishFrame(
+      createNeutralTelemetryFrame({ x: 0, z: -30, headingRad: 0, sogMps: 4 }),
+    );
+    multiVesselChannel.setSlotMeta(0, {
+      id: rival.meta.id,
+      datasetId: rival.meta.id,
+      label: rival.meta.name,
+      color: "#f59e0b",
+      isGhost: true,
+      active: true,
+    });
+    multiVesselChannel.updateSlotPose(
+      0,
+      createNeutralTelemetryFrame({ x: 0, z: -10, headingRad: 0, sogMps: 4 }),
+    );
+
+    const chartHtml = renderHtml(createElement(TacticalChart2D));
+    expect(chartHtml).toContain('data-testid="chart-lead-lag"');
+    expect(chartHtml).toContain("+20m");
+
+    const analyticsHtml = renderHtml(createElement(VoyageChartsDrawer));
+    expect(analyticsHtml).toContain('data-testid="polar-comparison-legend"');
+    expect(analyticsHtml).toContain('data-testid="series-comparison-sog"');
+
+    const libraryHtml = renderHtml(createElement(VoyageLibraryDrawer));
+    expect(libraryHtml).toContain(`data-testid="btn-voyage-compare-${rival.meta.id}"`);
+    expect(libraryHtml).toContain(`data-testid="btn-voyage-ghost-${rival.meta.id}"`);
+
+    const controlsHtml = renderHtml(createElement(ViewportControls));
+    expect(controlsHtml).toContain('data-testid="btn-toggle-laylines"');
+    expect(controlsHtml).toContain('data-testid="btn-toggle-course"');
+
+    // Demo Pack #1 overlays Demo Comparison Track with Built-in.
+    useAppStore.setState(useAppStore.getInitialState(), true);
+    useAppStore.getState().setActiveDataset(builtin);
+    launchDemoPack("regatta");
+    expect(useAppStore.getState().comparisonTracks).toHaveLength(1);
+    expect(useAppStore.getState().ghostDatasetId).toBe(rival.meta.id);
+    expect(useAppStore.getState().analyticsDrawerOpen).toBe(true);
+
+    // Demo Pack #3 launches Windward-Leeward Training Assessment with Coach Ghost Boat.
+    launchDemoPack("simulation");
+    expect(useAppStore.getState().mode).toBe("training");
+    expect(useAppStore.getState().activeMissionId).toBe("windward-leeward");
+    expect(useAppStore.getState().comparisonTracks).toEqual([]);
+    expect(useAppStore.getState().ghostDatasetId).toBe("coach-windward-leeward");
+    expect(getVesselProfile(useAppStore.getState().vesselProfileId).id).toBe("racer-11m");
+    expect(renderHtml(createElement(HudRoot))).toContain('data-testid="btn-open-courses"');
+    expect(renderHtml(createElement(HudRoot))).toContain('data-testid="btn-open-missions"');
+  });
+
+  it("clears comparisonTracks on startMission, cleans up training state on mode leave, and preserves Demo Pack #1 -> #3 -> #1", () => {
+    const rival = createDemoComparisonTrack();
+    useAppStore.getState().setActiveDataset(builtin);
+
+    // Demo Pack #1: primary is builtin, comparison/ghost is rival.
+    launchDemoPack("regatta");
+    expect(useAppStore.getState().activeDatasetId).toBe(builtin.meta.id);
+    expect(useAppStore.getState().comparisonTracks.map((t) => t.datasetId)).toEqual([
+      rival.meta.id,
+    ]);
+
+    // Demo Pack #3: switches to training, clears rival comparisonTracks, loads coach ghost.
+    launchDemoPack("simulation");
+    expect(useAppStore.getState().mode).toBe("training");
+    expect(useAppStore.getState().comparisonTracks).toEqual([]);
+    expect(useAppStore.getState().ghostDatasetId).toBe("coach-windward-leeward");
+    expect(trainingController.getRuntime()).not.toBeNull();
+
+    // Leaving training via switchMode("replay") resets training runtime, activeMissionId, missionStatus, and coach ghost.
+    switchMode("replay");
+    expect(useAppStore.getState().mode).toBe("replay");
+    expect(useAppStore.getState().activeMissionId).toBeNull();
+    expect(useAppStore.getState().missionStatus).toBe("idle");
+    expect(useAppStore.getState().ghostDatasetId).toBeNull();
+    expect(trainingController.getRuntime()).toBeNull();
+    expect(multiVesselChannel.getActiveCount()).toBe(0);
+
+    // Also verify selectTrackDataset and replayRecording clean up an active training mission.
+    launchDemoPack("simulation");
+    expect(selectTrackDataset(builtin.meta.id)).toBe(true);
+    expect(useAppStore.getState().activeMissionId).toBeNull();
+    expect(useAppStore.getState().ghostDatasetId).toBeNull();
+
+    launchDemoPack("simulation");
+    expect(replayRecording(builtin)).toBe(true);
+    expect(useAppStore.getState().activeMissionId).toBeNull();
+    expect(useAppStore.getState().ghostDatasetId).toBeNull();
+
+    // Repeat Demo Pack #1 after #3: primary stays builtin (not clobbered by rival/coach) and rival remains distinct.
+    launchDemoPack("regatta");
+    expect(useAppStore.getState().activeDatasetId).toBe(builtin.meta.id);
+    expect(useAppStore.getState().ghostDatasetId).toBe(rival.meta.id);
+    expect(useAppStore.getState().activeDatasetId).not.toBe(useAppStore.getState().ghostDatasetId);
+  });
+
+  it("displays distinct names for rival & coach tracks and filters chart overlays in Live and active Replay", () => {
+    const rival = createDemoComparisonTrack();
+    const coach = createCoachReferenceTrack("windward-leeward");
+    useAppStore.getState().setActiveDataset(builtin);
+    useAppStore.getState().upsertPersistedDataset(rival);
+    useAppStore.getState().upsertPersistedDataset(coach);
+    useAppStore.getState().setVoyageLibraryOpen(true);
+
+    const libraryHtml = renderHtml(createElement(VoyageLibraryDrawer));
+    expect(libraryHtml).toContain("Tack, beam reach and mark rounding");
+    expect(libraryHtml).toContain(rival.meta.name);
+    expect(libraryHtml).toContain(coach.meta.name);
+
+    const badgeHtml = renderHtml(createElement(DatasetSourceBadge));
+    expect(badgeHtml).toContain(rival.meta.name);
+    expect(badgeHtml).toContain(coach.meta.name);
+
+    // Chart overlays return [] in Live mode and exclude activeDatasetId in Replay mode.
+    const tracks = [
+      {
+        datasetId: builtin.meta.id,
+        label: builtin.meta.name,
+        color: "#38bdf8",
+        alignment: "timestamp" as const,
+        isGhost: false,
+      },
+      {
+        datasetId: rival.meta.id,
+        label: rival.meta.name,
+        color: "#f59e0b",
+        alignment: "timestamp" as const,
+        isGhost: true,
+      },
+    ];
+    const registry = [builtin, rival, coach];
+    expect(
+      selectChartOverlayDatasets("live", builtin.meta.id, registry, tracks, coach.meta.id),
+    ).toEqual([]);
+    const replayOverlays = selectChartOverlayDatasets(
+      "replay",
+      builtin.meta.id,
+      registry,
+      tracks,
+      builtin.meta.id,
+    );
+    expect(replayOverlays.map((o) => o.id)).toEqual([rival.meta.id]);
+  });
+});

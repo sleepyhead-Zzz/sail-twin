@@ -234,6 +234,9 @@ export function VoyageChartsDrawer() {
   const open = useAppStore((state) => state.analyticsDrawerOpen);
   const setOpen = useAppStore((state) => state.setAnalyticsDrawerOpen);
   const activeDataset = useAppStore((state) => state.activeDataset);
+  const datasetRegistry = useAppStore((state) => state.datasetRegistry);
+  const comparisonTracks = useAppStore((state) => state.comparisonTracks);
+  const ghostDatasetId = useAppStore((state) => state.ghostDatasetId);
   const vesselProfileId = useAppStore((state) => state.vesselProfileId);
   const seekPlayback = useAppStore((state) => state.seekPlayback);
 
@@ -243,6 +246,18 @@ export function VoyageChartsDrawer() {
     () => (activeDataset ? computeVoyageAnalytics(activeDataset, vessel) : null),
     [activeDataset, vessel],
   );
+  const primaryComparison = useMemo(() => {
+    const firstTrack = comparisonTracks[0];
+    const targetId = firstTrack?.datasetId ?? ghostDatasetId;
+    if (!targetId || targetId === activeDataset?.meta.id) return null;
+    const ds = datasetRegistry.find((d) => d.meta.id === targetId);
+    if (!ds || ds.frames.length === 0) return null;
+    return {
+      label: firstTrack?.label ?? ds.meta.name,
+      color: firstTrack?.color ?? "#f59e0b",
+      analytics: computeVoyageAnalytics(ds, vessel),
+    };
+  }, [comparisonTracks, ghostDatasetId, activeDataset, datasetRegistry, vessel]);
 
   const [tab, setTab] = useState<"charts" | "maneuvers">("charts");
   const [selectedChannels, setSelectedChannels] = useState<readonly AnalyticsChannelId[]>([
@@ -379,7 +394,19 @@ export function VoyageChartsDrawer() {
       ) : (
         <div className="flex min-h-0 flex-1 gap-3 overflow-hidden px-3 py-2">
           <div className="w-48 shrink-0 overflow-y-auto border-r border-white/10 pr-3">
-            <PolarDiagram vessel={vessel} frame={frame} points={analytics.points} compact />
+            <PolarDiagram
+              vessel={vessel}
+              frame={frame}
+              points={analytics.points}
+              {...(primaryComparison
+                ? {
+                    comparisonPoints: primaryComparison.analytics.points,
+                    comparisonColor: primaryComparison.color,
+                    comparisonLabel: primaryComparison.label,
+                  }
+                : {})}
+              compact
+            />
           </div>
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5">
@@ -457,6 +484,15 @@ export function VoyageChartsDrawer() {
                       windowStartSec,
                       windowEndSec,
                     );
+                    const comparisonPathD =
+                      ch.id === "sog" && primaryComparison
+                        ? buildSeriesPaths(
+                            primaryComparison.analytics.points,
+                            ch.extract,
+                            windowStartSec,
+                            windowEndSec,
+                          ).pathD
+                        : "";
                     const inspected = hoverPoint ?? findPointAtTime(analytics.points, anchorSec);
                     const inspectedVal = inspected ? ch.extract(inspected) : null;
                     const playX = cursorX(anchorSec);
@@ -506,6 +542,17 @@ export function VoyageChartsDrawer() {
                               stroke="rgba(255,255,255,0.18)"
                               strokeDasharray="3 3"
                               strokeWidth="1"
+                            />
+                          )}
+                          {comparisonPathD && primaryComparison && (
+                            <path
+                              data-testid="series-comparison-sog"
+                              d={comparisonPathD}
+                              fill="none"
+                              stroke={primaryComparison.color}
+                              strokeDasharray="4 3"
+                              strokeWidth="1.25"
+                              opacity="0.85"
                             />
                           )}
                           {pathD && (

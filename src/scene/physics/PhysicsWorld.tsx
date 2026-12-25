@@ -32,15 +32,22 @@ import {
   createWindModel,
   evaluateWindAt,
   getVesselProfile,
+  isOutOfCourseBounds,
   normalizeAngle2Pi,
 } from "@/domain";
 import {
   collisionChannel,
+  multiVesselChannel,
   recordingBuffer,
   telemetryChannel,
   useAppStore,
   type AppState,
 } from "@/store";
+import {
+  clearMultiVesselStepper,
+  createMultiVesselStepperState,
+  stepMultiVesselTracks,
+} from "../drivers/multiVesselStepper";
 import { TetheredBuoyBody, type PhysicsUserData, type SimClock } from "./TetheredBuoyBody";
 import { createPoseReader, estimateAngularVelocityFromHistory, handoffPose } from "./poseHandoff";
 
@@ -48,6 +55,7 @@ const STEP_SEC = 1 / 60;
 const TRIM_BLEND = 1 - Math.exp(-STEP_SEC / 0.4);
 const RUDDER_SERVO_BLEND = 1 - Math.exp(-STEP_SEC / 0.15);
 const OBSTACLE_COLLISION_COOLDOWN_SEC = 0.35;
+const BOUNDARY_COLLISION_COOLDOWN_SEC = 6.0;
 const ZERO: Vec3 = { x: 0, y: 0, z: 0 };
 const IDENTITY_QUAT = { x: 0, y: 0, z: 0, w: 1 };
 
@@ -84,6 +92,10 @@ function createSimulation(simClock: SimClock) {
   const apparent = { apparentWindSpeedMps: 0, apparentWindAngleRad: 0 };
   const autoTrimTarget = { mainSailAngleRad: 0, jibSailAngleRad: 0 };
   const waveSample = { elevationM: 0, slopeX: 0, slopeZ: 0 };
+  const boatPosXZ = { x: 0, z: 0 };
+  const fleetStepper = createMultiVesselStepperState();
+  let runStartTimeSec = 0;
+  let lastBoundaryEventSec = Number.NEGATIVE_INFINITY;
   const hydroOptions: {
     vessel: VesselProfile;
     current: CurrentParams;
@@ -127,6 +139,8 @@ function createSimulation(simClock: SimClock) {
 
     frame.timestampSec = live.timestampSec;
     simClock.timeSec = live.timestampSec;
+    runStartTimeSec = frame.timestampSec;
+    lastBoundaryEventSec = Number.NEGATIVE_INFINITY;
     sheets.mainSailAngleRad = atOrigin
       ? live.mainSailAngleRad
       : (state.handoffPose?.mainSailAngleRad ?? live.mainSailAngleRad);
@@ -144,6 +158,17 @@ function createSimulation(simClock: SimClock) {
       if (Math.abs(handoffRudder - state.controls.rudderAngleRad) > 1e-6) {
         useAppStore.getState().setControls({ rudderAngleRad: handoffRudder });
       }
+      stepMultiVesselTracks(
+        fleetStepper,
+        multiVesselChannel,
+        state.datasetRegistry,
+        state.comparisonTracks,
+        state.ghostDatasetId,
+        null,
+        0,
+        0,
+        "start",
+      );
     }
   }
 
@@ -234,9 +259,43 @@ function createSimulation(simClock: SimClock) {
     if (state.isRecording && recordingBuffer.isRecording()) {
       recordingBuffer.recordFrame(frame);
     }
+
+    boatPosXZ.x = frame.x;
+    boatPosXZ.z = frame.z;
+    if (
+      isOutOfCourseBounds(boatPosXZ, state.activeCourse) &&
+      frame.timestampSec - lastBoundaryEventSec >= BOUNDARY_COLLISION_COOLDOWN_SEC
+    ) {
+      lastBoundaryEventSec = frame.timestampSec;
+      collisionChannel.pushFields(
+        "boundary",
+        state.activeCourse.id,
+        frame.sogMps,
+        frame.timestampSec,
+        frame.x,
+        frame.z,
+      );
+    }
+
+    const elapsedRunSec = Math.max(0, frame.timestampSec - runStartTimeSec);
+    stepMultiVesselTracks(
+      fleetStepper,
+      multiVesselChannel,
+      state.datasetRegistry,
+      state.comparisonTracks,
+      state.ghostDatasetId,
+      null,
+      elapsedRunSec,
+      0,
+      "start",
+    );
   }
 
-  return { synchronize, beforeStep, publish };
+  function clearFleet(): void {
+    clearMultiVesselStepper(fleetStepper, multiVesselChannel);
+  }
+
+  return { synchronize, beforeStep, publish, clearFleet };
 }
 
 function applyVesselMassProperties(body: RapierRigidBody, vessel: VesselProfile): void {
@@ -336,13 +395,17 @@ function SimulationBody({ simClock }: { readonly simClock: SimClock }) {
     if (isPhysicsMode(initial.mode)) {
       simulation.synchronize(body, initial);
     }
-    return useAppStore.subscribe((state, previous) => {
+    const unsubscribe = useAppStore.subscribe((state, previous) => {
       if (!isPhysicsMode(state.mode)) return;
       if (!isPhysicsMode(previous.mode) || state.simResetVersion !== previous.simResetVersion) {
         lastObstacleHitRef.current.clear();
         simulation.synchronize(body, state);
       }
     });
+    return () => {
+      unsubscribe();
+      simulation.clearFleet();
+    };
   }, [simulation]);
 
   useBeforePhysicsStep(() => {
@@ -376,9 +439,10 @@ function SimulationBody({ simClock }: { readonly simClock: SimClock }) {
 
       const bv = body.linvel();
       const ov = payload.other.rigidBody?.linvel();
-      const impactSpeed = ov
+      const postImpactSpeed = ov
         ? Math.hypot(bv.x - ov.x, bv.y - ov.y, bv.z - ov.z)
         : Math.hypot(bv.x, bv.y, bv.z);
+      const impactSpeed = Math.max(postImpactSpeed, telemetryChannel.getLiveFrame().sogMps);
       const pos = body.translation();
       collisionChannel.pushFields(role, targetId, impactSpeed, now, pos.x, pos.z);
     },

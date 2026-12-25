@@ -8,3 +8,5 @@ export * from "./workerClient";
 export * from "./storage/indexedDbRepository";
 export * from "./live/simulatedVesselFeed";
 export * from "./live/liveStreamClient";
+export * from "./reportExporter";
+export * from "./coachTracks";

@@ -1,15 +1,19 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { createDemoComparisonTrack } from "@/adapters";
 import { useAppStore } from "@/store";
+import { CourseEditorModal } from "./components/CourseEditorModal";
 import { ImportModal } from "./components/ImportModal";
 import { LiveBar } from "./components/LiveBar";
 import { LiveConnectModal, liveStatusDotClass } from "./components/LiveConnectModal";
 import { DatasetSourceBadge, ModeSwitchBar } from "./components/ModeSwitchBar";
 import { RecordBar } from "./components/RecordBar";
-import { SimControlPanel, applySeaStatePreset } from "./components/SimControlPanel";
+import { ScorecardModal } from "./components/ScorecardModal";
+import { SimControlPanel } from "./components/SimControlPanel";
 import { TacticalChart2D } from "./components/TacticalChart2D";
 import { TelemetryHud } from "./components/TelemetryHud";
 import { TimelineBar } from "./components/TimelineBar";
+import { TrainingMissionPanel } from "./components/TrainingMissionPanel";
 import { VoyageChartsDrawer } from "./components/VoyageChartsDrawer";
 import { VoyageLibraryDrawer } from "./components/VoyageLibraryDrawer";
 import { FOCUS_RING } from "./components/controls";
@@ -18,6 +22,7 @@ import { useVoyageLibrary } from "./hooks/useVoyageLibrary";
 import { setAppLocale } from "./i18n";
 import { liveController } from "./liveController";
 import { selectTrackDataset, switchMode } from "./recording";
+import { trainingController } from "./trainingController";
 
 const HEADER_BUTTON_BASE = `pointer-events-auto h-7 cursor-pointer rounded-lg border bg-slate-950/72 text-xs font-medium whitespace-nowrap backdrop-blur-md transition-colors hover:text-white ${FOCUS_RING}`;
 const HEADER_BUTTON = `${HEADER_BUTTON_BASE} border-white/10 px-2.5 text-slate-200`;
@@ -29,27 +34,41 @@ export type DemoPackId = "regatta" | "live" | "simulation";
 export function launchDemoPack(pack: DemoPackId): void {
   const store = useAppStore.getState();
   if (pack === "regatta") {
+    const rival = createDemoComparisonTrack();
+    store.upsertPersistedDataset(rival);
     const builtinId = store.builtinDataset?.meta.id;
     if (builtinId) selectTrackDataset(builtinId);
     else switchMode("replay");
-    useAppStore.getState().setTacticalChartOpen(true);
-    useAppStore.getState().setAnalyticsDrawerOpen(true);
-    useAppStore.getState().setVoyageLibraryOpen(false);
+    const next = useAppStore.getState();
+    next.setComparisonTracks([
+      {
+        datasetId: rival.meta.id,
+        label: rival.meta.name,
+        color: "#f59e0b",
+        alignment: "timestamp",
+        isGhost: true,
+      },
+    ]);
+    next.setGhostDatasetId(rival.meta.id);
+    next.setTacticalChartOpen(true);
+    next.setAnalyticsDrawerOpen(true);
+    next.setVoyageLibraryOpen(false);
+    next.setTrainingPanelOpen(false);
     return;
   }
   if (pack === "live") {
-    useAppStore.getState().setAnalyticsDrawerOpen(false);
-    useAppStore.getState().setVoyageLibraryOpen(false);
-    useAppStore.getState().setTacticalChartOpen(true);
+    store.setAnalyticsDrawerOpen(false);
+    store.setVoyageLibraryOpen(false);
+    store.setTrainingPanelOpen(false);
+    store.setTacticalChartOpen(true);
     liveController.startSimulated(5);
     return;
   }
-  store.setVesselProfileId("racer-11m");
-  useAppStore.getState().setAnalyticsDrawerOpen(false);
-  useAppStore.getState().setVoyageLibraryOpen(false);
-  useAppStore.getState().setTacticalChartOpen(true);
-  switchMode("simulation");
-  applySeaStatePreset("moderate");
+  // Demo Pack #3: Windward-Leeward Training Assessment with Coach Ghost Boat enabled.
+  store.setAnalyticsDrawerOpen(false);
+  store.setVoyageLibraryOpen(false);
+  store.setTacticalChartOpen(true);
+  trainingController.startMission("windward-leeward", { useCoachGhost: true });
 }
 
 function DemoPacksMenu() {
@@ -210,20 +229,6 @@ function PhysicsEngineStatusPill() {
   );
 }
 
-function TrainingPreviewPill() {
-  const { t } = useTranslation();
-  return (
-    <div
-      role="status"
-      data-testid="training-preview-pill"
-      className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-amber-300/30 bg-slate-950/78 px-3.5 py-1 text-[11px] font-medium text-amber-100 shadow-lg backdrop-blur-md"
-    >
-      <span className="size-1.5 rounded-full bg-amber-300" />
-      <span>{t("training.previewBanner")}</span>
-    </div>
-  );
-}
-
 export function HudRoot() {
   useBootstrapBuiltinTrack();
   const libraryStatus = useVoyageLibrary();
@@ -243,6 +248,11 @@ export function HudRoot() {
   const setAnalyticsDrawerOpen = useAppStore((state) => state.setAnalyticsDrawerOpen);
   const tacticalChartOpen = useAppStore((state) => state.tacticalChartOpen);
   const setTacticalChartOpen = useAppStore((state) => state.setTacticalChartOpen);
+  const courseEditorOpen = useAppStore((state) => state.courseEditorOpen);
+  const setCourseEditorOpen = useAppStore((state) => state.setCourseEditorOpen);
+  const scorecardModalOpen = useAppStore((state) => state.scorecardModalOpen);
+  const trainingPanelOpen = useAppStore((state) => state.trainingPanelOpen);
+  const setTrainingPanelOpen = useAppStore((state) => state.setTrainingPanelOpen);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col gap-3 p-4">
@@ -258,6 +268,24 @@ export function HudRoot() {
 
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           <DatasetSourceBadge />
+          <button
+            type="button"
+            data-testid="btn-open-missions"
+            aria-pressed={trainingPanelOpen}
+            onClick={() => setTrainingPanelOpen(!trainingPanelOpen)}
+            className={trainingPanelOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+          >
+            {t("header.missions")}
+          </button>
+          <button
+            type="button"
+            data-testid="btn-open-courses"
+            aria-pressed={courseEditorOpen}
+            onClick={() => setCourseEditorOpen(!courseEditorOpen)}
+            className={courseEditorOpen ? HEADER_BUTTON_ACTIVE : HEADER_BUTTON}
+          >
+            {t("header.courses")}
+          </button>
           <button
             type="button"
             data-testid="btn-toggle-voyages"
@@ -311,12 +339,10 @@ export function HudRoot() {
       </header>
 
       <div className="relative min-h-0 flex-1">
-        {simulating && (
-          <div className="pointer-events-none absolute top-0 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5">
-            <PhysicsEngineStatusPill />
-            {mode === "training" && <TrainingPreviewPill />}
-          </div>
-        )}
+        <div className="pointer-events-none absolute top-0 left-1/2 z-10 flex max-h-full -translate-x-1/2 flex-col items-center gap-2">
+          {simulating && <PhysicsEngineStatusPill />}
+          <TrainingMissionPanel />
+        </div>
 
         <div className="absolute top-0 left-0 flex max-h-full gap-3">
           <TelemetryHud />
@@ -357,6 +383,8 @@ export function HudRoot() {
 
       {importing && <ImportModal onClose={() => setImporting(false)} />}
       {liveModalOpen && <LiveConnectModal onClose={() => setLiveModalOpen(false)} />}
+      {scorecardModalOpen && <ScorecardModal />}
+      {courseEditorOpen && <CourseEditorModal />}
     </div>
   );
 }

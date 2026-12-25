@@ -108,10 +108,22 @@ export interface ControlInputs {
   readonly autoTrim: boolean;
 }
 
+export type ComparisonAlignment = "timestamp" | "start";
+
+export interface ComparisonTrackConfig {
+  readonly datasetId: string;
+  readonly label: string;
+  readonly color: string;
+  readonly alignment: ComparisonAlignment;
+  readonly isGhost: boolean;
+}
+
 export interface LayerVisibility {
   readonly track: boolean;
   readonly windVectors: boolean;
   readonly hud: boolean;
+  readonly laylines: boolean;
+  readonly courseOverlay: boolean;
 }
 
 export interface PlaybackState {
@@ -196,6 +208,8 @@ export const DEFAULT_LAYER_VISIBILITY: LayerVisibility = {
   track: true,
   windVectors: false,
   hud: true,
+  laylines: false,
+  courseOverlay: true,
 };
 export const DEFAULT_PLAYBACK_STATE: PlaybackState = {
   timeSec: 0,

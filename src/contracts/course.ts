@@ -1,4 +1,4 @@
-import type { Vec3 } from "./coordinates";
+import type { Vec2, Vec3 } from "./coordinates";
 
 export type CollisionKind = "buoy" | "dock" | "breakwater" | "boundary";
 
@@ -18,6 +18,12 @@ export type MutableCollisionEvent = {
   readonly [writableCollisionEvent]: true;
 };
 
+export type CoursePresetId =
+  | "windward-leeward"
+  | "triangle-regatta"
+  | "nearshore-harbor"
+  | "custom";
+
 export type CourseMarkRole =
   | "windward"
   | "leeward"
@@ -28,6 +34,11 @@ export type CourseMarkRole =
   | "custom";
 
 export type RoundingDirection = "port" | "starboard" | "gate";
+
+export interface CourseGateSpec {
+  readonly port: Vec2;
+  readonly starboard: Vec2;
+}
 
 export interface CourseMarkSpec {
   readonly id: string;
@@ -49,24 +60,72 @@ export interface CourseMarkSpec {
   readonly tetherDampingNspm: number;
   /** Maximum horizontal mooring excursion radius in metres. */
   readonly tetherLengthM: number;
-  /** Optional race/training rounding side. */
+  /** Required race/training rounding side. */
+  readonly roundingSide: RoundingDirection;
+  /** Optional alias kept synced with `roundingSide`. */
   readonly rounding?: RoundingDirection;
   /** Optional display accent color hex string. */
   readonly color?: string;
 }
 
-export type HarborObstacleKind = "dock" | "breakwater" | "pier" | "jetty";
+export type HarborObstacleKind = "breakwater" | "dock" | "channel-post" | "pier" | "jetty";
 
 export interface HarborObstacleSpec {
   readonly id: string;
   readonly label: string;
   readonly kind: HarborObstacleKind;
-  /** World-frame center position in metres. */
-  readonly center: Vec3;
-  /** Half-extents (halfWidth X, halfHeight Y, halfLength Z) in metres. */
-  readonly halfExtents: Vec3;
+  /** World-frame horizontal center X (east, m). */
+  readonly x: number;
+  /** World-frame horizontal center Z (south, m). */
+  readonly z: number;
+  /** Half-width along local X in metres. */
+  readonly halfWidthM: number;
+  /** Half-length along local Z in metres. */
+  readonly halfLengthM: number;
+  /** Full vertical height in metres. */
+  readonly heightM: number;
   /** Y-axis clockwise yaw rotation in radians. */
   readonly yawRad: number;
+  /** World-frame 3D collider center synchronized with (x, z). */
+  readonly center: Vec3;
+  /** 3D cuboid half-extents synchronized with (halfWidthM, heightM / 2, halfLengthM). */
+  readonly halfExtents: Vec3;
+  /** Optional navigation light color for channel posts. */
+  readonly beaconColor?: "red" | "green" | "white";
+}
+
+export interface HarborObstacleInput {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: HarborObstacleKind;
+  readonly x: number;
+  readonly z: number;
+  readonly halfWidthM: number;
+  readonly halfLengthM: number;
+  readonly heightM: number;
+  readonly yawRad?: number;
+  /** Vertical midpoint relative to waterline (defaults to 0, spanning [-heightM/2, +heightM/2]). */
+  readonly centerY?: number;
+  readonly beaconColor?: "red" | "green" | "white";
+}
+
+export function createHarborObstacle(input: HarborObstacleInput): HarborObstacleSpec {
+  const yawRad = input.yawRad ?? 0;
+  const centerY = input.centerY ?? 0;
+  return {
+    id: input.id,
+    label: input.label,
+    kind: input.kind,
+    x: input.x,
+    z: input.z,
+    halfWidthM: input.halfWidthM,
+    halfLengthM: input.halfLengthM,
+    heightM: input.heightM,
+    yawRad,
+    center: { x: input.x, y: centerY, z: input.z },
+    halfExtents: { x: input.halfWidthM, y: input.heightM / 2, z: input.halfLengthM },
+    ...(input.beaconColor !== undefined ? { beaconColor: input.beaconColor } : {}),
+  };
 }
 
 export interface CourseStartLineSpec {
@@ -89,10 +148,15 @@ export interface CourseSpawnPose {
 export interface CourseSpec {
   readonly id: string;
   readonly name: string;
+  readonly presetId: CoursePresetId;
   readonly description?: string;
   readonly marks: readonly CourseMarkSpec[];
   readonly obstacles: readonly HarborObstacleSpec[];
+  readonly startGate?: CourseGateSpec;
+  readonly finishGate?: CourseGateSpec;
   readonly startLine?: CourseStartLineSpec;
+  /** Circular course boundary radius in metres (centered at boundary or origin). */
+  readonly boundsRadiusM?: number;
   readonly boundary?: CourseBoundarySpec;
   readonly spawnPose?: CourseSpawnPose;
 }
@@ -111,6 +175,7 @@ export const DEFAULT_COURSE_MARKS: readonly CourseMarkSpec[] = [
     tetherStiffnessNpm: 450,
     tetherDampingNspm: 180,
     tetherLengthM: 4.5,
+    roundingSide: "starboard",
     rounding: "starboard",
     color: "#f97316",
   },
@@ -126,6 +191,7 @@ export const DEFAULT_COURSE_MARKS: readonly CourseMarkSpec[] = [
     tetherStiffnessNpm: 450,
     tetherDampingNspm: 180,
     tetherLengthM: 4.5,
+    roundingSide: "starboard",
     rounding: "starboard",
     color: "#f97316",
   },
@@ -134,8 +200,11 @@ export const DEFAULT_COURSE_MARKS: readonly CourseMarkSpec[] = [
 export const DEFAULT_COURSE_SPEC: CourseSpec = {
   id: "open-water-default",
   name: "Open Water Course",
+  presetId: "custom",
   marks: DEFAULT_COURSE_MARKS,
   obstacles: [],
+  boundsRadiusM: 600,
+  boundary: { centerX: 0, centerZ: 0, radiusM: 600 },
 };
 
 export function createEmptyCollisionEvent(): MutableCollisionEvent {

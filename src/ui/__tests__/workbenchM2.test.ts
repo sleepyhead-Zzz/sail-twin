@@ -415,19 +415,22 @@ describe("Live controller, LiveBar, LiveConnectModal, ImportModal, and Workbench
     expect(hudHtml).toContain('data-testid="btn-toggle-analytics"');
     expect(hudHtml).toContain('data-testid="btn-toggle-chart"');
 
-    // Training mode renders sandbox preview pill.
+    // Training mode renders the mission selection hall when no mission is active yet.
     useAppStore.getState().enterSimulation({ mode: "training" });
-    expect(renderHtml(createElement(HudRoot))).toContain('data-testid="training-preview-pill"');
+    expect(renderHtml(createElement(HudRoot))).toContain('data-testid="training-mission-hall"');
 
     // Demo pack quick-launchers.
     launchDemoPack("regatta");
     expect(useAppStore.getState().mode).toBe("replay");
     expect(useAppStore.getState().analyticsDrawerOpen).toBe(true);
     expect(useAppStore.getState().tacticalChartOpen).toBe(true);
+    expect(useAppStore.getState().comparisonTracks.length).toBe(1);
 
     launchDemoPack("simulation");
-    expect(useAppStore.getState().mode).toBe("simulation");
+    expect(useAppStore.getState().mode).toBe("training");
+    expect(useAppStore.getState().activeMissionId).toBe("windward-leeward");
     expect(useAppStore.getState().vesselProfileId).toBe("racer-11m");
+    expect(useAppStore.getState().ghostDatasetId).not.toBeNull();
 
     launchDemoPack("live");
     expect(useAppStore.getState().mode).toBe("live");

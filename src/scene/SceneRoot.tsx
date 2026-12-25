@@ -7,11 +7,13 @@ import { useTranslation } from "react-i18next";
 import { NoToneMapping } from "three";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { OceanAudio } from "./audio/OceanAudio";
+import { GhostSailboat } from "./boat/GhostSailboat";
 import { SailboatRig } from "./boat/SailboatRig";
 import { BoatCameraRig } from "./camera/BoatCameraRig";
 import { LiveDriver } from "./drivers/LiveDriver";
 import { ReplayDriver } from "./drivers/ReplayDriver";
 import { CourseMarks } from "./effects/CourseMarks";
+import { CourseOverlay3D } from "./effects/CourseOverlay3D";
 import { TrackLine } from "./effects/TrackLine";
 import { WakeAndSpray } from "./effects/WakeAndSpray";
 import { WindVectors } from "./effects/WindVectors";
@@ -21,6 +23,7 @@ import { useKeyboardHelm } from "./physics/useKeyboardHelm";
 import { SkyDome } from "./sky/SkyDome";
 import { SunLight } from "./sky/SunLight";
 import { ENVIRONMENT_INTENSITY, FOG_DENSITY, HDRI_YAW_RAD, HORIZON_COLOR } from "./sky/atmosphere";
+import { NearshoreHarbor } from "./world/NearshoreHarbor";
 
 /** Subscribes a WebGL canvas to context loss/restore events, calling preventDefault on loss. */
 export function bindWebGLContextHandlers(
@@ -160,9 +163,12 @@ export function SceneRoot() {
           <LiveDriver />
           <PhysicsRig />
           <OceanSurface />
+          <NearshoreHarbor />
           <SailboatRig />
+          <GhostSailboat />
           <WakeAndSpray />
           <CourseMarks />
+          <CourseOverlay3D />
           <TrackLine />
           <WindVectors />
           <BoatCameraRig />

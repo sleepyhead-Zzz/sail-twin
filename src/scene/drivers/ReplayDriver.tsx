@@ -2,11 +2,17 @@ import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
   createNeutralTelemetryFrame,
+  type ComparisonTrackConfig,
   type PlaybackState,
   type TelemetryDataset,
 } from "@/contracts";
 import { trySampleDatasetAtTime } from "@/domain";
-import { telemetryChannel, useAppStore } from "@/store";
+import { multiVesselChannel, telemetryChannel, useAppStore } from "@/store";
+import {
+  clearMultiVesselStepper,
+  createMultiVesselStepperState,
+  stepMultiVesselTracks,
+} from "./multiVesselStepper";
 
 /** Ahead of OrbitControls (-1) and every pose consumer (0). Negative keeps auto-rendering on. */
 const DRIVER_PRIORITY = -2;
@@ -109,21 +115,68 @@ export function stepReplayClock(
 export function ReplayDriver() {
   const scratchFrameRef = useRef(createNeutralTelemetryFrame());
   const clockRef = useRef(createReplayClockState());
+  const fleetStepperRef = useRef(createMultiVesselStepperState());
+  const fleetCacheRef = useRef<{
+    tracks: readonly ComparisonTrackConfig[] | null;
+    ghostId: string | null;
+    registry: readonly TelemetryDataset[] | null;
+    timeSec: number;
+  }>({
+    tracks: null,
+    ghostId: null,
+    registry: null,
+    timeSec: Number.NaN,
+  });
 
   useFrame((_, delta) => {
     const clock = clockRef.current;
-    const { mode, activeDataset, playback } = useAppStore.getState();
+    const fleetStepper = fleetStepperRef.current;
+    const fleetCache = fleetCacheRef.current;
+    const { mode, activeDataset, playback, datasetRegistry, comparisonTracks, ghostDatasetId } =
+      useAppStore.getState();
     if (mode !== "replay" || activeDataset === null) {
-      clock.lastDataset = null;
+      if (clock.lastDataset !== null) {
+        clock.lastDataset = null;
+        fleetCache.timeSec = Number.NaN;
+        if (mode !== "simulation" && mode !== "training") {
+          clearMultiVesselStepper(fleetStepper, multiVesselChannel);
+        }
+      }
       return;
     }
 
     stepReplayClock(clock, activeDataset, playback, delta);
     if (clock.shouldResetTrail) telemetryChannel.reset();
-    if (!clock.shouldPublish) return;
+    if (clock.shouldPublish) {
+      if (trySampleDatasetAtTime(activeDataset, clock.localTimeSec, scratchFrameRef.current)) {
+        telemetryChannel.publishFrame(scratchFrameRef.current);
+      }
+    }
 
-    if (trySampleDatasetAtTime(activeDataset, clock.localTimeSec, scratchFrameRef.current)) {
-      telemetryChannel.publishFrame(scratchFrameRef.current);
+    const fleetDirty =
+      clock.shouldPublish ||
+      fleetCache.tracks !== comparisonTracks ||
+      fleetCache.ghostId !== ghostDatasetId ||
+      fleetCache.registry !== datasetRegistry ||
+      fleetCache.timeSec !== clock.localTimeSec;
+
+    if (fleetDirty) {
+      fleetCache.tracks = comparisonTracks;
+      fleetCache.ghostId = ghostDatasetId;
+      fleetCache.registry = datasetRegistry;
+      fleetCache.timeSec = clock.localTimeSec;
+      const primaryStartSec = activeDataset.frames[0]?.timestampSec ?? 0;
+      stepMultiVesselTracks(
+        fleetStepper,
+        multiVesselChannel,
+        datasetRegistry,
+        comparisonTracks,
+        ghostDatasetId,
+        activeDataset.meta.id,
+        clock.localTimeSec,
+        primaryStartSec,
+        "timestamp",
+      );
     }
   }, DRIVER_PRIORITY);
 

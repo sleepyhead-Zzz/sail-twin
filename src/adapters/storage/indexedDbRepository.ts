@@ -1,6 +1,9 @@
 import {
   TELEMETRY_FIELD_KEYS,
   isFiniteTelemetryFrame,
+  type CourseSpec,
+  type MissionScorecard,
+  type StoredScorecardRecord,
   type StoredVoyageRecord,
   type TelemetryDataset,
   type VoyageRepository,
@@ -8,9 +11,11 @@ import {
 } from "@/contracts";
 
 const DEFAULT_DB_NAME = "vela-sim-voyages";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_SUMMARIES = "summaries";
 const STORE_DATASETS = "datasets";
+const STORE_SCORECARDS = "scorecards";
+const STORE_COURSES = "courses";
 
 export interface IndexedDbVoyageRepositoryOptions {
   readonly dbName?: string;
@@ -22,7 +27,17 @@ export interface IndexedDbVoyageRepositoryOptions {
   readonly onFallback?: (error: Error) => void;
 }
 
-export interface ResilientVoyageRepository extends VoyageRepository {
+/** Async persistence port for training scorecards and user-defined custom courses. */
+export interface TrainingPersistencePort {
+  saveScorecard(scorecard: MissionScorecard): Promise<StoredScorecardRecord>;
+  listScorecards(): Promise<readonly StoredScorecardRecord[]>;
+  deleteScorecard(id: string): Promise<boolean>;
+  saveCourse(course: CourseSpec): Promise<CourseSpec>;
+  listCourses(): Promise<readonly CourseSpec[]>;
+  deleteCourse(id: string): Promise<boolean>;
+}
+
+export interface ResilientVoyageRepository extends VoyageRepository, TrainingPersistencePort {
   /** True when backed by IndexedDB; false if degraded to in-memory storage. */
   isPersistent(): boolean;
   /** Most recent storage error that triggered fallback, or null if healthy. */
@@ -46,6 +61,65 @@ function cloneDataset(dataset: TelemetryDataset): TelemetryDataset {
     fieldProvenance: { ...dataset.fieldProvenance },
     frames: dataset.frames.map((frame) => ({ ...frame })),
     ...(datasetSeaState !== undefined && { seaState: datasetSeaState }),
+  };
+}
+
+function cloneScorecard(scorecard: MissionScorecard): MissionScorecard {
+  return {
+    ...scorecard,
+    dimensions: scorecard.dimensions.map((d) => ({ ...d })),
+    penalties: scorecard.penalties.map((p) => ({ ...p })),
+    objectives: scorecard.objectives.map((o) => ({ ...o })),
+  };
+}
+
+function toStoredScorecard(scorecard: MissionScorecard): StoredScorecardRecord {
+  const cloned = cloneScorecard(scorecard);
+  return {
+    id: cloned.id,
+    missionId: cloned.missionId,
+    completedAtMs: cloned.completedAtMs,
+    totalScore: cloned.totalScore,
+    grade: cloned.grade,
+    scorecard: cloned,
+  };
+}
+
+function cloneStoredScorecard(record: StoredScorecardRecord): StoredScorecardRecord {
+  return {
+    id: record.id,
+    missionId: record.missionId,
+    completedAtMs: record.completedAtMs,
+    totalScore: record.totalScore,
+    grade: record.grade,
+    scorecard: cloneScorecard(record.scorecard),
+  };
+}
+
+function cloneCourse(course: CourseSpec): CourseSpec {
+  return {
+    ...course,
+    marks: course.marks.map((m) => ({ ...m })),
+    obstacles: course.obstacles.map((o) => ({
+      ...o,
+      center: { ...o.center },
+      halfExtents: { ...o.halfExtents },
+    })),
+    ...(course.startGate !== undefined && {
+      startGate: {
+        port: { ...course.startGate.port },
+        starboard: { ...course.startGate.starboard },
+      },
+    }),
+    ...(course.finishGate !== undefined && {
+      finishGate: {
+        port: { ...course.finishGate.port },
+        starboard: { ...course.finishGate.starboard },
+      },
+    }),
+    ...(course.startLine !== undefined && { startLine: { ...course.startLine } }),
+    ...(course.boundary !== undefined && { boundary: { ...course.boundary } }),
+    ...(course.spawnPose !== undefined && { spawnPose: { ...course.spawnPose } }),
   };
 }
 
@@ -133,8 +207,51 @@ function isValidSummary(value: unknown): value is VoyageSummaryMeta {
   );
 }
 
+function isValidStoredScorecard(value: unknown): value is StoredScorecardRecord {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const r = value as Record<string, unknown>;
+  const sc = r.scorecard as Record<string, unknown> | undefined;
+  return (
+    typeof r.id === "string" &&
+    r.id.trim() !== "" &&
+    typeof r.missionId === "string" &&
+    typeof r.completedAtMs === "number" &&
+    Number.isFinite(r.completedAtMs) &&
+    typeof r.totalScore === "number" &&
+    Number.isFinite(r.totalScore) &&
+    typeof r.grade === "string" &&
+    typeof sc === "object" &&
+    sc !== null &&
+    Array.isArray(sc.dimensions) &&
+    Array.isArray(sc.penalties) &&
+    Array.isArray(sc.objectives)
+  );
+}
+
+function isValidCourseSpec(value: unknown): value is CourseSpec {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const c = value as Record<string, unknown>;
+  return (
+    typeof c.id === "string" &&
+    c.id.trim() !== "" &&
+    typeof c.name === "string" &&
+    c.name.trim() !== "" &&
+    typeof c.presetId === "string" &&
+    Array.isArray(c.marks) &&
+    Array.isArray(c.obstacles)
+  );
+}
+
 function sortSummaries(summaries: VoyageSummaryMeta[]): VoyageSummaryMeta[] {
   return summaries.toSorted((a, b) => b.updatedAtMs - a.updatedAtMs || a.id.localeCompare(b.id));
+}
+
+function sortScorecards(records: StoredScorecardRecord[]): StoredScorecardRecord[] {
+  return records.toSorted((a, b) => b.completedAtMs - a.completedAtMs || a.id.localeCompare(b.id));
+}
+
+function sortCourses(courses: CourseSpec[]): CourseSpec[] {
+  return courses.toSorted((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
 function normalizeError(err: unknown): Error {
@@ -142,11 +259,13 @@ function normalizeError(err: unknown): Error {
   return new Error(typeof err === "string" ? err : "IndexedDB storage error");
 }
 
-/** Pure in-memory `VoyageRepository` for unit tests, headless runners, and private-mode fallback. */
+/** Pure in-memory repository for unit tests, headless runners, and private-mode fallback. */
 export function createMemoryVoyageRepository(
   now: () => number = () => Date.now(),
 ): ResilientVoyageRepository {
   const records = new Map<string, StoredVoyageRecord>();
+  const scorecards = new Map<string, StoredScorecardRecord>();
+  const courses = new Map<string, CourseSpec>();
 
   return {
     isPersistent: () => false,
@@ -199,6 +318,39 @@ export function createMemoryVoyageRepository(
     async clear(): Promise<void> {
       records.clear();
     },
+
+    async saveScorecard(scorecard: MissionScorecard): Promise<StoredScorecardRecord> {
+      const id = scorecard.id.trim();
+      if (!id) throw new Error("Scorecard id must be non-empty");
+      const stored = toStoredScorecard(scorecard);
+      scorecards.set(id, stored);
+      return cloneStoredScorecard(stored);
+    },
+
+    async listScorecards(): Promise<readonly StoredScorecardRecord[]> {
+      return sortScorecards([...scorecards.values()].map(cloneStoredScorecard));
+    },
+
+    async deleteScorecard(id: string): Promise<boolean> {
+      return scorecards.delete(id);
+    },
+
+    async saveCourse(course: CourseSpec): Promise<CourseSpec> {
+      const id = course.id.trim();
+      const name = course.name.trim();
+      if (!id || !name) throw new Error("Course id and name must be non-empty");
+      const cloned = cloneCourse({ ...course, id, name });
+      courses.set(id, cloned);
+      return cloneCourse(cloned);
+    },
+
+    async listCourses(): Promise<readonly CourseSpec[]> {
+      return sortCourses([...courses.values()].map(cloneCourse));
+    },
+
+    async deleteCourse(id: string): Promise<boolean> {
+      return courses.delete(id);
+    },
   };
 }
 
@@ -240,6 +392,12 @@ function openDatabase(factory: IDBFactory, dbName: string): Promise<IDBDatabase>
       if (!db.objectStoreNames.contains(STORE_DATASETS)) {
         db.createObjectStore(STORE_DATASETS, { keyPath: "id" });
       }
+      if (!db.objectStoreNames.contains(STORE_SCORECARDS)) {
+        db.createObjectStore(STORE_SCORECARDS, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(STORE_COURSES)) {
+        db.createObjectStore(STORE_COURSES, { keyPath: "id" });
+      }
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(normalizeError(request.error));
@@ -248,8 +406,8 @@ function openDatabase(factory: IDBFactory, dbName: string): Promise<IDBDatabase>
 }
 
 /**
- * Native IndexedDB `VoyageRepository` with automatic degradation to in-memory storage when
- * IndexedDB is unavailable (Node/SSR, private browsing, quota exceeded, or security restrictions).
+ * Native IndexedDB repository for voyages, training scorecards, and custom courses, with automatic
+ * degradation to in-memory storage when IndexedDB is unavailable or restricted.
  */
 export function createIndexedDbVoyageRepository(
   options: IndexedDbVoyageRepositoryOptions = {},
@@ -471,12 +629,123 @@ export function createIndexedDbVoyageRepository(
         () => fallback.clear(),
       );
     },
+
+    async saveScorecard(scorecard: MissionScorecard): Promise<StoredScorecardRecord> {
+      const id = scorecard.id.trim();
+      if (!id) throw new Error("Scorecard id must be non-empty");
+      const stored = toStoredScorecard(scorecard);
+      return withDb(
+        async (db) => {
+          const tx = db.transaction(STORE_SCORECARDS, "readwrite");
+          const done = transactionDone(tx);
+          tx.objectStore(STORE_SCORECARDS).put(stored);
+          await done;
+          return cloneStoredScorecard(stored);
+        },
+        () => fallback.saveScorecard(scorecard),
+      );
+    },
+
+    async listScorecards(): Promise<readonly StoredScorecardRecord[]> {
+      return withDb(
+        async (db) => {
+          const tx = db.transaction(STORE_SCORECARDS, "readonly");
+          const done = transactionDone(tx);
+          const raw = await requestToPromise(tx.objectStore(STORE_SCORECARDS).getAll());
+          await done;
+          const valid = (raw as unknown[]).filter(isValidStoredScorecard).map(cloneStoredScorecard);
+          return sortScorecards(valid);
+        },
+        () => fallback.listScorecards(),
+      );
+    },
+
+    async deleteScorecard(id: string): Promise<boolean> {
+      return withDb(
+        async (db) => {
+          const tx = db.transaction(STORE_SCORECARDS, "readwrite");
+          const done = transactionDone(tx);
+          const store = tx.objectStore(STORE_SCORECARDS);
+          let existed = false;
+          await new Promise<void>((resolve, reject) => {
+            const getReq = store.get(id);
+            getReq.onerror = () => reject(normalizeError(getReq.error));
+            getReq.onsuccess = () => {
+              if (getReq.result !== undefined) {
+                existed = true;
+                store.delete(id);
+              }
+              resolve();
+            };
+          });
+          await done;
+          return existed;
+        },
+        () => fallback.deleteScorecard(id),
+      );
+    },
+
+    async saveCourse(course: CourseSpec): Promise<CourseSpec> {
+      const id = course.id.trim();
+      const name = course.name.trim();
+      if (!id || !name) throw new Error("Course id and name must be non-empty");
+      const cloned = cloneCourse({ ...course, id, name });
+      return withDb(
+        async (db) => {
+          const tx = db.transaction(STORE_COURSES, "readwrite");
+          const done = transactionDone(tx);
+          tx.objectStore(STORE_COURSES).put(cloned);
+          await done;
+          return cloneCourse(cloned);
+        },
+        () => fallback.saveCourse(cloned),
+      );
+    },
+
+    async listCourses(): Promise<readonly CourseSpec[]> {
+      return withDb(
+        async (db) => {
+          const tx = db.transaction(STORE_COURSES, "readonly");
+          const done = transactionDone(tx);
+          const raw = await requestToPromise(tx.objectStore(STORE_COURSES).getAll());
+          await done;
+          const valid = (raw as unknown[]).filter(isValidCourseSpec).map(cloneCourse);
+          return sortCourses(valid);
+        },
+        () => fallback.listCourses(),
+      );
+    },
+
+    async deleteCourse(id: string): Promise<boolean> {
+      return withDb(
+        async (db) => {
+          const tx = db.transaction(STORE_COURSES, "readwrite");
+          const done = transactionDone(tx);
+          const store = tx.objectStore(STORE_COURSES);
+          let existed = false;
+          await new Promise<void>((resolve, reject) => {
+            const getReq = store.get(id);
+            getReq.onerror = () => reject(normalizeError(getReq.error));
+            getReq.onsuccess = () => {
+              if (getReq.result !== undefined) {
+                existed = true;
+                store.delete(id);
+              }
+              resolve();
+            };
+          });
+          await done;
+          return existed;
+        },
+        () => fallback.deleteCourse(id),
+      );
+    },
   };
 }
 
 let defaultVoyageRepository: ResilientVoyageRepository | null = null;
 
-/** Shared browser-default `VoyageRepository` singleton (lazily initialized). */
+/** Shared browser-default repository singleton (lazily initialized). */
 export function getDefaultVoyageRepository(): ResilientVoyageRepository {
   defaultVoyageRepository ??= createIndexedDbVoyageRepository();
   return defaultVoyageRepository;

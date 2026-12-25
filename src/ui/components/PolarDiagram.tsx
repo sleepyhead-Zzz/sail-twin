@@ -83,11 +83,17 @@ export function PolarDiagram({
   vessel,
   frame,
   points,
+  comparisonPoints,
+  comparisonColor = "#f59e0b",
+  comparisonLabel,
   compact = false,
 }: {
   vessel: VesselProfile;
   frame: CanonicalTelemetryFrame;
   points: readonly VoyageAnalyticsPoint[];
+  comparisonPoints?: readonly VoyageAnalyticsPoint[];
+  comparisonColor?: string;
+  comparisonLabel?: string;
   compact?: boolean;
 }) {
   const { t } = useTranslation();
@@ -121,6 +127,18 @@ export function PolarDiagram({
     }
     return sampled;
   }, [points, maxSpeedMps]);
+
+  const comparisonScatter = useMemo(() => {
+    if (!comparisonPoints || comparisonPoints.length === 0) return [];
+    const stride = Math.max(1, Math.ceil(comparisonPoints.length / 160));
+    const sampled: { x: number; y: number }[] = [];
+    for (let i = 0; i < comparisonPoints.length; i += stride) {
+      const p = comparisonPoints[i]!;
+      const svgPt = polarPointToSvg(p.twaRad, p.sogMps, maxSpeedMps);
+      sampled.push({ x: svgPt.x, y: svgPt.y });
+    }
+    return sampled;
+  }, [comparisonPoints, maxSpeedMps]);
 
   const metrics = computePointPolarMetrics(frame, vessel);
   const optimal = computeOptimalVmgAngles(vessel, frame.trueWindSpeedMps);
@@ -274,6 +292,17 @@ export function PolarDiagram({
           </>
         )}
 
+        {comparisonScatter.map((pt, index) => (
+          <circle
+            key={`cmp-${index}`}
+            cx={pt.x}
+            cy={pt.y}
+            r="1.35"
+            fill={comparisonColor}
+            opacity="0.6"
+          />
+        ))}
+
         {scatter.map((pt, index) => (
           <circle key={index} cx={pt.x} cy={pt.y} r="1.4" fill={pt.fill} />
         ))}
@@ -323,6 +352,20 @@ export function PolarDiagram({
           <span className="text-sky-300/90">{t("polar.downwindVmg")}</span>
           <span>{Math.round(optimal.downwindTwaRad * RAD_TO_DEG)}°</span>
         </div>
+        {comparisonLabel && (
+          <div
+            data-testid="polar-comparison-legend"
+            className="col-span-2 flex items-center gap-1.5 truncate pt-0.5 text-[10px] text-slate-300"
+          >
+            <span
+              className="size-1.5 shrink-0 rounded-full"
+              style={{ backgroundColor: comparisonColor }}
+            />
+            <span className="truncate">
+              {t("polar.comparison")}: {comparisonLabel}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

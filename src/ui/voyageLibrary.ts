@@ -3,11 +3,13 @@ import {
   getDefaultVoyageRepository,
   type ResilientVoyageRepository,
 } from "@/adapters";
-import type { ExportFormat, TelemetryDataset } from "@/contracts";
+import type { CourseSpec, ExportFormat, MissionScorecard, TelemetryDataset } from "@/contracts";
 import { useAppStore } from "@/store";
 
 export interface HydrateVoyageResult {
   readonly loadedCount: number;
+  readonly scorecardCount: number;
+  readonly courseCount: number;
   readonly persistent: boolean;
   readonly error: string | null;
 }
@@ -28,11 +30,13 @@ function sanitizeFileSlug(name: string): string {
   return slug || "vela-sim-voyage";
 }
 
-/** Loads all locally persisted voyages from IndexedDB into the app store's dataset registry. */
+/** Loads locally persisted voyages, scorecards, and custom courses from IndexedDB into the store. */
 export async function hydrateVoyageLibrary(
   repo: ResilientVoyageRepository = getDefaultVoyageRepository(),
 ): Promise<HydrateVoyageResult> {
   let loadedCount = 0;
+  let scorecardCount = 0;
+  let courseCount = 0;
   try {
     const summaries = await repo.list();
     for (const summary of summaries) {
@@ -42,11 +46,23 @@ export async function hydrateVoyageLibrary(
         loadedCount++;
       }
     }
+    const storedScorecards = await repo.listScorecards();
+    if (storedScorecards.length > 0) {
+      useAppStore.getState().setScorecardHistory(storedScorecards.map((rec) => rec.scorecard));
+      scorecardCount = storedScorecards.length;
+    }
+    const storedCourses = await repo.listCourses();
+    if (storedCourses.length > 0) {
+      useAppStore.getState().setCustomCourses(storedCourses);
+      courseCount = storedCourses.length;
+    }
   } catch (error) {
     console.warn("Could not hydrate voyage library", error);
   }
   return {
     loadedCount,
+    scorecardCount,
+    courseCount,
     persistent: repo.isPersistent(),
     error: repo.getLastError(),
   };
@@ -99,6 +115,49 @@ export async function deleteVoyage(
     console.warn("Could not delete persisted voyage", error);
   }
   return true;
+}
+
+/** Persists a mission scorecard in IndexedDB. */
+export async function persistScorecard(
+  scorecard: MissionScorecard,
+  repo: ResilientVoyageRepository = getDefaultVoyageRepository(),
+): Promise<boolean> {
+  try {
+    await repo.saveScorecard(scorecard);
+    return true;
+  } catch (error) {
+    console.warn("Could not persist mission scorecard", error);
+    return false;
+  }
+}
+
+/** Saves a custom course to both Zustand store and IndexedDB. */
+export async function persistCustomCourse(
+  course: CourseSpec,
+  repo: ResilientVoyageRepository = getDefaultVoyageRepository(),
+): Promise<boolean> {
+  useAppStore.getState().saveCustomCourse(course);
+  try {
+    await repo.saveCourse(course);
+    return true;
+  } catch (error) {
+    console.warn("Could not persist custom course", error);
+    return false;
+  }
+}
+
+/** Deletes a custom course from both Zustand store and IndexedDB. */
+export async function removeCustomCourse(
+  courseId: string,
+  repo: ResilientVoyageRepository = getDefaultVoyageRepository(),
+): Promise<boolean> {
+  useAppStore.getState().deleteCustomCourse(courseId);
+  try {
+    return await repo.deleteCourse(courseId);
+  } catch (error) {
+    console.warn("Could not delete persisted custom course", error);
+    return false;
+  }
 }
 
 /** Serializes a dataset as JSON, CSV, or GPX 1.1 and triggers a browser file download. */

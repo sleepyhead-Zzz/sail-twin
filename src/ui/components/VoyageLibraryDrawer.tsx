@@ -18,10 +18,24 @@ const EXPORT_FORMATS: readonly {
 
 const MINI_BTN = `h-6 cursor-pointer rounded-md bg-white/5 px-2 text-[10px] font-medium text-slate-300 transition-colors hover:bg-white/15 hover:text-white ${FOCUS_RING}`;
 
-function VoyageRow({ dataset, active }: { dataset: TelemetryDataset; active: boolean }) {
+function VoyageRow({
+  dataset,
+  active,
+  comparisonColor,
+  isGhost,
+}: {
+  dataset: TelemetryDataset;
+  active: boolean;
+  comparisonColor: string | null;
+  isGhost: boolean;
+}) {
   const { t } = useTranslation();
+  const toggleComparisonTrack = useAppStore((state) => state.toggleComparisonTrack);
+  const setGhostDatasetId = useAppStore((state) => state.setGhostDatasetId);
   const { meta } = dataset;
+  const isPrimaryBuiltin = meta.source === "builtin" && meta.id.startsWith("builtin");
   const isBuiltin = meta.source === "builtin";
+  const displayName = isPrimaryBuiltin ? t("source.builtinTitle") : meta.name;
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(meta.name);
 
@@ -76,8 +90,8 @@ function VoyageRow({ dataset, active }: { dataset: TelemetryDataset; active: boo
             </form>
           ) : (
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-xs font-medium text-slate-100" title={meta.name}>
-                {isBuiltin ? t("source.builtinTitle") : meta.name}
+              <span className="truncate text-xs font-medium text-slate-100" title={displayName}>
+                {displayName}
               </span>
               {active && (
                 <span className="shrink-0 rounded bg-cyan-300/20 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-100">
@@ -108,6 +122,41 @@ function VoyageRow({ dataset, active }: { dataset: TelemetryDataset; active: boo
               {t("voyages.load")}
             </button>
           )}
+          <button
+            type="button"
+            data-testid={`btn-voyage-compare-${meta.id}`}
+            aria-pressed={comparisonColor !== null}
+            onClick={() =>
+              toggleComparisonTrack({
+                datasetId: meta.id,
+                label: displayName,
+                alignment: "timestamp",
+                isGhost: false,
+              })
+            }
+            className={`${MINI_BTN} inline-flex items-center gap-1 ${
+              comparisonColor !== null ? "bg-white/15 text-slate-50 ring-1 ring-white/25" : ""
+            }`}
+          >
+            {comparisonColor && (
+              <span
+                className="size-1.5 rounded-full"
+                style={{ backgroundColor: comparisonColor }}
+              />
+            )}
+            {t(comparisonColor !== null ? "voyages.comparing" : "voyages.compare")}
+          </button>
+          <button
+            type="button"
+            data-testid={`btn-voyage-ghost-${meta.id}`}
+            aria-pressed={isGhost}
+            onClick={() => setGhostDatasetId(isGhost ? null : meta.id)}
+            className={`${MINI_BTN} ${
+              isGhost ? "bg-sky-400/25 text-sky-100 ring-1 ring-sky-300/40" : ""
+            }`}
+          >
+            {t(isGhost ? "voyages.ghostActive" : "voyages.setGhost")}
+          </button>
           {!isBuiltin && !editing && (
             <button
               type="button"
@@ -157,6 +206,8 @@ export function VoyageLibraryDrawer({ persistent = true }: { persistent?: boolea
   const setOpen = useAppStore((state) => state.setVoyageLibraryOpen);
   const registry = useAppStore((state) => state.datasetRegistry);
   const activeDatasetId = useAppStore((state) => state.activeDatasetId);
+  const comparisonTracks = useAppStore((state) => state.comparisonTracks);
+  const ghostDatasetId = useAppStore((state) => state.ghostDatasetId);
 
   if (!open) return null;
 
@@ -193,13 +244,18 @@ export function VoyageLibraryDrawer({ persistent = true }: { persistent?: boolea
           <p className="py-6 text-center text-xs text-slate-400">{t("voyages.empty")}</p>
         ) : (
           <ul className="space-y-2">
-            {registry.map((dataset) => (
-              <VoyageRow
-                key={dataset.meta.id}
-                dataset={dataset}
-                active={dataset.meta.id === activeDatasetId}
-              />
-            ))}
+            {registry.map((dataset) => {
+              const cmp = comparisonTracks.find((track) => track.datasetId === dataset.meta.id);
+              return (
+                <VoyageRow
+                  key={dataset.meta.id}
+                  dataset={dataset}
+                  active={dataset.meta.id === activeDatasetId}
+                  comparisonColor={cmp?.color ?? null}
+                  isGhost={ghostDatasetId === dataset.meta.id}
+                />
+              );
+            })}
           </ul>
         )}
       </div>

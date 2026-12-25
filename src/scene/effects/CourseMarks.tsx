@@ -2,7 +2,13 @@ import { Suspense, useMemo, useRef } from "react";
 import { useGLTF } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import type { Group } from "three";
-import type { CourseMarkSpec } from "@/contracts";
+import {
+  DEFAULT_COURSE_SPEC,
+  type AppMode,
+  type CourseMarkSpec,
+  type DatasetSourceKind,
+  type PhysicsEngineStatus,
+} from "@/contracts";
 import { createWaveFieldSampler } from "@/domain";
 import { telemetryChannel, useAppStore } from "@/store";
 import { ErrorBoundary } from "../ErrorBoundary";
@@ -10,6 +16,43 @@ import { resolveEffectiveSeaState } from "../ocean/waveUniforms";
 import { leanOnWater } from "./wakeMath";
 
 const MODEL_URL = "/models/buoy.glb";
+
+export interface VisualCourseMarksQuery {
+  readonly mode: AppMode;
+  readonly physicsEngineStatus: PhysicsEngineStatus;
+  readonly source: DatasetSourceKind | undefined;
+  readonly courseId: string;
+  readonly markCount: number;
+  readonly courseOverlayVisible: boolean;
+}
+
+/**
+ * Determines whether non-physics wave-following visual course buoys should render.
+ * - In simulation/training, visual buoys stay visible until Rapier `TetheredBuoyBody` is ready.
+ * - In replay/live, buoys respect `layers.courseOverlay` and appear for live, built-in, recorded
+ *   debriefs, and non-default courses (never cluttering generic imported voyages on default sea).
+ */
+export function shouldShowVisualCourseMarks({
+  mode,
+  physicsEngineStatus,
+  source,
+  courseId,
+  markCount,
+  courseOverlayVisible,
+}: VisualCourseMarksQuery): boolean {
+  if (markCount === 0) return false;
+  const isPhysicsMode = mode === "simulation" || mode === "training";
+  if (isPhysicsMode) {
+    return physicsEngineStatus !== "ready";
+  }
+  return (
+    courseOverlayVisible &&
+    (mode === "live" ||
+      source === "builtin" ||
+      source === "recorded" ||
+      courseId !== DEFAULT_COURSE_SPEC.id)
+  );
+}
 
 function FloatingMarks({ marksSpec }: { readonly marksSpec: readonly CourseMarkSpec[] }) {
   const { scene } = useGLTF(MODEL_URL, false, false);
@@ -59,13 +102,19 @@ export function CourseMarks() {
   const mode = useAppStore((state) => state.mode);
   const physicsEngineStatus = useAppStore((state) => state.physicsEngineStatus);
   const source = useAppStore((state) => state.activeDatasetMeta?.source);
+  const courseId = useAppStore((state) => state.activeCourse.id);
   const marksSpec = useAppStore((state) => state.activeCourse.marks);
+  const courseOverlayVisible = useAppStore((state) => state.layers.courseOverlay);
 
-  const isPhysicsMode = mode === "simulation" || mode === "training";
-  if (isPhysicsMode && physicsEngineStatus === "ready") return null;
-
-  const visible = isPhysicsMode || mode === "live" || source === "builtin";
-  if (!visible || marksSpec.length === 0) return null;
+  const visible = shouldShowVisualCourseMarks({
+    mode,
+    physicsEngineStatus,
+    source,
+    courseId,
+    markCount: marksSpec.length,
+    courseOverlayVisible,
+  });
+  if (!visible) return null;
 
   return (
     <ErrorBoundary fallback={null}>

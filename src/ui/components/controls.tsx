@@ -112,6 +112,18 @@ export function ViewportControls() {
           onToggle={() => setLayers({ windVectors: !layers.windVectors })}
         />
         <LayerToggle
+          label={t("controls.laylines")}
+          testId="btn-toggle-laylines"
+          pressed={layers.laylines}
+          onToggle={() => setLayers({ laylines: !layers.laylines })}
+        />
+        <LayerToggle
+          label={t("controls.course")}
+          testId="btn-toggle-course"
+          pressed={layers.courseOverlay}
+          onToggle={() => setLayers({ courseOverlay: !layers.courseOverlay })}
+        />
+        <LayerToggle
           label={t("controls.hud")}
           testId="btn-toggle-hud"
           pressed={layers.hud}

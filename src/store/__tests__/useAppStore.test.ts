@@ -394,4 +394,115 @@ describe("useAppStore", () => {
       chartTileOverlayEnabled: true,
     });
   });
+
+  it("manages M3 training missions, scorecards, custom courses, ghost/comparison tracks (capped at 6), and modal toggles", () => {
+    const customCourse = {
+      id: "custom-bay",
+      name: "Custom Bay",
+      presetId: "custom" as const,
+      marks: [],
+      obstacles: [],
+    };
+    getState().saveCustomCourse(customCourse);
+    expect(getState().customCourses).toEqual([customCourse]);
+    getState().setActiveCourse(customCourse);
+    getState().deleteCustomCourse("custom-bay");
+    expect(getState().customCourses).toEqual([]);
+    expect(getState().activeCourse.id).toBe("open-water-default");
+
+    getState().setActiveMission("windward-leeward");
+    getState().setMissionStatus("running");
+    expect(getState().activeMissionId).toBe("windward-leeward");
+    expect(getState().missionStatus).toBe("running");
+
+    const card = {
+      id: "card-1",
+      missionId: "windward-leeward" as const,
+      vesselProfileId: "racer-11m" as const,
+      courseId: "windward-leeward",
+      completedAtMs: 1000,
+      durationSec: 120,
+      distanceM: 500,
+      completionStatus: "completed" as const,
+      totalScore: 91.5,
+      grade: "S" as const,
+      baseScore: 91.5,
+      totalPenaltyPoints: 0,
+      meanPolarEfficiencyPct: 92,
+      validPolarRatio: 0.95,
+      maxAbsRollRad: 0.35,
+      dimensions: [],
+      penalties: [],
+      objectives: [],
+    };
+    getState().setActiveScorecard(card);
+    getState().addScorecardHistory(card);
+    expect(getState().activeScorecard).toEqual(card);
+    expect(getState().scorecardHistory).toHaveLength(1);
+
+    // Comparison tracks auto-assign unique colors and cap strictly at 6.
+    for (let i = 0; i < 8; i++) {
+      getState().toggleComparisonTrack({
+        datasetId: `ds-${i}`,
+        label: `Track ${i}`,
+        alignment: "timestamp",
+        isGhost: i === 0,
+      });
+    }
+    expect(getState().comparisonTracks).toHaveLength(6);
+    expect(new Set(getState().comparisonTracks.map((t) => t.color)).size).toBe(6);
+
+    // Toggling an existing track removes it.
+    getState().toggleComparisonTrack({
+      datasetId: "ds-0",
+      label: "Track 0",
+      alignment: "timestamp",
+      isGhost: true,
+    });
+    expect(getState().comparisonTracks).toHaveLength(5);
+
+    // Removing a dataset cleans up comparisonTracks and ghostDatasetId.
+    const ds1 = dataset("imported-csv", 20, "ds-1");
+    getState().registerDataset(ds1);
+    getState().setGhostDatasetId("ds-1");
+    getState().removeDataset("ds-1");
+    expect(getState().ghostDatasetId).toBeNull();
+    expect(getState().comparisonTracks.some((t) => t.datasetId === "ds-1")).toBe(false);
+
+    // M3 modal toggles & layer visibility defaults.
+    expect(getState().layers.laylines).toBe(false);
+    expect(getState().layers.courseOverlay).toBe(true);
+    getState().setCourseEditorOpen(true);
+    getState().setTrainingPanelOpen(true);
+    getState().setScorecardModalOpen(true);
+    expect(getState()).toMatchObject({
+      courseEditorOpen: true,
+      trainingPanelOpen: true,
+      scorecardModalOpen: true,
+    });
+  });
+
+  it("protects primary builtinDataset from being overwritten by secondary builtin rival or coach tracks", () => {
+    const primaryBuiltin = dataset("builtin", 60, "builtin-2026");
+    const rival = dataset("builtin", 60, "demo-rival-2027");
+    const coach = dataset("builtin", 120, "coach-windward-leeward");
+
+    getState().setActiveDataset(primaryBuiltin);
+    expect(getState().builtinDataset).toBe(primaryBuiltin);
+
+    getState().registerDataset(rival);
+    expect(getState().builtinDataset).toBe(primaryBuiltin);
+    getState().upsertPersistedDataset(coach);
+    expect(getState().builtinDataset).toBe(primaryBuiltin);
+    getState().setActiveDataset(rival);
+    expect(getState().builtinDataset).toBe(primaryBuiltin);
+
+    // Updating the primary builtin itself still replaces builtinDataset cleanly.
+    const updatedPrimary = {
+      ...primaryBuiltin,
+      meta: { ...primaryBuiltin.meta, name: "Updated Primary" },
+    };
+    getState().upsertPersistedDataset(updatedPrimary);
+    expect(getState().builtinDataset).toBe(updatedPrimary);
+  });
 });

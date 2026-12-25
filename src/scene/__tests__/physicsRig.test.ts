@@ -4,12 +4,19 @@ import { Euler, Group, Mesh, Object3D, type WebGLRenderer } from "three";
 import {
   DEFAULT_COURSE_SPEC,
   MAX_RUDDER_RAD,
+  createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
   type CollisionEvent,
   type Vec3,
 } from "@/contracts";
-import { getVesselProfile } from "@/domain";
-import { collisionChannel, recordingBuffer, telemetryChannel, useAppStore } from "@/store";
+import { getCoursePreset, getVesselProfile } from "@/domain";
+import {
+  collisionChannel,
+  multiVesselChannel,
+  recordingBuffer,
+  telemetryChannel,
+  useAppStore,
+} from "@/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   PhysicsRig,
@@ -26,6 +33,7 @@ afterEach(() => {
   useAppStore.setState(initialState, true);
   telemetryChannel.reset();
   collisionChannel.reset();
+  multiVesselChannel.clearAll();
   recordingBuffer.clear();
 });
 
@@ -423,6 +431,142 @@ describe("simulation start and Rapier 3D world", () => {
     expect(racerProps.mass).toBeGreaterThan(trainerProps.mass);
 
     await rig.unmount();
+  });
+
+  it("stops the hull on nearshore breakwater & dock fixed colliders and records breakwater/dock CollisionEvents", async () => {
+    const harbor = getCoursePreset("nearshore-harbor");
+    useAppStore.getState().setActiveCourse(harbor);
+    useAppStore.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
+
+    // 1. Drive straight south into West Breakwater (x=-88, z=0, halfLengthM=6 => north face at z=-6).
+    const bwApproach = createNeutralTelemetryFrame({
+      timestampSec: 1,
+      x: -88,
+      y: 0,
+      z: -15,
+      headingRad: Math.PI,
+      vx: 0,
+      vy: 0,
+      vz: 6.5,
+      trueWindSpeedMps: 4,
+      trueWindDirRad: Math.PI / 2,
+    });
+    telemetryChannel.publishFrame(bwApproach);
+    useAppStore.getState().enterSimulation({ mode: "training", handoffPose: bwApproach });
+
+    const rig = await mountRig();
+    await rig.load();
+
+    for (let step = 1; step <= 90; step++) {
+      await rig.advance(step / 60);
+    }
+
+    // Hull must be blocked on the north side of the breakwater wall (never tunneling past z=0).
+    expect(telemetryChannel.getLiveFrame().z).toBeLessThan(0);
+
+    const bwEvents: CollisionEvent[] = [];
+    collisionChannel.peek((ev) => bwEvents.push({ ...ev }));
+    expect(bwEvents).toContainEqual(
+      expect.objectContaining({ kind: "breakwater", targetId: "bw-west" }),
+    );
+    expect(bwEvents.find((e) => e.kind === "breakwater")!.impactSpeedMps).toBeGreaterThan(0.5);
+
+    // 2. Drive straight south into Main Marina Pier (x=0, z=108, halfLengthM=5.5 => north face at z=102.5).
+    collisionChannel.reset();
+    const dockApproach = createNeutralTelemetryFrame({
+      timestampSec: 5,
+      x: 0,
+      y: 0,
+      z: 93,
+      headingRad: Math.PI,
+      vx: 0,
+      vy: 0,
+      vz: 6.5,
+      trueWindSpeedMps: 4,
+      trueWindDirRad: Math.PI / 2,
+    });
+    telemetryChannel.publishFrame(dockApproach);
+    useAppStore.setState((s) => ({
+      handoffPose: dockApproach,
+      simResetVersion: s.simResetVersion + 1,
+    }));
+
+    for (let step = 91; step <= 180; step++) {
+      await rig.advance(step / 60);
+    }
+
+    expect(telemetryChannel.getLiveFrame().z).toBeLessThan(108);
+    const dockEvents: CollisionEvent[] = [];
+    collisionChannel.peek((ev) => dockEvents.push({ ...ev }));
+    expect(dockEvents).toContainEqual(
+      expect.objectContaining({ kind: "dock", targetId: "dock-main" }),
+    );
+
+    await rig.unmount();
+  });
+
+  it("emits deduplicated boundary events outside course bounds and steps coach ghost in training mode", async () => {
+    const harbor = getCoursePreset("nearshore-harbor");
+    useAppStore.getState().setActiveCourse(harbor);
+    useAppStore.getState().setSeaState({ waveHeightM: 0, wavePeriodSec: 6, waveDirRad: 0 });
+
+    const coachTrack = {
+      meta: {
+        id: "coach-harbor",
+        name: "Coach Reference",
+        source: "recorded" as const,
+        durationSec: 20,
+        frameCount: 2,
+        originGeo: { latDeg: 36, lonDeg: 120 },
+      },
+      frames: [
+        createNeutralTelemetryFrame({ timestampSec: 0, x: 0, z: -90, headingRad: Math.PI }),
+        createNeutralTelemetryFrame({ timestampSec: 20, x: 0, z: 10, headingRad: Math.PI }),
+      ],
+      fieldProvenance: createDefaultFieldProvenance(),
+    };
+    useAppStore.getState().registerDataset(coachTrack);
+    useAppStore.getState().setGhostDatasetId("coach-harbor");
+
+    // Spawn just outside harbor's 280m boundary radius.
+    const outsidePose = createNeutralTelemetryFrame({
+      timestampSec: 0,
+      x: 0,
+      y: 0,
+      z: -295,
+      headingRad: 0,
+      vx: 0,
+      vy: 0,
+      vz: -3,
+    });
+    telemetryChannel.publishFrame(outsidePose);
+    useAppStore.getState().enterSimulation({ mode: "training", handoffPose: outsidePose });
+
+    const rig = await mountRig();
+    await rig.load();
+
+    for (let step = 1; step <= 60; step++) {
+      await rig.advance(step / 60);
+    }
+
+    const boundaryEvents: CollisionEvent[] = [];
+    collisionChannel.peek((ev) => {
+      if (ev.kind === "boundary") boundaryEvents.push({ ...ev });
+    });
+    // Fired once on excursion, then deduplicated across the 1-second window.
+    expect(boundaryEvents).toHaveLength(1);
+    expect(boundaryEvents[0]!.targetId).toBe(harbor.id);
+
+    // Coach ghost advanced ~1s along the 5 m/s reference track from z=-90 toward z=-85.
+    expect(multiVesselChannel.getActiveCount()).toBe(1);
+    const ghostSlot = multiVesselChannel.getSlot(0)!;
+    expect(ghostSlot.isGhost).toBe(true);
+    expect(ghostSlot.pose.z).toBeGreaterThan(-88);
+    expect(ghostSlot.pose.z).toBeLessThan(-82);
+
+    // Unmounting PhysicsWorld clears the ghost fleet cleanly.
+    await rig.unmount();
+    expect(multiVesselChannel.getActiveCount()).toBe(0);
   });
 });
 

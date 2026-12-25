@@ -4,6 +4,8 @@ export * from "./waves";
 export * from "./vessels";
 export * from "./environment";
 export * from "./analytics";
+export * from "./course";
+export * from "./training";
 export * from "./buoyancy";
 export * from "./sail";
 export * from "./autopilot";

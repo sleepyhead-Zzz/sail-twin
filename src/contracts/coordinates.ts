@@ -1,3 +1,9 @@
+/** Right-handed horizontal plane coordinates: east (X), south (Z) in metres. */
+export interface Vec2 {
+  readonly x: number;
+  readonly z: number;
+}
+
 /** Right-handed world coordinates: east, up, south. */
 export interface Vec3 {
   readonly x: number;

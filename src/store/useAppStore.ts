@@ -14,6 +14,7 @@ import {
   type AppMode,
   type AutopilotState,
   type CameraPreset,
+  type ComparisonTrackConfig,
   type ControlInputs,
   type CourseSpec,
   type CurrentParams,
@@ -22,6 +23,9 @@ import {
   type LiveConnectionConfig,
   type LiveStreamStats,
   type LiveStreamStatus,
+  type MissionId,
+  type MissionRunStatus,
+  type MissionScorecard,
   type PhysicsEngineStatus,
   type PlaybackState,
   type ReefLevel,
@@ -35,6 +39,11 @@ import {
   type WindVariationParams,
 } from "@/contracts";
 import { liveBuffer } from "./liveBuffer";
+import {
+  COMPARISON_TRACK_COLORS,
+  MAX_COMPARISON_VESSELS,
+  multiVesselChannel,
+} from "./multiVesselChannel";
 import { recordingBuffer } from "./recordingBuffer";
 import { telemetryChannel } from "./telemetryChannel";
 
@@ -44,6 +53,10 @@ export interface EnterSimulationOptions {
   readonly wind?: WindParams;
   readonly seaState?: SeaStateParams;
 }
+
+export type ToggleComparisonTrackInput = Omit<ComparisonTrackConfig, "color"> & {
+  readonly color?: string;
+};
 
 export interface AppState {
   mode: AppMode;
@@ -61,6 +74,13 @@ export interface AppState {
   graphicsQuality: GraphicsQuality;
   physicsEngineStatus: PhysicsEngineStatus;
   activeCourse: CourseSpec;
+  customCourses: readonly CourseSpec[];
+  activeMissionId: MissionId | null;
+  missionStatus: MissionRunStatus;
+  activeScorecard: MissionScorecard | null;
+  scorecardHistory: readonly MissionScorecard[];
+  comparisonTracks: readonly ComparisonTrackConfig[];
+  ghostDatasetId: string | null;
   cameraPreset: CameraPreset;
   layers: LayerVisibility;
   audioEnabled: boolean;
@@ -72,6 +92,9 @@ export interface AppState {
   analyticsDrawerOpen: boolean;
   voyageLibraryOpen: boolean;
   chartTileOverlayEnabled: boolean;
+  courseEditorOpen: boolean;
+  trainingPanelOpen: boolean;
+  scorecardModalOpen: boolean;
   datasetRegistry: readonly TelemetryDataset[];
   activeDatasetId: string | null;
   activeDataset: TelemetryDataset | null;
@@ -101,6 +124,17 @@ export interface AppState {
   setGraphicsQuality(graphicsQuality: GraphicsQuality): void;
   setPhysicsEngineStatus(physicsEngineStatus: PhysicsEngineStatus): void;
   setActiveCourse(activeCourse: CourseSpec): void;
+  saveCustomCourse(course: CourseSpec): void;
+  deleteCustomCourse(courseId: string): void;
+  setCustomCourses(courses: readonly CourseSpec[]): void;
+  setActiveMission(missionId: MissionId | null): void;
+  setMissionStatus(missionStatus: MissionRunStatus): void;
+  setActiveScorecard(scorecard: MissionScorecard | null): void;
+  addScorecardHistory(scorecard: MissionScorecard): void;
+  setScorecardHistory(history: readonly MissionScorecard[]): void;
+  toggleComparisonTrack(track: ToggleComparisonTrackInput): void;
+  setComparisonTracks(tracks: readonly ComparisonTrackConfig[]): void;
+  setGhostDatasetId(datasetId: string | null): void;
   setCameraPreset(cameraPreset: CameraPreset): void;
   setLayers(patch: Partial<LayerVisibility>): void;
   setAudioEnabled(audioEnabled: boolean): void;
@@ -113,6 +147,9 @@ export interface AppState {
   setAnalyticsDrawerOpen(analyticsDrawerOpen: boolean): void;
   setVoyageLibraryOpen(voyageLibraryOpen: boolean): void;
   setChartTileOverlayEnabled(chartTileOverlayEnabled: boolean): void;
+  setCourseEditorOpen(courseEditorOpen: boolean): void;
+  setTrainingPanelOpen(trainingPanelOpen: boolean): void;
+  setScorecardModalOpen(scorecardModalOpen: boolean): void;
   registerDataset(dataset: TelemetryDataset): void;
   upsertPersistedDataset(dataset: TelemetryDataset): void;
   renameDataset(id: string, name: string): boolean;
@@ -133,6 +170,35 @@ function upsertDataset(
   const next = registry.slice();
   next[index] = dataset;
   return next;
+}
+
+function resolveBuiltinDataset(
+  current: TelemetryDataset | null,
+  incoming: TelemetryDataset,
+): TelemetryDataset | null {
+  if (incoming.meta.source !== "builtin") return current;
+  if (current === null || current.meta.id === incoming.meta.id) return incoming;
+  return current;
+}
+
+function upsertById<T extends { readonly id: string }>(
+  items: readonly T[],
+  item: T,
+  prepend = false,
+): readonly T[] {
+  const index = items.findIndex((entry) => entry.id === item.id);
+  if (index === -1) return prepend ? [item, ...items] : [...items, item];
+  const next = items.slice();
+  next[index] = item;
+  return next;
+}
+
+function pickNextComparisonColor(existing: readonly ComparisonTrackConfig[]): string {
+  const used = new Set(existing.map((track) => track.color));
+  for (const color of COMPARISON_TRACK_COLORS) {
+    if (!used.has(color)) return color;
+  }
+  return COMPARISON_TRACK_COLORS[existing.length % COMPARISON_TRACK_COLORS.length]!;
 }
 
 function buildActiveDatasetPatch(dataset: TelemetryDataset | null, loop = true) {
@@ -182,6 +248,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   graphicsQuality: "high",
   physicsEngineStatus: "idle",
   activeCourse: DEFAULT_COURSE_SPEC,
+  customCourses: [],
+  activeMissionId: null,
+  missionStatus: "idle",
+  activeScorecard: null,
+  scorecardHistory: [],
+  comparisonTracks: [],
+  ghostDatasetId: null,
   cameraPreset: "chase",
   layers: DEFAULT_LAYER_VISIBILITY,
   audioEnabled: false,
@@ -193,6 +266,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   analyticsDrawerOpen: false,
   voyageLibraryOpen: false,
   chartTileOverlayEnabled: false,
+  courseEditorOpen: false,
+  trainingPanelOpen: false,
+  scorecardModalOpen: false,
   datasetRegistry: [],
   activeDatasetId: null,
   activeDataset: null,
@@ -218,6 +294,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       }
       if (mode === "live") {
+        multiVesselChannel.clearAll();
         return {
           mode,
           playback: { ...state.playback, isPlaying: false },
@@ -284,6 +361,39 @@ export const useAppStore = create<AppState>((set, get) => ({
   setGraphicsQuality: (graphicsQuality) => set({ graphicsQuality }),
   setPhysicsEngineStatus: (physicsEngineStatus) => set({ physicsEngineStatus }),
   setActiveCourse: (activeCourse) => set({ activeCourse }),
+  saveCustomCourse: (course) =>
+    set(({ customCourses }) => ({ customCourses: upsertById(customCourses, course) })),
+  deleteCustomCourse: (courseId) =>
+    set((state) => ({
+      customCourses: state.customCourses.filter((c) => c.id !== courseId),
+      activeCourse: state.activeCourse.id === courseId ? DEFAULT_COURSE_SPEC : state.activeCourse,
+    })),
+  setCustomCourses: (customCourses) => set({ customCourses }),
+  setActiveMission: (activeMissionId) => set({ activeMissionId }),
+  setMissionStatus: (missionStatus) => set({ missionStatus }),
+  setActiveScorecard: (activeScorecard) => set({ activeScorecard }),
+  addScorecardHistory: (scorecard) =>
+    set(({ scorecardHistory }) => ({
+      scorecardHistory: upsertById(scorecardHistory, scorecard, true),
+    })),
+  setScorecardHistory: (scorecardHistory) => set({ scorecardHistory }),
+  toggleComparisonTrack: (track) =>
+    set(({ comparisonTracks }) => {
+      const exists = comparisonTracks.some((entry) => entry.datasetId === track.datasetId);
+      if (exists) {
+        return {
+          comparisonTracks: comparisonTracks.filter((entry) => entry.datasetId !== track.datasetId),
+        };
+      }
+      if (comparisonTracks.length >= MAX_COMPARISON_VESSELS) return { comparisonTracks };
+      const color = track.color ?? pickNextComparisonColor(comparisonTracks);
+      return {
+        comparisonTracks: [...comparisonTracks, { ...track, color }],
+      };
+    }),
+  setComparisonTracks: (tracks) =>
+    set({ comparisonTracks: tracks.slice(0, MAX_COMPARISON_VESSELS) }),
+  setGhostDatasetId: (ghostDatasetId) => set({ ghostDatasetId }),
   setCameraPreset: (cameraPreset) => set({ cameraPreset }),
   setLayers: (patch) => set(({ layers }) => ({ layers: { ...layers, ...patch } })),
   setAudioEnabled: (audioEnabled) => set({ audioEnabled }),
@@ -299,11 +409,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   setAnalyticsDrawerOpen: (analyticsDrawerOpen) => set({ analyticsDrawerOpen }),
   setVoyageLibraryOpen: (voyageLibraryOpen) => set({ voyageLibraryOpen }),
   setChartTileOverlayEnabled: (chartTileOverlayEnabled) => set({ chartTileOverlayEnabled }),
+  setCourseEditorOpen: (courseEditorOpen) => set({ courseEditorOpen }),
+  setTrainingPanelOpen: (trainingPanelOpen) => set({ trainingPanelOpen }),
+  setScorecardModalOpen: (scorecardModalOpen) => set({ scorecardModalOpen }),
 
   registerDataset: (dataset) =>
     set((state) => ({
       datasetRegistry: upsertDataset(state.datasetRegistry, dataset),
-      builtinDataset: dataset.meta.source === "builtin" ? dataset : state.builtinDataset,
+      builtinDataset: resolveBuiltinDataset(state.builtinDataset, dataset),
       recordedDataset: dataset.meta.source === "recorded" ? dataset : state.recordedDataset,
     })),
 
@@ -313,7 +426,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const isCurrentActive = state.activeDatasetId === dataset.meta.id;
       return {
         datasetRegistry: nextRegistry,
-        builtinDataset: dataset.meta.source === "builtin" ? dataset : state.builtinDataset,
+        builtinDataset: resolveBuiltinDataset(state.builtinDataset, dataset),
         recordedDataset: dataset.meta.source === "recorded" ? dataset : state.recordedDataset,
         ...(isCurrentActive
           ? {
@@ -340,6 +453,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeDatasetMeta: current.activeDatasetId === id ? renamed.meta : current.activeDatasetMeta,
       builtinDataset: current.builtinDataset?.meta.id === id ? renamed : current.builtinDataset,
       recordedDataset: current.recordedDataset?.meta.id === id ? renamed : current.recordedDataset,
+      comparisonTracks: current.comparisonTracks.map((track) =>
+        track.datasetId === id ? { ...track, label: trimmed } : track,
+      ),
     }));
     return true;
   },
@@ -360,6 +476,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       const nextRegistry = state.datasetRegistry.filter((entry) => entry.meta.id !== id);
       const nextBuiltin = state.builtinDataset?.meta.id === id ? null : state.builtinDataset;
       const nextRecorded = state.recordedDataset?.meta.id === id ? null : state.recordedDataset;
+      const nextComparisons = state.comparisonTracks.filter((track) => track.datasetId !== id);
+      const nextGhost = state.ghostDatasetId === id ? null : state.ghostDatasetId;
       const preferred =
         state.preferredReplayDatasetId === id ? null : state.preferredReplayDatasetId;
       if (state.activeDatasetId !== id) {
@@ -367,6 +485,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           datasetRegistry: nextRegistry,
           builtinDataset: nextBuiltin,
           recordedDataset: nextRecorded,
+          comparisonTracks: nextComparisons,
+          ghostDatasetId: nextGhost,
           preferredReplayDatasetId: preferred,
         };
       }
@@ -375,6 +495,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         datasetRegistry: nextRegistry,
         builtinDataset: nextBuiltin,
         recordedDataset: nextRecorded,
+        comparisonTracks: nextComparisons,
+        ghostDatasetId: nextGhost,
         preferredReplayDatasetId: fallback?.meta.id ?? null,
         ...buildActiveDatasetPatch(fallback, state.playback.loop),
       };
@@ -391,7 +513,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return {
         ...buildActiveDatasetPatch(dataset, state.playback.loop),
         datasetRegistry: upsertDataset(state.datasetRegistry, dataset),
-        builtinDataset: dataset.meta.source === "builtin" ? dataset : state.builtinDataset,
+        builtinDataset: resolveBuiltinDataset(state.builtinDataset, dataset),
         recordedDataset: dataset.meta.source === "recorded" ? dataset : state.recordedDataset,
         preferredReplayDatasetId: dataset.meta.id,
       };

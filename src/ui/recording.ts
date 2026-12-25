@@ -13,6 +13,7 @@ import { persistVoyage } from "./voyageLibrary";
 
 let autoStopUnsubscribe: (() => void) | null = null;
 let beforeLeaveLiveHandler: (() => void) | null = null;
+let beforeLeaveTrainingHandler: (() => void) | null = null;
 let datasetIdCounter = 0;
 
 const GENERIC_DATASET_IDS = new Set([
@@ -26,6 +27,11 @@ const GENERIC_DATASET_IDS = new Set([
 /** Registers cleanup invoked when switching out of Live mode without introducing circular imports. */
 export function registerBeforeLeaveLive(handler: (() => void) | null): void {
   beforeLeaveLiveHandler = handler;
+}
+
+/** Registers cleanup invoked when switching out of Training mode without introducing circular imports. */
+export function registerBeforeLeaveTraining(handler: (() => void) | null): void {
+  beforeLeaveTrainingHandler = handler;
 }
 
 /** Assigns a unique `meta.id` when a dataset still carries a generic adapter default ID. */
@@ -173,6 +179,9 @@ export function switchMode(mode: AppMode): void {
     beforeLeaveLiveHandler?.();
   }
   if (useAppStore.getState().isRecording) finishRecording();
+  if (state.mode === "training") {
+    beforeLeaveTrainingHandler?.();
+  }
   if (mode === "simulation" || mode === "training") {
     enterSimulationWithCoupledSeaState(mode);
     return;
@@ -183,8 +192,12 @@ export function switchMode(mode: AppMode): void {
 export function replayRecording(dataset: TelemetryDataset): boolean {
   const firstFrame = dataset.frames[0];
   if (!firstFrame) return false;
-  if (useAppStore.getState().mode === "live") {
+  const prevMode = useAppStore.getState().mode;
+  if (prevMode === "live") {
     beforeLeaveLiveHandler?.();
+  }
+  if (prevMode === "training") {
+    beforeLeaveTrainingHandler?.();
   }
   const { setActiveDataset, setMode, setPlayback } = useAppStore.getState();
   // setMode and setActiveDataset both rewind and pause, so playback has to start last.
@@ -205,6 +218,9 @@ export function selectTrackDataset(id: string): boolean {
     beforeLeaveLiveHandler?.();
   }
   if (useAppStore.getState().isRecording) finishRecording();
+  if (state.mode === "training") {
+    beforeLeaveTrainingHandler?.();
+  }
   if (useAppStore.getState().mode !== "replay") {
     useAppStore.getState().setMode("replay");
   }
