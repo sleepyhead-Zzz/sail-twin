@@ -29,7 +29,7 @@ describe("createCoachReferenceTrack", () => {
       expect(track.meta.courseId).toBe(course.id);
       expect(track.meta.frameCount).toBe(track.frames.length);
       expect(track.meta.originGeo).not.toBeNull();
-      expect(track.seaState).toEqual(spec.seaState);
+      expect(track.meta.seaState).toEqual(spec.seaState);
       expect(track.frames.length).toBeGreaterThan(200);
       expect(track.frames[0]!.timestampSec).toBe(0);
       expect(track.meta.durationSec).toBeCloseTo(track.frames.at(-1)!.timestampSec, 9);
@@ -81,7 +81,7 @@ describe("createDemoComparisonTrack", () => {
     expect(rival.meta.durationSec).toBe(60);
     expect(rival.meta.frameCount).toBe(1201);
     expect(rival.meta.originGeo).not.toBeNull();
-    expect(rival.seaState).toBeDefined();
+    expect(rival.meta.seaState).toBeDefined();
     expect(rival.frames.every(isFiniteTelemetryFrame)).toBe(true);
   });
 });

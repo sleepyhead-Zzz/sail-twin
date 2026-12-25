@@ -31,21 +31,22 @@ export type AudioStatus = "muted" | "active" | "blocked" | "unsupported";
 
 export interface PersistedSettings {
   readonly speedUnit: SpeedUnit;
-  /** Magnetic declination/variation in degrees, clamped to [-30, 30] (east positive). */
-  readonly magneticVariationDeg: number;
+  /** Magnetic declination/variation in radians, clamped to [-π/6, π/6] (east positive). */
+  readonly magneticVariationRad: number;
   readonly graphicsQuality: GraphicsQuality;
   /** Master ocean/interaction audio volume in [0, 1]. */
   readonly audioVolume: number;
   readonly weatherPreset: WeatherPresetId;
 }
 
-export const MIN_MAGNETIC_VARIATION_DEG = -30;
-export const MAX_MAGNETIC_VARIATION_DEG = 30;
+export const MIN_MAGNETIC_VARIATION_RAD = -Math.PI / 6;
+export const MAX_MAGNETIC_VARIATION_RAD = Math.PI / 6;
+export const DEFAULT_MAGNETIC_VARIATION_RAD = 0;
 export const DEFAULT_AUDIO_VOLUME = 0.75;
 
 export const DEFAULT_PERSISTED_SETTINGS: PersistedSettings = {
   speedUnit: "knots",
-  magneticVariationDeg: 0,
+  magneticVariationRad: DEFAULT_MAGNETIC_VARIATION_RAD,
   graphicsQuality: "high",
   audioVolume: DEFAULT_AUDIO_VOLUME,
   weatherPreset: "golden",
@@ -299,18 +300,3 @@ export const DEFAULT_PLAYBACK_STATE: PlaybackState = {
   loop: true,
   seekGeneration: 0,
 };
-
-export function composeWindFieldParams(
-  wind: WindParams,
-  variation: WindVariationParams,
-): WindFieldParams {
-  return {
-    trueWindSpeedMps: wind.trueWindSpeedMps,
-    trueWindDirRad: wind.trueWindDirRad,
-    gustAmplitudeMps: variation.gustAmplitudeMps,
-    gustPeriodSec: variation.gustPeriodSec,
-    shiftAmplitudeRad: variation.shiftAmplitudeRad,
-    shiftPeriodSec: variation.shiftPeriodSec,
-    seed: variation.seed,
-  };
-}

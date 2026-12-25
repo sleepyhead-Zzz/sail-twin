@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { useTranslation } from "react-i18next";
 import {
   normalizeLocale,
-  resolveGradeLabel,
   type AppLocale,
   type CoachingCue,
   type MissionDifficulty,
@@ -14,6 +13,7 @@ import {
 import { MISSION_IDS, getMissionSpec } from "@/domain";
 import { useAppStore } from "@/store";
 import { formatClock, formatMeters, formatSpeedWithUnit } from "../format";
+import { resolveGradeLabel } from "../i18n/sharedLabels";
 import { useSafeDialogBackdrop } from "../layers";
 import { trainingController } from "../trainingController";
 import { FOCUS_RING } from "./controls";

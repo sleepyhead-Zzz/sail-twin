@@ -11,7 +11,7 @@
           {
             "patterns": [
               {
-                "regex": "^(react|react-dom|three|three-stdlib|zustand|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
+                "regex": "^(react|react-dom|three|three-stdlib|zustand|i18next|react-i18next|postprocessing|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
               },
               {
                 "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*)(domain|adapters|store|scene|ui|App|main)(/|$)"
@@ -29,7 +29,7 @@
           {
             "patterns": [
               {
-                "regex": "^(react|react-dom|three|three-stdlib|zustand|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
+                "regex": "^(react|react-dom|three|three-stdlib|zustand|i18next|react-i18next|postprocessing|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
               },
               {
                 "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*)(adapters|store|scene|ui|App|main)(/|$)"
@@ -47,7 +47,7 @@
           {
             "patterns": [
               {
-                "regex": "^(react|react-dom|three|three-stdlib|zustand|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
+                "regex": "^(react|react-dom|three|three-stdlib|zustand|i18next|react-i18next|postprocessing|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
               },
               {
                 "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*)(store|scene|ui|App|main)(/|$)"
@@ -65,7 +65,7 @@
           {
             "patterns": [
               {
-                "regex": "^(react|react-dom|three|three-stdlib|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
+                "regex": "^(react|react-dom|three|three-stdlib|i18next|react-i18next|postprocessing|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
               },
               {
                 "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*)(domain|adapters|scene|ui|App|main)(/|$)"
@@ -83,7 +83,7 @@
           {
             "patterns": [
               {
-                "regex": "^(react-dom|three|three-stdlib|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
+                "regex": "^(react-dom|three|three-stdlib|i18next|react-i18next|postprocessing|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
               },
               {
                 "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*)(domain|adapters|scene|ui|App|main)(/|$)"
@@ -115,7 +115,9 @@
           "error",
           {
             "patterns": [
-              { "regex": "^(three|three-stdlib|@react-three/[^/]+|@dimforge/[^/]+)(/|$)" },
+              {
+                "regex": "^(three|three-stdlib|postprocessing|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
+              },
               { "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*)(scene|App|main)(/|$)" }
             ]
           }
@@ -129,9 +131,32 @@
           "error",
           {
             "patterns": [
-              { "regex": "^(three|three-stdlib|zustand|@react-three/[^/]+|@dimforge/[^/]+)(/|$)" },
+              {
+                "regex": "^(three|three-stdlib|zustand|i18next|react-i18next|postprocessing|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
+              },
               {
                 "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*|(?:\\./)+)(domain|adapters|store|App|main)(/|$)"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/main.tsx"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(three|three-stdlib|zustand|i18next|react-i18next|postprocessing|@react-three/[^/]+|@dimforge/[^/]+)(/|$)"
+              },
+              {
+                "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*|(?:\\./)+)(contracts|domain|adapters|store|scene|main)(/|$)"
+              },
+              {
+                "regex": "^(?:@/(?:\\./)*|(?:.*/)?(?:\\.\\.|src)/(?:\\./)*|(?:\\./)+)ui($|/(?:[^i]|i[^1]|i1[^8]|i18[^n]|i18n.+))"
               }
             ]
           }

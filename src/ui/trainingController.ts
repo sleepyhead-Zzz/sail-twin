@@ -10,7 +10,6 @@ import {
   DEFAULT_COURSE_SPEC,
   DEFAULT_CURRENT_PARAMS,
   DEFAULT_WIND_VARIATION,
-  resolveDatasetDisplayName,
   type CollisionEvent,
   type CourseSpec,
   type DatasetAutoName,
@@ -36,6 +35,7 @@ import {
   useAppStore,
 } from "@/store";
 import { getActiveLocale } from "./i18n";
+import { resolveDatasetDisplayName } from "./i18n/sharedLabels";
 import {
   ensureRecordingAutoStopSync,
   finishRecording,

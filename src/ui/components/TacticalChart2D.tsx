@@ -3,9 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   DEG_TO_RAD,
   MPS_TO_KNOTS,
-  SHARED_UNIT_LABELS,
   normalizeLocale,
-  resolveMarkLabel,
   type AppMode,
   type CanonicalTelemetryFrame,
   type ComparisonTrackConfig,
@@ -26,6 +24,7 @@ import {
 } from "@/domain";
 import { multiVesselChannel, telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { formatMeters } from "../format";
+import { SHARED_UNIT_LABELS, resolveMarkLabel } from "../i18n/sharedLabels";
 import { FOCUS_RING } from "./controls";
 
 export type ChartOrientation = "north-up" | "head-up";
@@ -691,10 +690,8 @@ export function TacticalChart2D() {
     ctx.stroke();
 
     // Course boundary circle, start/finish gates, and nearshore harbor obstacles.
-    if (activeCourse.boundary || activeCourse.boundsRadiusM !== undefined) {
-      const cx = activeCourse.boundary?.centerX ?? 0;
-      const cz = activeCourse.boundary?.centerZ ?? 0;
-      const radiusM = activeCourse.boundary?.radiusM ?? activeCourse.boundsRadiusM ?? 0;
+    if (activeCourse.boundary) {
+      const { centerX: cx, centerZ: cz, radiusM } = activeCourse.boundary;
       if (radiusM > 0) {
         const bc = worldToChartCanvas(cx, cz, viewport);
         ctx.save();

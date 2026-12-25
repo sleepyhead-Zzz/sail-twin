@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { normalizeLocale, resolveCollisionTargetLabel, type CollisionEvent } from "@/contracts";
+import { normalizeLocale, type CollisionEvent } from "@/contracts";
 import { collisionChannel, useAppStore, type CollisionChannel } from "@/store";
 import { formatSpeedWithUnit } from "../format";
+import { resolveCollisionTargetLabel } from "../i18n/sharedLabels";
 import { FOCUS_RING } from "./controls";
 
 const COLLISION_POLL_HZ = 12;

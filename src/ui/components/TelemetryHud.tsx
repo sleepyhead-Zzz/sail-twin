@@ -3,9 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   DEFAULT_SEA_STATE,
   RAD_TO_DEG,
-  SHARED_UNIT_LABELS,
   TELEMETRY_FIELD_KEYS,
-  getDatasetSeaState,
   normalizeLocale,
   type AppLocale,
   type AppMode,
@@ -28,6 +26,7 @@ import {
   getCompassCardinals,
   speedUnitLabel,
 } from "../format";
+import { SHARED_UNIT_LABELS } from "../i18n/sharedLabels";
 import { DerivedBadge } from "./DerivedBadge";
 import { GlossaryTerm } from "./GlossaryTerm";
 import { Sparklines } from "./Sparklines";
@@ -51,7 +50,7 @@ export function resolveDisplayedSeaState(
   simSeaState: SeaStateParams,
 ): SeaStateParams {
   if (mode === "replay") {
-    const datasetSeaState = getDatasetSeaState(activeDataset);
+    const datasetSeaState = activeDataset?.meta.seaState ?? null;
     if (datasetSeaState !== null) return datasetSeaState;
     if (activeDataset?.meta.source === "builtin") return DEFAULT_SEA_STATE;
   }
@@ -317,7 +316,7 @@ export function TelemetryHud({
   const simSeaState = useAppStore((state) => state.seaState);
   const vesselProfileId = useAppStore((state) => state.vesselProfileId);
   const speedUnit = useAppStore((state) => state.speedUnit);
-  const magneticVariationDeg = useAppStore((state) => state.magneticVariationDeg);
+  const magneticVariationRad = useAppStore((state) => state.magneticVariationRad);
   const seaState = resolveDisplayedSeaState(mode, activeDataset, simSeaState);
   const frame = useThrottledTelemetry(telemetryChannel, 12);
   const heel = formatSidedDeg(frame.rollRad);
@@ -368,7 +367,7 @@ export function TelemetryHud({
         <span className="flex items-baseline gap-1 font-mono text-xs tabular-nums">
           <span className="font-sans text-[10px] text-slate-400">{t("hud.hdgShort")}</span>
           <span className="font-medium text-slate-100">
-            {formatBearingWithRef(frame.headingRad, magneticVariationDeg, locale)}
+            {formatBearingWithRef(frame.headingRad, magneticVariationRad, locale)}
           </span>
         </span>
         <span aria-hidden="true" className="h-3 w-px bg-white/15" />
@@ -465,7 +464,7 @@ export function TelemetryHud({
             <div data-testid="hud-heading" className="flex items-baseline gap-1.5 text-xs">
               <span className="text-slate-400">{t("hud.heading")}</span>
               <span className="font-mono font-medium tabular-nums text-slate-100">
-                {formatBearingWithRef(frame.headingRad, magneticVariationDeg, locale)}
+                {formatBearingWithRef(frame.headingRad, magneticVariationRad, locale)}
               </span>
             </div>
           </div>
@@ -488,7 +487,7 @@ export function TelemetryHud({
                 <span className="ml-0.5 text-[10px] text-slate-400">{unitLabel}</span>
               </div>
               <div className="text-[10px] text-slate-400">
-                {formatBearingWithRef(frame.trueWindDirRad, magneticVariationDeg, locale)}
+                {formatBearingWithRef(frame.trueWindDirRad, magneticVariationRad, locale)}
               </div>
             </div>
             <div className="rounded-lg bg-white/[0.04] px-2 py-1">
@@ -620,7 +619,7 @@ export function TelemetryHud({
             <div data-testid="hud-heading">
               <FieldLabel label={t("hud.heading")} field="headingRad" />
               <dd className="font-mono text-2xl leading-tight font-medium tabular-nums">
-                {formatBearingWithRef(frame.headingRad, magneticVariationDeg, locale)}
+                {formatBearingWithRef(frame.headingRad, magneticVariationRad, locale)}
               </dd>
             </div>
           </dl>
@@ -707,7 +706,7 @@ export function TelemetryHud({
             speedUnit={speedUnit}
             locale={locale}
           >
-            {formatBearingWithRef(frame.trueWindDirRad, magneticVariationDeg, locale)}
+            {formatBearingWithRef(frame.trueWindDirRad, magneticVariationRad, locale)}
           </WindRow>
           <WindRow
             label={t("hud.apparentWind")}
@@ -739,7 +738,7 @@ export function TelemetryHud({
               <DerivedBadge field="waveHeightM" />
             </dd>
             <dd className="flex flex-col items-end font-mono text-base leading-5">
-              <span>{formatBearingWithRef(seaState.waveDirRad, magneticVariationDeg, locale)}</span>
+              <span>{formatBearingWithRef(seaState.waveDirRad, magneticVariationRad, locale)}</span>
               <span className="font-mono text-[10px] leading-tight text-slate-400">
                 {seaState.wavePeriodSec.toFixed(1)} {units.seconds}
               </span>

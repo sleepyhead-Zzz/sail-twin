@@ -1,16 +1,16 @@
 import {
+  METERS_PER_NM,
+  MPS_TO_KMH,
   MPS_TO_KNOTS,
   RAD_TO_DEG,
-  SHARED_UNIT_LABELS,
   normalizeLocale,
   type AppLocale,
   type SpeedUnit,
 } from "@/contracts";
 import { getActiveLocale } from "./i18n";
+import { SHARED_UNIT_LABELS } from "./i18n/sharedLabels";
 
 const MINUS = "\u2212";
-const MPS_TO_KMH = 3.6;
-const METERS_PER_NM = 1852;
 
 export const SPEED_UNIT_LABELS: Readonly<Record<SpeedUnit, string>> = SHARED_UNIT_LABELS.en.speed;
 
@@ -52,21 +52,21 @@ export function formatKnots(mps: number): string {
 
 /**
  * Compass bearing as 000–359; values that round up to 360 read as north.
- * When `magneticVariationDeg` is non-zero (+East / -West), converts True -> Magnetic (`M = T - var`).
+ * When `magneticVariationRad` is non-zero (+East / -West), converts True -> Magnetic (`M = T - var`).
  */
-export function formatBearing(rad: number, magneticVariationDeg = 0): string {
-  const deg = Math.round(rad * RAD_TO_DEG - magneticVariationDeg) % 360;
+export function formatBearing(rad: number, magneticVariationRad = 0): string {
+  const deg = Math.round((rad - magneticVariationRad) * RAD_TO_DEG) % 360;
   return String(deg < 0 ? deg + 360 : deg).padStart(3, "0");
 }
 
 /** Formats bearing with `°` for true north (variation === 0) or localized magnetic suffix (`°M` / `°磁`). */
 export function formatBearingWithRef(
   rad: number,
-  magneticVariationDeg = 0,
+  magneticVariationRad = 0,
   locale?: string,
 ): string {
-  const value = formatBearing(rad, magneticVariationDeg);
-  if (magneticVariationDeg === 0) return `${value}°`;
+  const value = formatBearing(rad, magneticVariationRad);
+  if (magneticVariationRad === 0) return `${value}°`;
   return `${value}${SHARED_UNIT_LABELS[resolveLocale(locale)].magSuffix}`;
 }
 

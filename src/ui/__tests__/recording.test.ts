@@ -4,7 +4,6 @@ import {
   DEG_TO_RAD,
   createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
-  getDatasetSeaState,
   type TelemetryDataset,
 } from "@/contracts";
 import {
@@ -345,8 +344,6 @@ describe("recording auto-stop, empty guard, and dataset switcher", () => {
 
   it("attaches and preserves DatasetSeaState on imported and built-in tracks across Replay -> Sim (Storm) -> Replay", () => {
     const bootstrapped = createBootstrappedBuiltinTrack();
-    expect(getDatasetSeaState(bootstrapped)).toEqual(DEFAULT_SEA_STATE);
-    expect(bootstrapped.seaState).toEqual(DEFAULT_SEA_STATE);
     expect(bootstrapped.meta.seaState).toEqual(DEFAULT_SEA_STATE);
 
     const importSeaState = {
@@ -374,7 +371,7 @@ describe("recording auto-stop, empty guard, and dataset switcher", () => {
 
     const active = useAppStore.getState().activeDataset;
     expect(active?.meta.source).toBe("imported-csv");
-    expect(getDatasetSeaState(active)).toEqual(importSeaState);
+    expect(active?.meta.seaState).toEqual(importSeaState);
   });
 
   it("guards empty datasets in replayRecording, loadImported, and selectTrackDataset without crashing", () => {

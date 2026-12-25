@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getDefaultVoyageRepository } from "@/adapters";
 import {
-  MAX_MAGNETIC_VARIATION_DEG,
-  MIN_MAGNETIC_VARIATION_DEG,
+  DEG_TO_RAD,
+  MAX_MAGNETIC_VARIATION_RAD,
+  MIN_MAGNETIC_VARIATION_RAD,
+  RAD_TO_DEG,
   normalizeLocale,
   type AudioStatus,
   type GraphicsQuality,
@@ -59,8 +61,8 @@ export function SettingsModal() {
 
   const speedUnit = useAppStore((state) => state.speedUnit);
   const setSpeedUnit = useAppStore((state) => state.setSpeedUnit);
-  const magneticVariationDeg = useAppStore((state) => state.magneticVariationDeg);
-  const setMagneticVariationDeg = useAppStore((state) => state.setMagneticVariationDeg);
+  const magneticVariationRad = useAppStore((state) => state.magneticVariationRad);
+  const setMagneticVariationRad = useAppStore((state) => state.setMagneticVariationRad);
   const weatherPreset = useAppStore((state) => state.weatherPreset);
   const setWeatherPreset = useAppStore((state) => state.setWeatherPreset);
   const graphicsQuality = useAppStore((state) => state.graphicsQuality);
@@ -79,10 +81,11 @@ export function SettingsModal() {
 
   if (!open) return null;
 
+  const magneticVariationDeg = magneticVariationRad * RAD_TO_DEG;
   const magVarText =
-    magneticVariationDeg === 0
+    magneticVariationRad === 0
       ? t("settings.magVarTrue")
-      : magneticVariationDeg > 0
+      : magneticVariationRad > 0
         ? t("settings.magVarEast", { deg: magneticVariationDeg.toFixed(0) })
         : t("settings.magVarWest", { deg: Math.abs(magneticVariationDeg).toFixed(0) });
 
@@ -167,11 +170,13 @@ export function SettingsModal() {
               type="range"
               data-testid="slider-setting-magvar"
               aria-label={t("settings.magVar")}
-              min={MIN_MAGNETIC_VARIATION_DEG}
-              max={MAX_MAGNETIC_VARIATION_DEG}
+              min={Math.round(MIN_MAGNETIC_VARIATION_RAD * RAD_TO_DEG)}
+              max={Math.round(MAX_MAGNETIC_VARIATION_RAD * RAD_TO_DEG)}
               step={1}
-              value={magneticVariationDeg}
-              onChange={(event) => setMagneticVariationDeg(event.currentTarget.valueAsNumber)}
+              value={Math.round(magneticVariationDeg)}
+              onChange={(event) =>
+                setMagneticVariationRad(event.currentTarget.valueAsNumber * DEG_TO_RAD)
+              }
               className="timeline-range block w-full"
             />
           </div>

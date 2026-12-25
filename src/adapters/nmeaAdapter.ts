@@ -462,7 +462,7 @@ function applyAuxSentence(
 
 /**
  * Parses an NMEA 0183 log (RMC, VTG, HDT, HDM, MWV T/R, MWD, XDR, RSA) into a
- * `CanonicalTelemetryDataset` with full field provenance and structured issues.
+ * `TelemetryDataset` with full field provenance and structured issues.
  */
 export function parseNmea(text: string, options: NmeaParserOptions = {}): TelemetryImportReport {
   const body = text.replace(/^\uFEFF/, "");

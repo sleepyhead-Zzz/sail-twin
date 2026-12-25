@@ -1,7 +1,5 @@
 import {
   DEFAULT_COURSE_SPEC,
-  getDatasetSeaState,
-  resolveDatasetDisplayName,
   type AppMode,
   type DatasetAutoName,
   type DatasetSeaState,
@@ -19,6 +17,7 @@ import {
 } from "@/domain";
 import { collisionChannel, recordingBuffer, telemetryChannel, useAppStore } from "@/store";
 import { getActiveLocale } from "./i18n";
+import { resolveDatasetDisplayName } from "./i18n/sharedLabels";
 import { persistVoyage } from "./voyageLibrary";
 
 let autoStopUnsubscribe: (() => void) | null = null;
@@ -109,12 +108,12 @@ export function ensureRecordingAutoStopSync(): () => void {
   };
 }
 
-/** Tags a dataset and its metadata with a snapshot of the sea state it was generated/parsed against. */
+/** Tags a dataset's metadata with a snapshot of the sea state it was generated/parsed against. */
 export function attachDatasetSeaState(
   dataset: TelemetryDataset,
   fallbackSeaState: DatasetSeaState,
 ): TelemetryDataset {
-  const source = getDatasetSeaState(dataset) ?? fallbackSeaState;
+  const source = dataset.meta.seaState ?? fallbackSeaState;
   const seaState: DatasetSeaState = {
     waveHeightM: source.waveHeightM,
     wavePeriodSec: source.wavePeriodSec,
@@ -122,7 +121,6 @@ export function attachDatasetSeaState(
   };
   return {
     ...dataset,
-    seaState,
     meta: { ...dataset.meta, seaState },
   };
 }

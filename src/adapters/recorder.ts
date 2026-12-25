@@ -12,7 +12,7 @@ import { MISSION_IDS } from "@/domain";
 
 export type { TelemetryExporter } from "@/contracts";
 
-const RECORDING_ROOT_KEYS = new Set(["meta", "fieldProvenance", "frames", "seaState"]);
+const RECORDING_ROOT_KEYS = new Set(["meta", "fieldProvenance", "frames"]);
 const RECORDING_META_KEYS = new Set([
   "id",
   "name",
@@ -108,10 +108,7 @@ function assertRecording(value: unknown): asserts value is TelemetryDataset {
   if (!isPlainObject(value) || !hasOnlyKeys(value, RECORDING_ROOT_KEYS)) {
     throw new Error("Invalid recording");
   }
-  const { meta, fieldProvenance, frames, seaState } = value;
-  if (seaState !== undefined && !validSeaState(seaState)) {
-    throw new Error("Invalid recording");
-  }
+  const { meta, fieldProvenance, frames } = value;
   if (!Array.isArray(frames)) throw new Error("Invalid recording frames");
   if (
     !isPlainObject(meta) ||

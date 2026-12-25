@@ -40,9 +40,9 @@ vi.mock("@react-three/drei", async (importOriginal) => {
           [BOAT_NODE_NAMES.ForestayPivot]: makeAnchor(BOAT_NODE_NAMES.ForestayPivot, 0, 1.3, -5.0),
           [BOAT_NODE_NAMES.HullMesh]: makePartMesh(BOAT_NODE_NAMES.HullMesh),
           [BOAT_NODE_NAMES.KeelMesh]: makePartMesh(BOAT_NODE_NAMES.KeelMesh),
-          RudderBladeMesh: makePartMesh("RudderBladeMesh"),
-          MastMesh: makePartMesh("MastMesh"),
-          BoomMesh: makePartMesh("BoomMesh"),
+          [BOAT_NODE_NAMES.RudderBladeMesh]: makePartMesh(BOAT_NODE_NAMES.RudderBladeMesh),
+          [BOAT_NODE_NAMES.MastMesh]: makePartMesh(BOAT_NODE_NAMES.MastMesh),
+          [BOAT_NODE_NAMES.BoomMesh]: makePartMesh(BOAT_NODE_NAMES.BoomMesh),
         },
       };
     },

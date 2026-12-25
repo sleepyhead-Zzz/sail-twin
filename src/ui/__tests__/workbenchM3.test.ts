@@ -277,7 +277,6 @@ describe("CourseEditorModal helpers, custom course persistence, and rendering", 
     expect(updated.label).toBe("Training Turn");
     expect(updated.anchorX).toBe(25);
     expect(updated.roundingSide).toBe("starboard");
-    expect(updated.rounding).toBe("starboard");
 
     draft = removeMarkFromCourse(draft, addedId);
     expect(draft.marks.length).toBe(base.marks.length);

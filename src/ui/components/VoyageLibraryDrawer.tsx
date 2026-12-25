@@ -1,13 +1,9 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  normalizeLocale,
-  resolveDatasetDisplayName,
-  type ExportFormat,
-  type TelemetryDataset,
-} from "@/contracts";
+import { normalizeLocale, type ExportFormat, type TelemetryDataset } from "@/contracts";
 import { useAppStore } from "@/store";
 import { formatDuration } from "../format";
+import { resolveDatasetDisplayName } from "../i18n/sharedLabels";
 import { selectTrackDataset } from "../recording";
 import { deleteVoyage, downloadDatasetAs, renameVoyage } from "../voyageLibrary";
 import { FOCUS_RING } from "./controls";

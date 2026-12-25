@@ -6,7 +6,6 @@ import {
   MPS_TO_KNOTS,
   RAD_TO_DEG,
   normalizeLocale,
-  resolveDatasetDisplayName,
   type CanonicalTelemetryFrame,
   type VesselProfile,
 } from "@/contracts";
@@ -18,6 +17,7 @@ import {
 } from "@/domain";
 import { useAppStore } from "@/store";
 import { formatSpeed, formatSpeedWithUnit, speedUnitLabel } from "../format";
+import { resolveDatasetDisplayName } from "../i18n/sharedLabels";
 import { GlossaryTerm } from "./GlossaryTerm";
 import { formatPolarEfficiency } from "./TelemetryHud";
 import { ViewportPopover } from "./ViewportPopover";

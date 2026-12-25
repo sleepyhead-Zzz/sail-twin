@@ -51,18 +51,18 @@ describe("HUD formatting", () => {
     expect(formatBearing(359.4 * DEG_TO_RAD)).toBe("359");
     expect(formatBearing(359.7 * DEG_TO_RAD)).toBe("000");
     // +10° East magnetic variation -> 045°T becomes 035°M; 005°T wraps to 355°M
-    expect(formatBearing(45 * DEG_TO_RAD, 10)).toBe("035");
-    expect(formatBearing(5 * DEG_TO_RAD, 10)).toBe("355");
+    expect(formatBearing(45 * DEG_TO_RAD, 10 * DEG_TO_RAD)).toBe("035");
+    expect(formatBearing(5 * DEG_TO_RAD, 10 * DEG_TO_RAD)).toBe("355");
     // -15° West magnetic variation -> 350°T wraps to 005°M
-    expect(formatBearing(350 * DEG_TO_RAD, -15)).toBe("005");
+    expect(formatBearing(350 * DEG_TO_RAD, -15 * DEG_TO_RAD)).toBe("005");
 
     expect(formatBearingWithRef(45 * DEG_TO_RAD, 0, "en")).toBe("045°");
-    expect(formatBearingWithRef(45 * DEG_TO_RAD, 10, "en")).toBe("035°M");
-    expect(formatBearingWithRef(350 * DEG_TO_RAD, -15, "en")).toBe("005°M");
+    expect(formatBearingWithRef(45 * DEG_TO_RAD, 10 * DEG_TO_RAD, "en")).toBe("035°M");
+    expect(formatBearingWithRef(350 * DEG_TO_RAD, -15 * DEG_TO_RAD, "en")).toBe("005°M");
 
     expect(formatBearingWithRef(45 * DEG_TO_RAD, 0, "zh-CN")).toBe("045°");
-    expect(formatBearingWithRef(45 * DEG_TO_RAD, 10, "zh-CN")).toBe("035°磁");
-    expect(formatBearingWithRef(350 * DEG_TO_RAD, -15, "zh-CN")).toBe("005°磁");
+    expect(formatBearingWithRef(45 * DEG_TO_RAD, 10 * DEG_TO_RAD, "zh-CN")).toBe("035°磁");
+    expect(formatBearingWithRef(350 * DEG_TO_RAD, -15 * DEG_TO_RAD, "zh-CN")).toBe("005°磁");
   });
 
   it("formats duration, meters, distances, and compass cardinals in zh-CN and en", () => {
@@ -99,7 +99,7 @@ describe("HUD formatting", () => {
     setAppLocale("zh-CN");
     expect(speedUnitLabel("knots")).toBe("节");
     expect(formatSpeedWithUnit(10 * KNOTS_TO_MPS, "knots")).toBe("10.0 节");
-    expect(formatBearingWithRef(45 * DEG_TO_RAD, 10)).toBe("035°磁");
+    expect(formatBearingWithRef(45 * DEG_TO_RAD, 10 * DEG_TO_RAD)).toBe("035°磁");
     expect(formatDuration(8.5)).toBe("8.5 秒");
     expect(formatMeters(250)).toBe("250 米");
     expect(formatDistance(1852)).toBe("1.00 海里");
@@ -108,7 +108,7 @@ describe("HUD formatting", () => {
     setAppLocale("en");
     expect(speedUnitLabel("knots")).toBe("kn");
     expect(formatSpeedWithUnit(10 * KNOTS_TO_MPS, "knots")).toBe("10.0 kn");
-    expect(formatBearingWithRef(45 * DEG_TO_RAD, 10)).toBe("035°M");
+    expect(formatBearingWithRef(45 * DEG_TO_RAD, 10 * DEG_TO_RAD)).toBe("035°M");
     expect(formatDuration(8.5)).toBe("8.5s");
     expect(formatMeters(250)).toBe("250 m");
     expect(formatDistance(1852)).toBe("1.00 nm");

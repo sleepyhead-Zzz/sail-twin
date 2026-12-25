@@ -109,15 +109,12 @@ describe("telemetry recording", () => {
       expect(JSON.parse(json)).toStrictEqual(withAutoName);
       expect(parseRecordedJson(json)).toStrictEqual(withAutoName);
 
-      const withSeaAndAuto: TelemetryDataset = {
-        ...buildRecordedDataset(frames, {
-          id: `sea-${autoName.kind}`,
-          name: `Auto sea ${autoName.kind} ${autoName.stamp}`,
-          seaState: DEFAULT_SEA_STATE,
-          autoName,
-        }),
+      const withSeaAndAuto: TelemetryDataset = buildRecordedDataset(frames, {
+        id: `sea-${autoName.kind}`,
+        name: `Auto sea ${autoName.kind} ${autoName.stamp}`,
         seaState: DEFAULT_SEA_STATE,
-      };
+        autoName,
+      });
       const seaJson = exportJson(withSeaAndAuto);
       expect(JSON.parse(seaJson)).toStrictEqual(withSeaAndAuto);
       expect(parseRecordedJson(seaJson)).toStrictEqual(withSeaAndAuto);

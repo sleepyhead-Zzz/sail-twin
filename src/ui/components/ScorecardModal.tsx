@@ -5,8 +5,6 @@ import {
   DEFAULT_COURSE_SPEC,
   RAD_TO_DEG,
   normalizeLocale,
-  resolveCollisionTargetLabel,
-  resolveGradeLabel,
   type AppLocale,
   type CourseSpec,
   type MissionGrade,
@@ -16,6 +14,8 @@ import {
 import { COURSE_PRESETS, computeVoyageAnalytics, getVesselProfile } from "@/domain";
 import { useAppStore } from "@/store";
 import { formatClock, formatDuration, formatMeters } from "../format";
+import { createReportLocalizer } from "../i18n/reportLocalizer";
+import { resolveCollisionTargetLabel, resolveGradeLabel } from "../i18n/sharedLabels";
 import { useSafeDialogBackdrop } from "../layers";
 import { trainingController } from "../trainingController";
 import { formatPolarEfficiency } from "./TelemetryHud";
@@ -83,7 +83,7 @@ export function buildScorecardHtmlReport(
     state.activeCourse,
     state.customCourses,
   );
-  return exportScorecardHtml(scorecard, linked, analytics, locale, {
+  return exportScorecardHtml(scorecard, linked, analytics, createReportLocalizer(locale), {
     course,
     speedUnit: speedUnit ?? state.speedUnit,
     ...(missionTitle !== undefined ? { missionTitle } : {}),

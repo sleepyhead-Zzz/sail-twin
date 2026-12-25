@@ -76,9 +76,9 @@ function readModel(nodes: Nodes, modelUrl: string) {
     }),
     hull: requireMesh(nodes, modelUrl, BOAT_NODE_NAMES.HullMesh),
     keel: requireMesh(nodes, modelUrl, BOAT_NODE_NAMES.KeelMesh),
-    rudder: requireMesh(nodes, modelUrl, "RudderBladeMesh"),
-    mast: requireMesh(nodes, modelUrl, "MastMesh"),
-    boom: requireMesh(nodes, modelUrl, "BoomMesh"),
+    rudder: requireMesh(nodes, modelUrl, BOAT_NODE_NAMES.RudderBladeMesh),
+    mast: requireMesh(nodes, modelUrl, BOAT_NODE_NAMES.MastMesh),
+    boom: requireMesh(nodes, modelUrl, BOAT_NODE_NAMES.BoomMesh),
   };
 }
 

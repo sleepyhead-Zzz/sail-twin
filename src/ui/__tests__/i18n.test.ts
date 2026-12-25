@@ -3,13 +3,56 @@ import {
   createBuiltinTrackGenerator,
   createCoachReferenceTrack,
   createDemoComparisonTrack,
+  exportScorecardHtml,
   type TelemetryWorkerErrorCode,
 } from "@/adapters";
 import {
   DEFAULT_COURSE_SPEC,
-  SHARED_GRADE_LABELS,
-  SHARED_UNIT_LABELS,
   TELEMETRY_FIELD_KEYS,
+  createHarborObstacle,
+  type CameraPreset,
+  type CollisionKind,
+  type DatasetAutoName,
+  type DatasetSourceKind,
+  type LiveStreamErrorCode,
+  type MissionGrade,
+  type MissionScorecard,
+  type PenaltyKind,
+  type SpeedUnit,
+} from "@/contracts";
+import {
+  COURSE_PRESETS,
+  MISSION_IDS,
+  MISSION_SPECS,
+  VESSEL_PROFILE_IDS,
+  computeVoyageAnalytics,
+  evaluateMissionRun,
+  getCoursePreset,
+  getMissionSpec,
+  getVesselProfile,
+} from "@/domain";
+import { STORAGE_KEY, i18next, resolveInitialLocale, setAppLocale } from "../i18n";
+import { en } from "../i18n/locales/en";
+import { zhCN } from "../i18n/locales/zh-CN";
+import { createReportLocalizer } from "../i18n/reportLocalizer";
+import {
+  SHARED_AUTO_NAME_PREFIXES,
+  SHARED_COLLISION_KIND_LABELS,
+  SHARED_COURSE_NAMES,
+  SHARED_COURSE_PRESET_NAMES,
+  SHARED_DATASET_LABELS,
+  SHARED_DIMENSION_LABELS,
+  SHARED_GRADE_LABELS,
+  SHARED_MARK_LABELS,
+  SHARED_MISSION_DESCS,
+  SHARED_MISSION_DIFFICULTY,
+  SHARED_MISSION_TITLES,
+  SHARED_OBJECTIVE_LABELS,
+  SHARED_OBSTACLE_LABELS,
+  SHARED_PENALTY_LABELS,
+  SHARED_REPORT_STRINGS,
+  SHARED_UNIT_LABELS,
+  SHARED_VESSEL_LABELS,
   resolveCollisionTargetLabel,
   resolveCourseName,
   resolveCourseNameById,
@@ -18,21 +61,16 @@ import {
   resolveMarkLabel,
   resolveObstacleLabel,
   resolveVesselName,
-  type CameraPreset,
-  type CollisionKind,
-  type DatasetSourceKind,
-  type LiveStreamErrorCode,
-  type MissionGrade,
-  type PenaltyKind,
-  type SpeedUnit,
-} from "@/contracts";
-import { COURSE_PRESETS, MISSION_IDS, MISSION_SPECS, VESSEL_PROFILE_IDS } from "@/domain";
-import { STORAGE_KEY, i18next, resolveInitialLocale, setAppLocale } from "../i18n";
-import { en } from "../i18n/locales/en";
-import { zhCN } from "../i18n/locales/zh-CN";
+} from "../i18n/sharedLabels";
 
 const NON_TEST_SRC_FILES = import.meta.glob<string>(
-  ["../../**/*.{ts,tsx}", "!**/__tests__/**", "!**/*.test.{ts,tsx}", "!../i18n/locales/**"],
+  [
+    "../../**/*.{ts,tsx}",
+    "!**/__tests__/**",
+    "!**/*.test.{ts,tsx}",
+    "!../i18n/locales/**",
+    "!../i18n/sharedLabels.ts",
+  ],
   { query: "?raw", import: "default", eager: true },
 );
 
@@ -876,6 +914,201 @@ describe("exhaustive SSOT completeness", () => {
     expect(zhFallback).toBe(zhBoundary);
     expect(enFallback).toBe(enBoundary);
   });
+
+  it("keeps en and zh-CN shared label tables structurally isomorphic and non-empty", () => {
+    const tables = [
+      SHARED_VESSEL_LABELS,
+      SHARED_COURSE_PRESET_NAMES,
+      SHARED_COURSE_NAMES,
+      SHARED_MARK_LABELS,
+      SHARED_OBSTACLE_LABELS,
+      SHARED_DATASET_LABELS,
+      SHARED_AUTO_NAME_PREFIXES,
+      SHARED_MISSION_TITLES,
+      SHARED_MISSION_DESCS,
+      SHARED_MISSION_DIFFICULTY,
+      SHARED_OBJECTIVE_LABELS,
+      SHARED_DIMENSION_LABELS,
+      SHARED_PENALTY_LABELS,
+      SHARED_COLLISION_KIND_LABELS,
+      SHARED_GRADE_LABELS,
+      SHARED_REPORT_STRINGS,
+    ] as const;
+
+    for (const table of tables) {
+      const enKeys = Object.keys(table.en).sort();
+      const zhKeys = Object.keys(table["zh-CN"]).sort();
+      expect(zhKeys).toEqual(enKeys);
+      for (const key of enKeys) {
+        expect((table.en as Record<string, string>)[key]!.trim().length).toBeGreaterThan(0);
+        expect((table["zh-CN"] as Record<string, string>)[key]!.trim().length).toBeGreaterThan(0);
+      }
+    }
+
+    expect(Object.keys(SHARED_MARK_LABELS.en)).toHaveLength(15);
+    expect(Object.keys(SHARED_OBSTACLE_LABELS.en)).toHaveLength(9);
+    expect(Object.keys(SHARED_DATASET_LABELS.en)).toHaveLength(7);
+    expect(Object.keys(SHARED_OBJECTIVE_LABELS.en)).toHaveLength(11);
+    expect(Object.keys(SHARED_DIMENSION_LABELS.en)).toHaveLength(5);
+  });
+
+  it("preserves custom renames, special replacement tokens, and structured autoName values", () => {
+    expect(
+      resolveCourseName({ id: "course-windward-leeward", name: "Club Cup Heat 2" }, "zh-CN"),
+    ).toBe("Club Cup Heat 2");
+    expect(resolveMarkLabel({ id: "wl-windward", label: "North Pin" }, "zh-CN")).toBe("North Pin");
+    expect(resolveObstacleLabel({ id: "bw-west", label: "Outer Wall" }, "zh-CN")).toBe(
+      "Outer Wall",
+    );
+
+    const wlCourse = {
+      id: "course-windward-leeward",
+      name: "Windward-Leeward Course",
+      marks: [{ ...DEFAULT_COURSE_SPEC.marks[0]!, id: "wl-windward", label: "Windward Mark" }],
+      obstacles: [
+        createHarborObstacle({
+          id: "bw-west",
+          label: "West Breakwater",
+          kind: "breakwater",
+          x: -88,
+          z: 0,
+          halfWidthM: 60,
+          halfLengthM: 6,
+          heightM: 7.5,
+        }),
+      ],
+    };
+    expect(resolveCollisionTargetLabel("buoy", "wl-windward", wlCourse, "zh-CN")).toBe("上风标");
+    expect(resolveCollisionTargetLabel("breakwater", "bw-west", wlCourse, "zh-CN")).toBe(
+      "西防波堤",
+    );
+    expect(resolveCollisionTargetLabel("irons-stall", "irons", wlCourse, "zh-CN")).toBe("禁风区");
+    expect(resolveCollisionTargetLabel("irons-stall", "irons", wlCourse, "en")).toBe("No-Go Zone");
+    expect(
+      resolveCollisionTargetLabel(
+        "boundary",
+        "custom-1",
+        { id: "custom-1", name: "Cup $& Final", marks: [], obstacles: [] },
+        "en",
+      ),
+    ).toBe("Cup $& Final boundary");
+    expect(
+      resolveCollisionTargetLabel(
+        "boundary",
+        "custom-1",
+        { id: "custom-1", name: "Cup $$ Final", marks: [], obstacles: [] },
+        "zh-CN",
+      ),
+    ).toBe("Cup $$ Final安全边界");
+
+    const recAuto: DatasetAutoName = { kind: "recorded", stamp: "14:22:05" };
+    const liveAuto: DatasetAutoName = { kind: "live", stamp: "14:25:10" };
+    const missionAuto: DatasetAutoName = {
+      kind: "mission",
+      missionId: "windward-leeward",
+      stamp: "14:30:00",
+    };
+    expect(
+      resolveDatasetDisplayName(
+        { id: "rec-1", name: "fallback", source: "recorded", autoName: recAuto },
+        "zh-CN",
+      ),
+    ).toBe("仿真录制 14:22:05");
+    expect(
+      resolveDatasetDisplayName(
+        { id: "live-1", name: "fallback", source: "recorded", autoName: liveAuto },
+        "en",
+      ),
+    ).toBe("Live stream 14:25:10");
+    expect(
+      resolveDatasetDisplayName(
+        { id: "m-1", name: "fallback", source: "recorded", autoName: missionAuto },
+        "zh-CN",
+      ),
+    ).toBe("上下风绕标赛考核 14:30:00");
+  });
+
+  it("localizes full offline HTML reports via createReportLocalizer in zh-CN and en with zero leaks", () => {
+    const spec = getMissionSpec("windward-leeward");
+    const course = getCoursePreset("windward-leeward");
+    const vessel = getVesselProfile(spec.vesselProfileId);
+    const dataset = createCoachReferenceTrack("windward-leeward");
+    const analytics = computeVoyageAnalytics(dataset, vessel);
+    const baseScorecard = evaluateMissionRun(spec, dataset.frames, [], null, vessel, { course });
+    const scorecard: MissionScorecard = {
+      ...baseScorecard,
+      distanceM: 2240,
+      penalties: [
+        {
+          id: "pen-boundary",
+          kind: "boundary",
+          points: 15,
+          timestampSec: 12,
+          targetId: "course-windward-leeward",
+        },
+        {
+          id: "pen-buoy",
+          kind: "buoy",
+          points: 10,
+          timestampSec: 25,
+          targetId: "wl-windward",
+        },
+        {
+          id: "pen-bw",
+          kind: "breakwater",
+          points: 20,
+          timestampSec: 38,
+          targetId: "bw-west",
+        },
+        {
+          id: "pen-irons",
+          kind: "irons-stall",
+          points: 5,
+          timestampSec: 50,
+          targetId: "irons",
+        },
+      ],
+    };
+
+    const htmlZh = exportScorecardHtml(
+      scorecard,
+      dataset,
+      analytics,
+      createReportLocalizer("zh-CN"),
+      { course },
+    );
+    expect(htmlZh).toContain('lang="zh-CN"');
+    expect(htmlZh).toContain("11m 龙骨赛船");
+    expect(htmlZh).toContain("上下风赛道");
+    expect(htmlZh).toContain("教练参考 — 上下风绕标赛考核");
+    expect(htmlZh).toContain("<strong>航迹：</strong>");
+    expect(htmlZh).toContain(">上风标</text>");
+    expect(htmlZh).toContain("上下风赛道安全边界");
+    expect(htmlZh).toContain("<td>上风标</td>");
+    expect(htmlZh).toContain("<td>西防波堤</td>");
+    expect(htmlZh).toContain("<td>禁风区</td>");
+    expect(htmlZh).toContain("节");
+    expect(htmlZh).toContain("海里");
+    expect(htmlZh).toContain("真风速");
+    expect(htmlZh).not.toContain("course-windward-leeward");
+    expect(htmlZh).not.toContain("wl-windward");
+    expect(htmlZh).not.toContain("bw-west");
+    expect(htmlZh).not.toContain("Course Completion");
+    expect(htmlZh).not.toContain(" kn");
+
+    const htmlEnMps = exportScorecardHtml(
+      scorecard,
+      dataset,
+      analytics,
+      createReportLocalizer("en"),
+      { course, speedUnit: "mps" },
+    );
+    expect(htmlEnMps).toContain('lang="en"');
+    expect(htmlEnMps).toContain("11m Racing Keelboat");
+    expect(htmlEnMps).toContain("TWS ");
+    expect(htmlEnMps).toContain("m/s");
+    expect(htmlEnMps).not.toContain(" kn");
+  });
 });
 
 describe("dead-key detector", () => {
@@ -928,12 +1161,16 @@ describe("static source anti-leak scanner (HARD GATE)", () => {
     expect(scanSourceForLeaks("sample.tsx", cleanCommentsOnly)).toEqual([]);
   });
 
-  it("forbids raw CJK characters, CJK unicode escapes, Chinese full-width punctuation, and inline isZh branches in src/ui and src/scene", () => {
+  it("forbids raw CJK characters, CJK unicode escapes, Chinese full-width punctuation, and inline isZh branches in non-dictionary src/ modules", () => {
     const scannedEntries = Object.entries(NON_TEST_SRC_FILES).filter(
-      ([relPath]) => relPath.startsWith("../../ui/") || relPath.startsWith("../../scene/"),
+      ([relPath]) =>
+        relPath.startsWith("../../contracts/") ||
+        relPath.startsWith("../../adapters/") ||
+        relPath.startsWith("../../ui/") ||
+        relPath.startsWith("../../scene/"),
     );
 
-    expect(scannedEntries.length).toBeGreaterThan(40);
+    expect(scannedEntries.length).toBeGreaterThan(50);
 
     const violations: string[] = [];
     for (const [relPath, source] of scannedEntries) {

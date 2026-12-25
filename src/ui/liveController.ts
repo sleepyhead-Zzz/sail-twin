@@ -5,7 +5,6 @@ import {
   type ResilientVoyageRepository,
 } from "@/adapters";
 import {
-  resolveDatasetDisplayName,
   type DatasetAutoName,
   type LiveConnectionConfig,
   type TelemetryDataset,
@@ -13,6 +12,7 @@ import {
 } from "@/contracts";
 import { liveBuffer, recordingBuffer, useAppStore } from "@/store";
 import { getActiveLocale } from "./i18n";
+import { resolveDatasetDisplayName } from "./i18n/sharedLabels";
 import {
   clearObstacleCourse,
   ensureRecordingAutoStopSync,

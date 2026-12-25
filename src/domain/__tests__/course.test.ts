@@ -58,7 +58,7 @@ describe("COURSE_PRESETS", () => {
       expect(course.marks.length).toBeGreaterThanOrEqual(4);
       expect(course.startGate).toBeDefined();
       expect(course.finishGate).toBeDefined();
-      expect(course.boundsRadiusM).toBeGreaterThan(200);
+      expect(course.boundary?.radiusM).toBeGreaterThan(200);
       expect(course.spawnPose).toBeDefined();
       expect(isOutOfCourseBounds(course.spawnPose!, course)).toBe(false);
     }
@@ -116,20 +116,17 @@ describe("stepMarkRounding", () => {
     tetherDampingNspm: 180,
     tetherLengthM: 4.5,
     roundingSide: "port",
-    rounding: "port",
   };
 
   const stbdMark: CourseMarkSpec = {
     ...portMark,
     id: "m-stbd",
     roundingSide: "starboard",
-    rounding: "starboard",
   };
   const gateMark: CourseMarkSpec = {
     ...portMark,
     id: "m-gate",
     roundingSide: "gate",
-    rounding: "gate",
   };
 
   it("counts counter-clockwise port rounding and strictly rejects clockwise wrong-side rounding", () => {

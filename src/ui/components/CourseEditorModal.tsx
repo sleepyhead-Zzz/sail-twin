@@ -2,8 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   normalizeLocale,
-  resolveCourseName,
-  resolveMarkLabel,
   type AppLocale,
   type CourseMarkSpec,
   type CourseSpec,
@@ -17,6 +15,7 @@ import {
 } from "@/domain";
 import { collisionChannel, useAppStore } from "@/store";
 import { i18next } from "../i18n";
+import { resolveCourseName, resolveMarkLabel } from "../i18n/sharedLabels";
 import { useSafeDialogBackdrop } from "../layers";
 import { restartTrackAt, switchMode } from "../recording";
 import { persistCustomCourse, removeCustomCourse } from "../voyageLibrary";
@@ -53,13 +52,12 @@ export function addMarkToCourse(course: CourseSpec, defaultLabel?: string): Cour
     tetherDampingNspm: 180,
     tetherLengthM: 4.5,
     roundingSide: "port",
-    rounding: "port",
     color: "#f97316",
   };
   return { ...course, marks: [...course.marks, mark] };
 }
 
-/** Updates one mark in a course draft, syncing `roundingSide` and `rounding`. */
+/** Updates one mark in a course draft. */
 export function updateMarkInCourse(
   course: CourseSpec,
   markId: string,
@@ -69,12 +67,9 @@ export function updateMarkInCourse(
     ...course,
     marks: course.marks.map((mark) => {
       if (mark.id !== markId) return mark;
-      const roundingSide = patch.roundingSide ?? mark.roundingSide;
       return {
         ...mark,
         ...patch,
-        roundingSide,
-        rounding: roundingSide,
       };
     }),
   };

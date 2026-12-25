@@ -1,13 +1,13 @@
 import { useTranslation } from "react-i18next";
 import {
   normalizeLocale,
-  resolveDatasetDisplayName,
   type AppLocale,
   type AppMode,
   type TelemetryDatasetMeta,
 } from "@/contracts";
 import { useAppStore } from "@/store";
 import { formatDuration } from "../format";
+import { resolveDatasetDisplayName } from "../i18n/sharedLabels";
 import { selectTrackDataset, switchMode } from "../recording";
 import { FOCUS_RING, SegmentedControl } from "./controls";
 

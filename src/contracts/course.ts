@@ -62,8 +62,6 @@ export interface CourseMarkSpec {
   readonly tetherLengthM: number;
   /** Required race/training rounding side. */
   readonly roundingSide: RoundingDirection;
-  /** Optional alias kept synced with `roundingSide`. */
-  readonly rounding?: RoundingDirection;
   /** Optional display accent color hex string. */
   readonly color?: string;
   /** Optional 3D hull half-extents (m) for non-cylindrical marks such as a committee boat. */
@@ -145,11 +143,6 @@ export function createHarborObstacle(input: HarborObstacleInput): HarborObstacle
   };
 }
 
-export interface CourseStartLineSpec {
-  readonly portPinId: string;
-  readonly starboardCommitteeId: string;
-}
-
 export interface CourseBoundarySpec {
   readonly centerX: number;
   readonly centerZ: number;
@@ -171,15 +164,12 @@ export interface CourseSpec {
   readonly obstacles: readonly HarborObstacleSpec[];
   readonly startGate?: CourseGateSpec;
   readonly finishGate?: CourseGateSpec;
-  readonly startLine?: CourseStartLineSpec;
-  /** Circular course boundary radius in metres (centered at boundary or origin). */
-  readonly boundsRadiusM?: number;
   readonly boundary?: CourseBoundarySpec;
   readonly spawnPose?: CourseSpawnPose;
 }
 
 /** Default open-water course aligned with the built-in track's two turning marks. */
-export const DEFAULT_COURSE_MARKS: readonly CourseMarkSpec[] = [
+const DEFAULT_COURSE_MARKS: readonly CourseMarkSpec[] = [
   {
     id: "mark-windward",
     label: "Windward Mark",
@@ -193,7 +183,6 @@ export const DEFAULT_COURSE_MARKS: readonly CourseMarkSpec[] = [
     tetherDampingNspm: 180,
     tetherLengthM: 4.5,
     roundingSide: "starboard",
-    rounding: "starboard",
     color: "#f97316",
   },
   {
@@ -209,7 +198,6 @@ export const DEFAULT_COURSE_MARKS: readonly CourseMarkSpec[] = [
     tetherDampingNspm: 180,
     tetherLengthM: 4.5,
     roundingSide: "starboard",
-    rounding: "starboard",
     color: "#f97316",
   },
 ];
@@ -220,7 +208,6 @@ export const DEFAULT_COURSE_SPEC: CourseSpec = {
   presetId: "custom",
   marks: DEFAULT_COURSE_MARKS,
   obstacles: [],
-  boundsRadiusM: 600,
   boundary: { centerX: 0, centerZ: 0, radiusM: 600 },
 };
 

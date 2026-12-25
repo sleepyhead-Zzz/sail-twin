@@ -74,11 +74,7 @@ export interface TelemetryDataset {
   readonly meta: TelemetryDatasetMeta;
   readonly fieldProvenance: FieldProvenance;
   readonly frames: readonly CanonicalTelemetryFrame[];
-  /** Optional dataset-level sea state used by replay ocean rendering and HUD readouts. */
-  readonly seaState?: DatasetSeaState;
 }
-
-export type CanonicalTelemetryDataset = TelemetryDataset;
 
 /** Snapshot of one vessel's pose and rig state for multi-vessel / ghost-boat rendering. */
 export interface VesselPoseSnapshot {
@@ -108,12 +104,6 @@ export type MutableVesselPoseSnapshot = {
   readonly [writableVesselPose]: true;
 };
 
-export function getDatasetSeaState(
-  dataset: TelemetryDataset | null | undefined,
-): DatasetSeaState | null {
-  return dataset?.seaState ?? dataset?.meta.seaState ?? null;
-}
-
 export function createNeutralVesselPoseSnapshot(
   overrides?: Partial<VesselPoseSnapshot>,
 ): MutableVesselPoseSnapshot {
@@ -137,29 +127,6 @@ export function createNeutralVesselPoseSnapshot(
     apparentWindSpeedMps: 0,
     ...overrides,
   } as MutableVesselPoseSnapshot;
-}
-
-export function copyVesselPoseSnapshot(
-  target: MutableVesselPoseSnapshot,
-  source: VesselPoseSnapshot,
-): void {
-  target.vesselId = source.vesselId;
-  target.label = source.label;
-  target.color = source.color;
-  target.active = source.active;
-  target.timestampSec = source.timestampSec;
-  target.x = source.x;
-  target.y = source.y;
-  target.z = source.z;
-  target.headingRad = source.headingRad;
-  target.pitchRad = source.pitchRad;
-  target.rollRad = source.rollRad;
-  target.sogMps = source.sogMps;
-  target.mainSailAngleRad = source.mainSailAngleRad;
-  target.jibSailAngleRad = source.jibSailAngleRad;
-  target.rudderAngleRad = source.rudderAngleRad;
-  target.apparentWindAngleRad = source.apparentWindAngleRad;
-  target.apparentWindSpeedMps = source.apparentWindSpeedMps;
 }
 
 export function createNeutralTelemetryFrame(

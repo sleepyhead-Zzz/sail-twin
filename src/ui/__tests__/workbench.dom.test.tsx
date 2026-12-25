@@ -173,7 +173,7 @@ describe("SettingsModal + localStorage persistence", () => {
     expect(store.weatherPreset).toBe("dusk");
     expect(store.graphicsQuality).toBe("low");
     expect(store.audioVolume).toBeCloseTo(0.4, 5);
-    expect(store.magneticVariationDeg).toBe(12);
+    expect(store.magneticVariationRad).toBeCloseTo(12 * DEG_TO_RAD, 10);
 
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     expect(raw).not.toBeNull();
@@ -183,8 +183,8 @@ describe("SettingsModal + localStorage persistence", () => {
       weatherPreset: "dusk",
       graphicsQuality: "low",
       audioVolume: 0.4,
-      magneticVariationDeg: 12,
     });
+    expect(persisted.magneticVariationRad).toBeCloseTo(12 * DEG_TO_RAD, 10);
 
     // Reflects real audioStatus blocked warning inside SettingsModal & header button.
     useAppStore.getState().setAudioStatus("blocked");
@@ -234,7 +234,7 @@ describe("SettingsModal + localStorage persistence", () => {
     await waitFor(async () => {
       expect(useAppStore.getState().speedUnit).toBe("knots");
       expect(useAppStore.getState().weatherPreset).toBe("golden");
-      expect(useAppStore.getState().magneticVariationDeg).toBe(0);
+      expect(useAppStore.getState().magneticVariationRad).toBe(0);
       expect(await repo.listScorecards()).toEqual([]);
       expect(await repo.listCourses()).toEqual([]);
     });
@@ -246,7 +246,7 @@ describe("SettingsModal + localStorage persistence", () => {
       SETTINGS_STORAGE_KEY,
       JSON.stringify({
         speedUnit: "mps",
-        magneticVariationDeg: 10,
+        magneticVariationRad: 10 * DEG_TO_RAD,
         graphicsQuality: "high",
         audioVolume: 0.25,
         weatherPreset: "squall",
@@ -263,7 +263,7 @@ describe("SettingsModal + localStorage persistence", () => {
     await waitFor(() => {
       const state = useAppStore.getState();
       expect(state.speedUnit).toBe("mps");
-      expect(state.magneticVariationDeg).toBe(10);
+      expect(state.magneticVariationRad).toBeCloseTo(10 * DEG_TO_RAD, 10);
       expect(state.weatherPreset).toBe("squall");
       expect(state.audioVolume).toBeCloseTo(0.25, 5);
     });

@@ -60,7 +60,6 @@ function stripAutoName<T extends { readonly autoName?: DatasetAutoName }>(
 function cloneDataset(dataset: TelemetryDataset): TelemetryDataset {
   const originGeo = dataset.meta.originGeo ? { ...dataset.meta.originGeo } : null;
   const metaSeaState = dataset.meta.seaState ? { ...dataset.meta.seaState } : undefined;
-  const datasetSeaState = dataset.seaState ? { ...dataset.seaState } : undefined;
   const autoName = cloneAutoName(dataset.meta.autoName);
   return {
     meta: {
@@ -76,7 +75,6 @@ function cloneDataset(dataset: TelemetryDataset): TelemetryDataset {
     },
     fieldProvenance: { ...dataset.fieldProvenance },
     frames: dataset.frames.map((frame) => ({ ...frame })),
-    ...(datasetSeaState !== undefined && { seaState: datasetSeaState }),
   };
 }
 
@@ -133,7 +131,6 @@ function cloneCourse(course: CourseSpec): CourseSpec {
         starboard: { ...course.finishGate.starboard },
       },
     }),
-    ...(course.startLine !== undefined && { startLine: { ...course.startLine } }),
     ...(course.boundary !== undefined && { boundary: { ...course.boundary } }),
     ...(course.spawnPose !== undefined && { spawnPose: { ...course.spawnPose } }),
   };
@@ -145,11 +142,7 @@ function buildSummary(
   existingSavedAtMs?: number,
 ): VoyageSummaryMeta {
   const originGeo = dataset.meta.originGeo ? { ...dataset.meta.originGeo } : null;
-  const seaState = dataset.meta.seaState
-    ? { ...dataset.meta.seaState }
-    : dataset.seaState
-      ? { ...dataset.seaState }
-      : undefined;
+  const seaState = dataset.meta.seaState ? { ...dataset.meta.seaState } : undefined;
   const autoName = cloneAutoName(dataset.meta.autoName);
   return {
     id: dataset.meta.id,

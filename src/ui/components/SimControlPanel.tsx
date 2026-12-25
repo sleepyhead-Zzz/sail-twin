@@ -4,7 +4,6 @@ import {
   DEG_TO_RAD,
   RAD_TO_DEG,
   SEA_STATE_PRESETS,
-  SHARED_UNIT_LABELS,
   normalizeLocale,
   type AppLocale,
   type AutopilotMode,
@@ -18,6 +17,7 @@ import {
 import { deriveSeaStateFromWind, normalizeAngle2Pi } from "@/domain";
 import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { formatBearingWithRef, formatSidedDeg, formatSpeedWithUnit } from "../format";
+import { SHARED_UNIT_LABELS } from "../i18n/sharedLabels";
 import { resetSimulation } from "../recording";
 import { trainingController } from "../trainingController";
 import { GlossaryTerm } from "./GlossaryTerm";
@@ -344,18 +344,18 @@ function ToggleSwitch({
 
 function AutopilotTargetReadout({
   autopilot,
-  magVarDeg,
+  magVarRad,
   locale,
 }: {
   autopilot: AutopilotState;
-  magVarDeg: number;
+  magVarRad: number;
   locale: AppLocale;
 }) {
   const { t } = useTranslation();
   if (autopilot.mode === "heading") {
     return (
       <span data-testid="ap-target-readout" className="font-mono text-xs text-cyan-200">
-        {formatBearingWithRef(autopilot.targetRad, magVarDeg, locale)}
+        {formatBearingWithRef(autopilot.targetRad, magVarRad, locale)}
       </span>
     );
   }
@@ -415,7 +415,7 @@ export function SimControlPanel({
   const vesselProfileId = useAppStore((state) => state.vesselProfileId);
   const setVesselProfileId = useAppStore((state) => state.setVesselProfileId);
   const speedUnit = useAppStore((state) => state.speedUnit);
-  const magVarDeg = useAppStore((state) => state.magneticVariationDeg);
+  const magVarRad = useAppStore((state) => state.magneticVariationRad);
   const wind = useAppStore((state) => state.wind);
   const windVariation = useAppStore((state) => state.windVariation);
   const setWindVariation = useAppStore((state) => state.setWindVariation);
@@ -571,7 +571,7 @@ export function SimControlPanel({
               min={0}
               max={360}
               step={1}
-              valueText={formatBearingWithRef(wind.trueWindDirRad, magVarDeg, locale)}
+              valueText={formatBearingWithRef(wind.trueWindDirRad, magVarRad, locale)}
               // Bearings live in [0, 2π), so the far end of the slider is north again.
               onChange={(deg) =>
                 updateWindWithCoupling({ trueWindDirRad: (deg % 360) * DEG_TO_RAD })
@@ -638,7 +638,7 @@ export function SimControlPanel({
                 </span>
                 <span>
                   <span className="text-slate-400">{t("sim.seaDirShort")}</span>{" "}
-                  {formatBearingWithRef(seaState.waveDirRad, magVarDeg, locale)}
+                  {formatBearingWithRef(seaState.waveDirRad, magVarRad, locale)}
                 </span>
               </div>
             ) : (
@@ -672,7 +672,7 @@ export function SimControlPanel({
                   min={0}
                   max={360}
                   step={1}
-                  valueText={formatBearingWithRef(seaState.waveDirRad, magVarDeg, locale)}
+                  valueText={formatBearingWithRef(seaState.waveDirRad, magVarRad, locale)}
                   onChange={(deg) => setSeaState({ waveDirRad: (deg % 360) * DEG_TO_RAD })}
                 />
               </div>
@@ -703,7 +703,7 @@ export function SimControlPanel({
               min={0}
               max={360}
               step={1}
-              valueText={formatBearingWithRef(current.setDirRad, magVarDeg, locale)}
+              valueText={formatBearingWithRef(current.setDirRad, magVarRad, locale)}
               onChange={(deg) => setCurrent({ setDirRad: (deg % 360) * DEG_TO_RAD })}
             />
           </section>
@@ -719,7 +719,7 @@ export function SimControlPanel({
                 {autopilot.mode !== "off" && (
                   <AutopilotTargetReadout
                     autopilot={autopilot}
-                    magVarDeg={magVarDeg}
+                    magVarRad={magVarRad}
                     locale={locale}
                   />
                 )}

@@ -1,7 +1,7 @@
 import { createDemoComparisonTrack } from "@/adapters";
-import { resolveDatasetDisplayName } from "@/contracts";
 import { useAppStore } from "@/store";
 import { getActiveLocale } from "./i18n";
+import { resolveDatasetDisplayName } from "./i18n/sharedLabels";
 import { liveController } from "./liveController";
 import { selectTrackDataset, switchMode } from "./recording";
 import { trainingController } from "./trainingController";

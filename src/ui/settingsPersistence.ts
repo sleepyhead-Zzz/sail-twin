@@ -27,7 +27,7 @@ export function loadPersistedSettings(): Partial<PersistedSettings> {
     if (!isRecord(parsed)) return {};
     const result: {
       speedUnit?: SpeedUnit;
-      magneticVariationDeg?: number;
+      magneticVariationRad?: number;
       graphicsQuality?: GraphicsQuality;
       audioVolume?: number;
       weatherPreset?: WeatherPresetId;
@@ -39,10 +39,10 @@ export function loadPersistedSettings(): Partial<PersistedSettings> {
       result.speedUnit = parsed.speedUnit as SpeedUnit;
     }
     if (
-      typeof parsed.magneticVariationDeg === "number" &&
-      Number.isFinite(parsed.magneticVariationDeg)
+      typeof parsed.magneticVariationRad === "number" &&
+      Number.isFinite(parsed.magneticVariationRad)
     ) {
-      result.magneticVariationDeg = parsed.magneticVariationDeg;
+      result.magneticVariationRad = parsed.magneticVariationRad;
     }
     if (
       typeof parsed.graphicsQuality === "string" &&
@@ -96,7 +96,7 @@ export function snapshotStoreSettings(): PersistedSettings {
   const s = useAppStore.getState();
   return {
     speedUnit: s.speedUnit,
-    magneticVariationDeg: s.magneticVariationDeg,
+    magneticVariationRad: s.magneticVariationRad,
     graphicsQuality: s.graphicsQuality,
     audioVolume: s.audioVolume,
     weatherPreset: s.weatherPreset,

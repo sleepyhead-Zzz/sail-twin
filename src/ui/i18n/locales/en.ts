@@ -8,7 +8,7 @@ import {
   SHARED_OBJECTIVE_LABELS,
   SHARED_PENALTY_LABELS,
   SHARED_VESSEL_LABELS,
-} from "@/contracts";
+} from "../sharedLabels";
 
 /** Source dictionary: its keys and placeholders define what every other locale must provide. */
 export const en = {

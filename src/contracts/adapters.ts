@@ -1,9 +1,4 @@
-import type {
-  CanonicalTelemetryFrame,
-  TelemetryDataset,
-  TelemetryDatasetMeta,
-  TelemetryFieldKey,
-} from "./telemetry";
+import type { TelemetryDataset, TelemetryDatasetMeta, TelemetryFieldKey } from "./telemetry";
 
 export type TelemetryFormat = "csv" | "json" | "nmea" | "gpx";
 export type ExportFormat = "json" | "csv" | "gpx";
@@ -45,12 +40,6 @@ export interface TrackGenerator {
 
 export interface TelemetryExporter {
   exportJson(dataset: TelemetryDataset): string;
-}
-
-export interface TelemetryRecorder {
-  start(): void;
-  append(frame: CanonicalTelemetryFrame): void;
-  stop(): TelemetryDataset;
 }
 
 export interface VoyageSummaryMeta extends TelemetryDatasetMeta {

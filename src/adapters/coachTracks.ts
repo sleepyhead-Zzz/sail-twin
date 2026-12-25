@@ -6,7 +6,7 @@ import {
   MAX_RUDDER_RAD,
   createDefaultFieldProvenance,
   createNeutralTelemetryFrame,
-  type CanonicalTelemetryDataset,
+  type TelemetryDataset,
   type CanonicalTelemetryFrame,
   type GeoCoord,
   type MissionId,
@@ -71,7 +71,7 @@ function buildCanonicalTrack(
     readonly courseId: string;
     readonly maxHeelRad?: number;
   },
-): CanonicalTelemetryDataset {
+): TelemetryDataset {
   const waves = createWaveFieldSampler();
   const windModel = createWindModel();
   const maxHeel = options.maxHeelRad ?? MAX_COACH_HEEL_RAD;
@@ -163,7 +163,6 @@ function buildCanonicalTrack(
       seaState: options.seaState,
       courseId: options.courseId,
     },
-    seaState: options.seaState,
     fieldProvenance: createDefaultFieldProvenance("derived"),
     frames,
   };
@@ -329,7 +328,7 @@ function synthesizeHeadingSchedule(
  * training missions (`tack-drill`, `gybe-trim`, `windward-leeward`, `heavy-weather`,
  * `harbor-approach`). Every reference track completes its mission objectives cleanly.
  */
-export function createCoachReferenceTrack(missionId: MissionId): CanonicalTelemetryDataset {
+export function createCoachReferenceTrack(missionId: MissionId): TelemetryDataset {
   const spec = getMissionSpec(missionId);
   const vessel = getVesselProfile(spec.vesselProfileId);
   let samples: RawPoseSample[];
@@ -481,7 +480,7 @@ export function createCoachReferenceTrack(missionId: MissionId): CanonicalTeleme
  * Generates a 60-second rival yacht comparison track matched to the built-in regatta dataset
  * (same origin, wind, sea state, and 20 Hz duration) for Demo Pack #1 dual-boat debriefing.
  */
-export function createDemoComparisonTrack(seed = 2027): CanonicalTelemetryDataset {
+export function createDemoComparisonTrack(seed = 2027): TelemetryDataset {
   const waves = createWaveFieldSampler();
   const wind = createWindModel();
   const originGeo = createGeoProjector().localToGeo(
@@ -573,7 +572,6 @@ export function createDemoComparisonTrack(seed = 2027): CanonicalTelemetryDatase
       originGeo,
       seaState: DEFAULT_SEA_STATE,
     },
-    seaState: DEFAULT_SEA_STATE,
     fieldProvenance: createDefaultFieldProvenance(),
     frames,
   };

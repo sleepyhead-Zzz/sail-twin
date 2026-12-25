@@ -14,7 +14,6 @@ import {
   type TelemetryWorkerErrorCode,
 } from "@/adapters";
 import {
-  SHARED_UNIT_LABELS,
   TELEMETRY_FIELD_KEYS,
   normalizeLocale,
   type FieldMappingSpec,
@@ -24,6 +23,7 @@ import {
   type TelemetryFormat,
 } from "@/contracts";
 import { useAppStore } from "@/store";
+import { SHARED_UNIT_LABELS } from "../i18n/sharedLabels";
 import {
   formatBearing,
   formatClock,

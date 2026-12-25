@@ -8,7 +8,7 @@ import {
   SHARED_OBJECTIVE_LABELS,
   SHARED_PENALTY_LABELS,
   SHARED_VESSEL_LABELS,
-} from "@/contracts";
+} from "../sharedLabels";
 import type { Dictionary } from "./en";
 
 export const zhCN: Dictionary = {

@@ -1,13 +1,7 @@
 import { Component, Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { createDemoComparisonTrack } from "@/adapters";
-import {
-  normalizeLocale,
-  resolveDatasetDisplayName,
-  type AppMode,
-  type ViewMode,
-  type WeatherPresetId,
-} from "@/contracts";
+import { normalizeLocale, type AppMode, type ViewMode, type WeatherPresetId } from "@/contracts";
 import { computePointPolarMetrics, getVesselProfile } from "@/domain";
 import { telemetryChannel, useAppStore, useThrottledTelemetry } from "@/store";
 import { CollisionNotice } from "./components/CollisionNotice";
@@ -28,6 +22,7 @@ import { useIsCoarsePointer, useViewportTier, type ViewportTier } from "./hooks/
 import { useVoyageLibrary } from "./hooks/useVoyageLibrary";
 import { useWorkbenchShortcuts } from "./hooks/useWorkbenchShortcuts";
 import { getActiveLocale, setAppLocale } from "./i18n";
+import { resolveDatasetDisplayName } from "./i18n/sharedLabels";
 import { Z_LAYER } from "./layers";
 import { liveController } from "./liveController";
 import { hasDismissedOnboarding, markOnboardingDismissed } from "./onboardingPersistence";
@@ -172,7 +167,7 @@ function useSettingsPersistence(): void {
     return useAppStore.subscribe((state) => {
       if (
         state.speedUnit === last.speedUnit &&
-        state.magneticVariationDeg === last.magneticVariationDeg &&
+        state.magneticVariationRad === last.magneticVariationRad &&
         state.graphicsQuality === last.graphicsQuality &&
         state.audioVolume === last.audioVolume &&
         state.weatherPreset === last.weatherPreset
@@ -181,7 +176,7 @@ function useSettingsPersistence(): void {
       }
       last = {
         speedUnit: state.speedUnit,
-        magneticVariationDeg: state.magneticVariationDeg,
+        magneticVariationRad: state.magneticVariationRad,
         graphicsQuality: state.graphicsQuality,
         audioVolume: state.audioVolume,
         weatherPreset: state.weatherPreset,
@@ -1234,7 +1229,7 @@ function PresentationOverlay() {
   const locale = normalizeLocale(i18n.language);
   const frame = useThrottledTelemetry(telemetryChannel, 12);
   const speedUnit = useAppStore((state) => state.speedUnit);
-  const magVarDeg = useAppStore((state) => state.magneticVariationDeg);
+  const magVarRad = useAppStore((state) => state.magneticVariationRad);
   const vesselProfileId = useAppStore((state) => state.vesselProfileId);
   const setPresentationMode = useAppStore((state) => state.setPresentationMode);
   const polar = computePointPolarMetrics(frame, getVesselProfile(vesselProfileId));
@@ -1270,7 +1265,7 @@ function PresentationOverlay() {
           <div>
             <span className="block font-sans text-[10px] text-slate-400">{t("hud.heading")}</span>
             <span className="text-xl font-semibold text-slate-50">
-              {formatBearingWithRef(frame.headingRad, magVarDeg, locale)}
+              {formatBearingWithRef(frame.headingRad, magVarRad, locale)}
             </span>
           </div>
           <div className="h-6 w-px bg-white/10" />

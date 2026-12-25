@@ -8,13 +8,14 @@ import {
   DEFAULT_LAYER_VISIBILITY,
   DEFAULT_LIVE_CONNECTION_CONFIG,
   DEFAULT_LIVE_STREAM_STATS,
+  DEFAULT_MAGNETIC_VARIATION_RAD,
   DEFAULT_PLAYBACK_STATE,
   DEFAULT_SEA_STATE,
   DEFAULT_VIEW_MODE,
   DEFAULT_WIND_PARAMS,
   DEFAULT_WIND_VARIATION,
-  MAX_MAGNETIC_VARIATION_DEG,
-  MIN_MAGNETIC_VARIATION_DEG,
+  MAX_MAGNETIC_VARIATION_RAD,
+  MIN_MAGNETIC_VARIATION_RAD,
   type AppMode,
   type AudioStatus,
   type AutopilotState,
@@ -104,7 +105,7 @@ export interface AppState {
   audioVolume: number;
   audioStatus: AudioStatus;
   speedUnit: SpeedUnit;
-  magneticVariationDeg: number;
+  magneticVariationRad: number;
   presentationMode: boolean;
   settingsModalOpen: boolean;
   shortcutHelpOpen: boolean;
@@ -181,7 +182,7 @@ export interface AppState {
   setAudioVolume(audioVolume: number): void;
   setAudioStatus(audioStatus: AudioStatus): void;
   setSpeedUnit(speedUnit: SpeedUnit): void;
-  setMagneticVariationDeg(magneticVariationDeg: number): void;
+  setMagneticVariationRad(magneticVariationRad: number): void;
   setPresentationMode(presentationMode: boolean): void;
   togglePresentationMode(): void;
   setSettingsModalOpen(settingsModalOpen: boolean): void;
@@ -340,7 +341,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   audioVolume: DEFAULT_AUDIO_VOLUME,
   audioStatus: "muted",
   speedUnit: "knots",
-  magneticVariationDeg: 0,
+  magneticVariationRad: DEFAULT_MAGNETIC_VARIATION_RAD,
   presentationMode: false,
   settingsModalOpen: false,
   shortcutHelpOpen: false,
@@ -550,12 +551,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
   setAudioStatus: (audioStatus) => set({ audioStatus }),
   setSpeedUnit: (speedUnit) => set({ speedUnit }),
-  setMagneticVariationDeg: (magneticVariationDeg) =>
-    set(({ magneticVariationDeg: prev }) => ({
-      magneticVariationDeg: clampFinite(
-        magneticVariationDeg,
-        MIN_MAGNETIC_VARIATION_DEG,
-        MAX_MAGNETIC_VARIATION_DEG,
+  setMagneticVariationRad: (magneticVariationRad) =>
+    set(({ magneticVariationRad: prev }) => ({
+      magneticVariationRad: clampFinite(
+        magneticVariationRad,
+        MIN_MAGNETIC_VARIATION_RAD,
+        MAX_MAGNETIC_VARIATION_RAD,
         prev,
       ),
     })),
@@ -579,13 +580,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   applyPersistedSettings: (partial) =>
     set((state) => ({
       ...(partial.speedUnit !== undefined ? { speedUnit: partial.speedUnit } : {}),
-      ...(partial.magneticVariationDeg !== undefined
+      ...(partial.magneticVariationRad !== undefined
         ? {
-            magneticVariationDeg: clampFinite(
-              partial.magneticVariationDeg,
-              MIN_MAGNETIC_VARIATION_DEG,
-              MAX_MAGNETIC_VARIATION_DEG,
-              state.magneticVariationDeg,
+            magneticVariationRad: clampFinite(
+              partial.magneticVariationRad,
+              MIN_MAGNETIC_VARIATION_RAD,
+              MAX_MAGNETIC_VARIATION_RAD,
+              state.magneticVariationRad,
             ),
           }
         : {}),

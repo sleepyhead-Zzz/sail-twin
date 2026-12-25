@@ -1,7 +1,6 @@
 import { Vector2, Vector4 } from "three";
 import {
   DEFAULT_SEA_STATE,
-  getDatasetSeaState,
   type AppMode,
   type SeaStateParams,
   type TelemetryDataset,
@@ -88,7 +87,7 @@ export function resolveEffectiveSeaState(
 ): SeaStateParams {
   if (mode === "replay") {
     return (
-      getDatasetSeaState(activeDataset) ??
+      activeDataset?.meta.seaState ??
       (activeDataset?.meta.source === "builtin" ? DEFAULT_SEA_STATE : simSeaState)
     );
   }

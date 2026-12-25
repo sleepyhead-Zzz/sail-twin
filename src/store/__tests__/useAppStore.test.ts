@@ -522,7 +522,7 @@ describe("useAppStore", () => {
   it("manages M4 settings clamping, applyPersistedSettings, presentationMode, audioStatus, and gamepadStatus", () => {
     expect(getState()).toMatchObject({
       speedUnit: "knots",
-      magneticVariationDeg: 0,
+      magneticVariationRad: 0,
       audioVolume: 0.75,
       audioStatus: "muted",
       presentationMode: false,
@@ -533,12 +533,12 @@ describe("useAppStore", () => {
     });
 
     getState().setSpeedUnit("kmh");
-    getState().setMagneticVariationDeg(45);
-    expect(getState().magneticVariationDeg).toBe(30);
-    getState().setMagneticVariationDeg(-90);
-    expect(getState().magneticVariationDeg).toBe(-30);
-    getState().setMagneticVariationDeg(Number.NaN);
-    expect(getState().magneticVariationDeg).toBe(-30);
+    getState().setMagneticVariationRad(Math.PI / 4);
+    expect(getState().magneticVariationRad).toBeCloseTo(Math.PI / 6, 12);
+    getState().setMagneticVariationRad(-Math.PI / 2);
+    expect(getState().magneticVariationRad).toBeCloseTo(-Math.PI / 6, 12);
+    getState().setMagneticVariationRad(Number.NaN);
+    expect(getState().magneticVariationRad).toBeCloseTo(-Math.PI / 6, 12);
 
     getState().setAudioVolume(1.8);
     expect(getState().audioVolume).toBe(1);
@@ -571,22 +571,22 @@ describe("useAppStore", () => {
 
     getState().applyPersistedSettings({
       speedUnit: "mps",
-      magneticVariationDeg: 12.5,
+      magneticVariationRad: 0.22,
       graphicsQuality: "low",
       audioVolume: 0.4,
       weatherPreset: "dusk",
     });
     expect(getState()).toMatchObject({
       speedUnit: "mps",
-      magneticVariationDeg: 12.5,
+      magneticVariationRad: 0.22,
       graphicsQuality: "low",
       audioVolume: 0.4,
       weatherPreset: "dusk",
     });
 
     // Out-of-range values passed through applyPersistedSettings are clamped safely.
-    getState().applyPersistedSettings({ magneticVariationDeg: -50, audioVolume: 5 });
-    expect(getState().magneticVariationDeg).toBe(-30);
+    getState().applyPersistedSettings({ magneticVariationRad: -1.2, audioVolume: 5 });
+    expect(getState().magneticVariationRad).toBeCloseTo(-Math.PI / 6, 12);
     expect(getState().audioVolume).toBe(1);
   });
 

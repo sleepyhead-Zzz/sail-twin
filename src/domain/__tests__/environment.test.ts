@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { composeWindFieldParams, type WindFieldParams } from "@/contracts";
+import { type WindFieldParams } from "@/contracts";
 import { shortestAngleDelta } from "../coordinates";
 import { evaluateCurrentVector, evaluateWindAt } from "../environment";
 
@@ -11,13 +11,14 @@ describe("evaluateWindAt", () => {
       trueWindDirRad: (3 * Math.PI) / 2,
     });
 
-    const zeroVar = composeWindFieldParams(plain, {
+    const zeroVar: WindFieldParams = {
+      ...plain,
       gustAmplitudeMps: 0,
       gustPeriodSec: 15,
       shiftAmplitudeRad: 0,
       shiftPeriodSec: 40,
       seed: 99,
-    });
+    };
     expect(evaluateWindAt(zeroVar, 25, 100, -50)).toEqual({
       trueWindSpeedMps: 8,
       trueWindDirRad: (3 * Math.PI) / 2,

@@ -473,13 +473,18 @@ describe("TelemetryHud replay seaState, VMG DerivedBadge, and collision indicato
       wavePeriodSec: 7.6,
       waveDirRad: 15 * DEG_TO_RAD,
     });
-    const dataset = makeDataset({
-      seaState: {
-        waveHeightM: 0.65,
-        wavePeriodSec: 4.9,
-        waveDirRad: 210 * DEG_TO_RAD,
+    const base = makeDataset();
+    const dataset: TelemetryDataset = {
+      ...base,
+      meta: {
+        ...base.meta,
+        seaState: {
+          waveHeightM: 0.65,
+          wavePeriodSec: 4.9,
+          waveDirRad: 210 * DEG_TO_RAD,
+        },
       },
-    });
+    };
     useAppStore.getState().setActiveDataset(dataset);
     telemetryChannel.publishFrame(
       createNeutralTelemetryFrame({

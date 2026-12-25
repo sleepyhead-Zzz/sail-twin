@@ -1,24 +1,12 @@
 import {
+  METERS_PER_NM,
+  MPS_TO_KMH,
   MPS_TO_KNOTS,
   RAD_TO_DEG,
-  SHARED_DIMENSION_LABELS,
-  SHARED_MISSION_TITLES,
-  SHARED_OBJECTIVE_LABELS,
-  SHARED_PENALTY_LABELS,
-  SHARED_REPORT_STRINGS,
-  SHARED_UNIT_LABELS,
-  normalizeLocale,
-  resolveCollisionTargetLabel,
-  resolveCourseName,
-  resolveCourseNameById,
-  resolveDatasetDisplayName,
-  resolveGradeLabel,
-  resolveMarkLabel,
-  resolveVesselName,
   type AppLocale,
   type CourseSpec,
   type MissionScorecard,
-  type SharedReportStrings,
+  type ReportLocalizer,
   type SpeedUnit,
   type TelemetryDataset,
 } from "@/contracts";
@@ -53,35 +41,10 @@ function formatClock(sec: number): string {
   return `${mins}:${String(rem).padStart(2, "0")}`;
 }
 
-function formatSeconds(sec: number, locale: AppLocale, fractionDigits = 1): string {
-  const unit = SHARED_UNIT_LABELS[locale].seconds;
-  if (!Number.isFinite(sec) || sec <= 0) {
-    return locale === "zh-CN" ? `0 ${unit}` : `0${unit}`;
-  }
-  const formatted = sec.toFixed(fractionDigits);
-  return locale === "zh-CN" ? `${formatted} ${unit}` : `${formatted}${unit}`;
-}
-
-function formatDurationKpi(sec: number, locale: AppLocale): string {
-  const unit = SHARED_UNIT_LABELS[locale].seconds;
-  if (!Number.isFinite(sec) || sec <= 0) {
-    return locale === "zh-CN" ? `0 ${unit}` : `0${unit}`;
-  }
-  const total = Math.round(sec);
-  const mins = Math.floor(total / 60);
-  const rem = total % 60;
-  if (mins === 0) {
-    return locale === "zh-CN" ? `${rem} ${unit}` : `${rem}${unit}`;
-  }
-  return locale === "zh-CN"
-    ? `${mins} 分 ${String(rem).padStart(2, "0")} ${unit}`
-    : `${mins}m ${String(rem).padStart(2, "0")}${unit}`;
-}
-
-function formatDistance(meters: number, locale: AppLocale): string {
-  const units = SHARED_UNIT_LABELS[locale];
+function formatDistance(meters: number, localizer: ReportLocalizer): string {
+  const { units } = localizer;
   if (!Number.isFinite(meters) || meters <= 0) return `0 ${units.distanceM}`;
-  const nm = meters / 1852;
+  const nm = meters / METERS_PER_NM;
   return meters >= 1000
     ? `${meters.toFixed(0)} ${units.distanceM} (${nm.toFixed(2)} ${units.distanceNm})`
     : `${meters.toFixed(1)} ${units.distanceM}`;
@@ -94,13 +57,13 @@ function convertSpeed(mps: number, speedUnit: SpeedUnit): number {
     case "mps":
       return mps;
     case "kmh":
-      return mps * 3.6;
+      return mps * MPS_TO_KMH;
   }
 }
 
-function formatSpeed(mps: number, speedUnit: SpeedUnit, locale: AppLocale): string {
+function formatSpeed(mps: number, speedUnit: SpeedUnit, localizer: ReportLocalizer): string {
   if (!Number.isFinite(mps)) return "—";
-  const unit = SHARED_UNIT_LABELS[locale].speed[speedUnit];
+  const unit = localizer.units.speed[speedUnit];
   return `${convertSpeed(mps, speedUnit).toFixed(1)} ${unit}`;
 }
 
@@ -111,26 +74,6 @@ function formatCompletedAtUtc(completedAtMs: number, locale: AppLocale): string 
     timeZone: "UTC",
   }).format(new Date(completedAtMs));
   return `${formatted} UTC`;
-}
-
-function formatLabelKey(key: string): string {
-  const leaf = key.includes(".") ? key.slice(key.lastIndexOf(".") + 1) : key;
-  return leaf
-    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
-    .replaceAll(/[-_]+/g, " ")
-    .replace(/^\w/, (c) => c.toUpperCase());
-}
-
-function resolveDimensionLabel(labelKey: string, locale: AppLocale): string {
-  const leaf = labelKey.includes(".") ? labelKey.slice(labelKey.lastIndexOf(".") + 1) : labelKey;
-  const dims = SHARED_DIMENSION_LABELS[locale] as Readonly<Record<string, string>>;
-  return dims[leaf] ?? formatLabelKey(labelKey);
-}
-
-function resolveObjectiveLabel(labelKey: string, locale: AppLocale): string {
-  const leaf = labelKey.includes(".") ? labelKey.slice(labelKey.lastIndexOf(".") + 1) : labelKey;
-  const objs = SHARED_OBJECTIVE_LABELS[locale] as Readonly<Record<string, string>>;
-  return objs[leaf] ?? formatLabelKey(labelKey);
 }
 
 function gradeAccentColor(grade: MissionScorecard["grade"]): string {
@@ -154,10 +97,9 @@ function renderTrackSvg(
   dataset: TelemetryDataset | null,
   analytics: VoyageAnalytics | null,
   course: CourseSpec | null | undefined,
-  strings: SharedReportStrings,
-  locale: AppLocale,
+  localizer: ReportLocalizer,
 ): string {
-  const units = SHARED_UNIT_LABELS[locale];
+  const { strings, units } = localizer;
   const frames = dataset?.frames ?? [];
   const hasCourse =
     course !== null &&
@@ -267,7 +209,7 @@ function renderTrackSvg(
       const mx = sx(mark.anchorX);
       const my = sy(mark.anchorZ);
       const color = mark.color ?? "#f97316";
-      const label = resolveMarkLabel(mark, locale);
+      const label = localizer.resolveMarkLabel(mark);
       parts.push(
         `<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4.5" fill="${escapeHtml(color)}" stroke="#ffffff" stroke-width="1.2"/>`,
         `<text x="${(mx + 7).toFixed(1)}" y="${(my + 3).toFixed(1)}" fill="#e2e8f0" font-size="9" font-family="ui-monospace,monospace">${escapeHtml(label)}</text>`,
@@ -343,12 +285,12 @@ function renderTrackSvg(
 function renderPolarSvg(
   scorecard: MissionScorecard,
   analytics: VoyageAnalytics | null,
-  strings: SharedReportStrings,
-  locale: AppLocale,
+  localizer: ReportLocalizer,
   speedUnit: SpeedUnit,
 ): string {
+  const { strings, units } = localizer;
   const vessel = getVesselProfile(scorecard.vesselProfileId);
-  const speedUnitLabel = SHARED_UNIT_LABELS[locale].speed[speedUnit];
+  const speedUnitLabel = units.speed[speedUnit];
   const points = analytics?.points ?? [];
   const meanTws =
     points.length > 0 ? points.reduce((acc, p) => acc + p.twsMps, 0) / points.length : 7.5;
@@ -463,7 +405,7 @@ function renderPolarSvg(
   }
 
   parts.push(
-    `<text x="10" y="${H - 8}" fill="#94a3b8" font-size="8.5" font-family="ui-monospace,monospace">${escapeHtml(strings.twsLabel)} ${escapeHtml(formatSpeed(refTws, speedUnit, locale))}</text>`,
+    `<text x="10" y="${H - 8}" fill="#94a3b8" font-size="8.5" font-family="ui-monospace,monospace">${escapeHtml(strings.twsLabel)} ${escapeHtml(formatSpeed(refTws, speedUnit, localizer))}</text>`,
     `</svg>`,
   );
 
@@ -479,33 +421,32 @@ export function exportScorecardHtml(
   scorecard: MissionScorecard,
   dataset: TelemetryDataset | null,
   analytics: VoyageAnalytics | null,
-  locale: string = "en",
+  localizer: ReportLocalizer,
   options: ExportScorecardHtmlOptions = {},
 ): string {
-  const loc = normalizeLocale(locale);
+  const loc = localizer.locale;
   const speedUnit: SpeedUnit = options.speedUnit ?? "knots";
-  const s = SHARED_REPORT_STRINGS[loc];
-  const units = SHARED_UNIT_LABELS[loc];
+  const s = localizer.strings;
+  const units = localizer.units;
 
-  const vesselName = resolveVesselName(scorecard.vesselProfileId, loc);
-  const missionTitle =
-    options.missionTitle ?? SHARED_MISSION_TITLES[loc][scorecard.missionId] ?? scorecard.missionId;
+  const vesselName = localizer.resolveVesselName(scorecard.vesselProfileId);
+  const missionTitle = options.missionTitle ?? localizer.resolveMissionTitle(scorecard.missionId);
   const courseName = options.course
-    ? resolveCourseName(options.course, loc)
-    : resolveCourseNameById(scorecard.courseId, loc);
-  const trackName = dataset ? resolveDatasetDisplayName(dataset.meta, loc) : "—";
+    ? localizer.resolveCourseName(options.course)
+    : localizer.resolveCourseNameById(scorecard.courseId);
+  const trackName = dataset ? localizer.resolveDatasetDisplayName(dataset.meta) : "—";
   const completedAtText = formatCompletedAtUtc(scorecard.completedAtMs, loc);
   const accent = gradeAccentColor(scorecard.grade);
-  const gradeLabel = resolveGradeLabel(scorecard.grade, loc);
+  const gradeLabel = localizer.resolveGradeLabel(scorecard.grade);
   const statusLabel = scorecard.completionStatus === "completed" ? s.completed : s.incomplete;
 
   const meanSog =
     analytics?.summary.empty === false
-      ? formatSpeed(analytics.summary.meanSogMps, speedUnit, loc)
+      ? formatSpeed(analytics.summary.meanSogMps, speedUnit, localizer)
       : "—";
   const maxSog =
     analytics?.summary.empty === false
-      ? formatSpeed(analytics.summary.maxSogMps, speedUnit, loc)
+      ? formatSpeed(analytics.summary.maxSogMps, speedUnit, localizer)
       : "—";
   const meanPolar =
     scorecard.meanPolarEfficiencyPct !== null
@@ -523,7 +464,7 @@ export function exportScorecardHtml(
       return `
         <div class="dim-row">
           <div class="dim-head">
-            <span>${escapeHtml(resolveDimensionLabel(dim.labelKey, loc))} <small>(${dim.weightPct.toFixed(0)}%)</small></span>
+            <span>${escapeHtml(localizer.resolveDimensionLabel(dim.labelKey))} <small>(${dim.weightPct.toFixed(0)}%)</small></span>
             <span class="mono">${dim.score.toFixed(1)} / 100 · +${dim.weightedPoints.toFixed(1)}</span>
           </div>
           <div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
@@ -542,7 +483,7 @@ export function exportScorecardHtml(
       return `
         <li class="obj-item">
           <span class="badge ${badgeClass}">${escapeHtml(badgeText)}</span>
-          <span class="obj-label">${escapeHtml(resolveObjectiveLabel(obj.labelKey, loc))}${escapeHtml(progressText)}</span>
+          <span class="obj-label">${escapeHtml(localizer.resolveObjectiveLabel(obj.labelKey))}${escapeHtml(progressText)}</span>
           <span class="obj-req">${escapeHtml(obj.required ? s.required : s.optional)}</span>
         </li>`;
     })
@@ -573,13 +514,13 @@ export function exportScorecardHtml(
                 const recoveryLabel =
                   m.status === "pending" || m.recoverySec === null
                     ? s.pending
-                    : formatSeconds(m.recoverySec, loc, 1);
+                    : localizer.formatSeconds(m.recoverySec, 1);
                 return `<tr>
                   <td class="mono">${escapeHtml(formatClock(m.timestampSec))}</td>
                   <td>${escapeHtml(kindLabel)}</td>
                   <td>${escapeHtml(fromLabel)} → ${escapeHtml(toLabel)}</td>
-                  <td class="mono">${escapeHtml(formatSpeed(m.preSpeedMps, speedUnit, loc))}</td>
-                  <td class="mono">${escapeHtml(formatSpeed(m.minSpeedMps, speedUnit, loc))}</td>
+                  <td class="mono">${escapeHtml(formatSpeed(m.preSpeedMps, speedUnit, localizer))}</td>
+                  <td class="mono">${escapeHtml(formatSpeed(m.minSpeedMps, speedUnit, localizer))}</td>
                   <td class="mono">${m.speedLossPct.toFixed(1)}%</td>
                   <td class="mono">${escapeHtml(recoveryLabel)}</td>
                 </tr>`;
@@ -603,12 +544,11 @@ export function exportScorecardHtml(
           <tbody>
             ${scorecard.penalties
               .map((p) => {
-                const label = SHARED_PENALTY_LABELS[loc][p.kind] ?? p.kind;
-                const resolvedTarget = resolveCollisionTargetLabel(
+                const label = localizer.resolvePenaltyLabel(p.kind);
+                const resolvedTarget = localizer.resolveCollisionTargetLabel(
                   p.kind,
                   p.targetId ?? "",
                   options.course ?? null,
-                  loc,
                 );
                 const targetLabel = resolvedTarget || "—";
                 return `<tr>
@@ -622,8 +562,8 @@ export function exportScorecardHtml(
           </tbody>
         </table>`;
 
-  const trackSvg = renderTrackSvg(dataset, analytics, options.course, s, loc);
-  const polarSvg = renderPolarSvg(scorecard, analytics, s, loc, speedUnit);
+  const trackSvg = renderTrackSvg(dataset, analytics, options.course, localizer);
+  const polarSvg = renderPolarSvg(scorecard, analytics, localizer, speedUnit);
 
   return `<!doctype html>
 <html lang="${loc}">
@@ -818,8 +758,8 @@ export function exportScorecardHtml(
     <section>
       <h2>${escapeHtml(s.kpiSection)}</h2>
       <div class="kpi-grid">
-        <div class="kpi"><div class="kpi-label">${escapeHtml(s.duration)}</div><div class="kpi-value">${escapeHtml(formatDurationKpi(scorecard.durationSec, loc))}</div></div>
-        <div class="kpi"><div class="kpi-label">${escapeHtml(s.distance)}</div><div class="kpi-value">${escapeHtml(formatDistance(scorecard.distanceM, loc))}</div></div>
+        <div class="kpi"><div class="kpi-label">${escapeHtml(s.duration)}</div><div class="kpi-value">${escapeHtml(localizer.formatDuration(scorecard.durationSec))}</div></div>
+        <div class="kpi"><div class="kpi-label">${escapeHtml(s.distance)}</div><div class="kpi-value">${escapeHtml(formatDistance(scorecard.distanceM, localizer))}</div></div>
         <div class="kpi"><div class="kpi-label">${escapeHtml(s.meanSog)}</div><div class="kpi-value">${escapeHtml(meanSog)}</div></div>
         <div class="kpi"><div class="kpi-label">${escapeHtml(s.maxSog)}</div><div class="kpi-value">${escapeHtml(maxSog)}</div></div>
         <div class="kpi"><div class="kpi-label">${escapeHtml(s.meanPolar)}</div><div class="kpi-value">${escapeHtml(meanPolar)}</div></div>

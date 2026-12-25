@@ -57,7 +57,6 @@ function createBuoy(
     tetherDampingNspm: 180,
     tetherLengthM: 4.5,
     roundingSide,
-    rounding: roundingSide,
     color,
   };
 }
@@ -82,7 +81,6 @@ function createCommitteeBoatMark(
     tetherDampingNspm: COMMITTEE_BOAT_TETHER_DAMPING_NSPM,
     tetherLengthM: COMMITTEE_BOAT_TETHER_LENGTH_M,
     roundingSide: "gate",
-    rounding: "gate",
     color: "#f97316",
     colliderHalfExtents: COMMITTEE_BOAT_HALF_EXTENTS,
     headingRad,
@@ -119,7 +117,6 @@ export const COURSE_PRESETS: Readonly<Record<Exclude<CoursePresetId, "custom">, 
     description: "Classic open-water upwind beat and downwind run with start/finish gate.",
     startGate: { port: { x: -28, z: 35 }, starboard: { x: 28, z: 35 } },
     finishGate: { port: { x: -28, z: 35 }, starboard: { x: 28, z: 35 } },
-    boundsRadiusM: 420,
     boundary: { centerX: 0, centerZ: -45, radiusM: 420 },
     spawnPose: { x: 0, z: 52, headingRad: 0 },
     marks: [
@@ -137,7 +134,6 @@ export const COURSE_PRESETS: Readonly<Record<Exclude<CoursePresetId, "custom">, 
     description: "Upwind beat, beam-reach wing mark, and broad-reach leg to the leeward mark.",
     startGate: { port: { x: -28, z: 55 }, starboard: { x: 28, z: 55 } },
     finishGate: { port: { x: -28, z: 55 }, starboard: { x: 28, z: 55 } },
-    boundsRadiusM: 460,
     boundary: { centerX: -35, centerZ: -50, radiusM: 460 },
     spawnPose: { x: 0, z: 80, headingRad: 0 },
     marks: [
@@ -158,7 +154,6 @@ export const COURSE_PRESETS: Readonly<Record<Exclude<CoursePresetId, "custom">, 
     // Southbound entrance gate (port east +X, starboard west -X) & northbound exit finish gate.
     startGate: { port: { x: 18, z: -28 }, starboard: { x: -18, z: -28 } },
     finishGate: { port: { x: -18, z: -28 }, starboard: { x: 18, z: -28 } },
-    boundsRadiusM: 280,
     boundary: { centerX: 0, centerZ: 0, radiusM: 280 },
     spawnPose: { x: 0, z: -95, headingRad: Math.PI },
     marks: [
@@ -430,9 +425,6 @@ export function distanceToCourseBoundaryM(pos: Vec2, course: CourseSpec): number
   if (course.boundary) {
     const { centerX, centerZ, radiusM } = course.boundary;
     return radiusM - Math.hypot(pos.x - centerX, pos.z - centerZ);
-  }
-  if (course.boundsRadiusM !== undefined) {
-    return course.boundsRadiusM - Math.hypot(pos.x, pos.z);
   }
   return null;
 }

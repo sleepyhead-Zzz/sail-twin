@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_COURSE_SPEC,
   createHarborObstacle,
+  type AppLocale,
   type CourseSpec,
   type MissionScorecard,
+  type ReportLocalizer,
 } from "@/contracts";
 import {
   computeVoyageAnalytics,
@@ -15,6 +17,95 @@ import {
 import { createBuiltinTrackGenerator } from "../builtinTrack";
 import { createCoachReferenceTrack } from "../coachTracks";
 import { escapeHtml, exportScorecardHtml, exportScorecardJson } from "../reportExporter";
+
+function createTestLocalizer(
+  locale: AppLocale = "en",
+  overrides: Partial<ReportLocalizer> = {},
+): ReportLocalizer {
+  const strings = {
+    titlePrefix: "TEST-TITLE",
+    subtitle: "TEST-SUBTITLE",
+    completed: "DONE-STATUS",
+    incomplete: "OPEN-STATUS",
+    baseScore: "BASE-LBL",
+    penaltiesDeducted: "PEN-LBL",
+    vessel: "VESSEL-LBL",
+    course: "COURSE-LBL",
+    track: "TRACK-LBL",
+    completedAt: "AT-LBL",
+    kpiSection: "KPI-SECTION",
+    duration: "DUR-LBL",
+    distance: "DIST-LBL",
+    meanSog: "MEAN-SOG",
+    maxSog: "MAX-SOG",
+    meanPolar: "MEAN-POLAR",
+    polarCoverage: "POLAR-COV",
+    maxHeel: "MAX-HEEL",
+    maneuversCount: "MANEUVERS-CNT",
+    dimensionsSection: "DIM-SECTION",
+    objectivesSection: "OBJ-SECTION",
+    trackSection: "TRACK-SECTION",
+    polarSection: "POLAR-SECTION",
+    maneuversSection: "MANEUVER-SECTION",
+    penaltiesSection: "PENALTY-SECTION",
+    noTrackData: "NO-TRACK",
+    noPolarData: "NO-POLAR",
+    noManeuvers: "NO-MANEUVERS",
+    noPenalties: "NO-PENALTIES",
+    colTime: "COL-TIME",
+    colKind: "COL-KIND",
+    colTransition: "COL-TRANS",
+    colPreSpeed: "COL-PRE",
+    colMinSpeed: "COL-MIN",
+    colLoss: "COL-LOSS",
+    colRecovery: "COL-REC",
+    colTarget: "COL-TARGET",
+    colPoints: "COL-PTS",
+    tack: "TACK-WORD",
+    gybe: "GYBE-WORD",
+    port: "PORT-WORD",
+    starboard: "STBD-WORD",
+    pending: "PENDING-WORD",
+    pass: "PASS-WORD",
+    miss: "MISS-WORD",
+    required: "REQ-WORD",
+    optional: "OPT-WORD",
+    footerNote: "FOOTER-NOTE",
+    boundaryTargetTemplate: "{{course}} BOUND",
+    noGoTargetLabel: "NO-GO-TARGET",
+    twsLabel: "TWS-LBL",
+  };
+  const units = {
+    speed: { knots: "KT-UNIT", mps: "MPS-UNIT", kmh: "KMH-UNIT" },
+    distanceNm: "NM-UNIT",
+    distanceM: "M-UNIT",
+    seconds: "SEC-UNIT",
+    frames: "FRM-UNIT",
+    magSuffix: "MAG-UNIT",
+    cardinals: { N: "NORTH-C", E: "EAST-C", S: "SOUTH-C", W: "WEST-C" },
+    colon: ":: ",
+  };
+
+  return {
+    locale,
+    strings,
+    units,
+    resolveVesselName: (vesselId) => `VESSEL:${vesselId}`,
+    resolveMissionTitle: (missionId) => `MISSION:${missionId}`,
+    resolveCourseName: (course) => `COURSE:${course.name || course.id}`,
+    resolveCourseNameById: (courseId) => `COURSE_ID:${courseId}`,
+    resolveDatasetDisplayName: (meta) => `DATASET:${meta.name}`,
+    resolveGradeLabel: (grade) => `GRADE:${grade}`,
+    resolveDimensionLabel: (key) => `DIM:${key}`,
+    resolveObjectiveLabel: (key) => `OBJ:${key}`,
+    resolvePenaltyLabel: (kind) => `PENALTY:${kind}`,
+    resolveCollisionTargetLabel: (kind, targetId) => `TARGET:${kind}:${targetId}`,
+    resolveMarkLabel: (mark) => `MARK:${mark.label || mark.id}`,
+    formatSeconds: (sec, fractionDigits = 1) => `${sec.toFixed(fractionDigits)} SEC-UNIT`,
+    formatDuration: (sec) => `${Math.round(sec)} DUR-UNIT`,
+    ...overrides,
+  };
+}
 
 function makeScorecard(overrides: Partial<MissionScorecard> = {}): MissionScorecard {
   return {
@@ -87,7 +178,7 @@ function makeScorecard(overrides: Partial<MissionScorecard> = {}): MissionScorec
 }
 
 describe("exportScorecardHtml", () => {
-  it("produces a completely self-contained printable HTML5 document with zero external URLs", () => {
+  it("produces a self-contained printable HTML5 document driven strictly by the injected ReportLocalizer", () => {
     const dataset = createBuiltinTrackGenerator().generate(2026);
     const analytics = computeVoyageAnalytics(dataset, getVesselProfile("racer-11m"));
     const scorecard = makeScorecard();
@@ -113,7 +204,8 @@ describe("exportScorecardHtml", () => {
       ],
     };
 
-    const html = exportScorecardHtml(scorecard, dataset, analytics, "en", {
+    const localizer = createTestLocalizer("en");
+    const html = exportScorecardHtml(scorecard, dataset, analytics, localizer, {
       course: harborCourse,
     });
 
@@ -124,22 +216,31 @@ describe("exportScorecardHtml", () => {
     expect(html).not.toMatch(/https?:\/\//i);
     expect(html).not.toMatch(/<script\b/i);
     expect(html).not.toMatch(/<link\b/i);
-    // Core sections and figures present
-    expect(html).toContain("Windward-Leeward Race");
-    expect(html).toContain("11m Racing Keelboat");
+    // All text flows from the injected ReportLocalizer (zero hardcoded dictionary strings)
+    expect(html).toContain("TEST-TITLE");
+    expect(html).toContain("MISSION:windward-leeward");
+    expect(html).toContain("VESSEL:racer-11m");
+    expect(html).toContain("COURSE:Qingdao Training Harbor");
+    expect(html).toContain("GRADE:A · DONE-STATUS");
+    expect(html).toContain("60 DUR-UNIT");
+    expect(html).toContain("PENALTY:buoy");
+    expect(html).toContain("TARGET:buoy:mark-windward");
+    expect(html).toContain("MARK:Windward Mark");
+    expect(html).toContain("DIM:scorecard.dim.courseCompletion");
+    expect(html).toContain("OBJ:training.obj.crossStartGate");
+    expect(html).toContain("NORTH-C");
+    expect(html).toContain("KT-UNIT");
+    expect(html).toContain("TWS-LBL ");
+    expect(html).toContain("FOOTER-NOTE");
     expect(html).toContain("86.5");
-    expect(html).toContain("A · Completed");
     expect(html).toContain("91.2%");
-    expect(html).toContain("Buoy contact");
-    expect(html).toContain("Windward Mark");
     expect(html).toContain("-10.0");
     expect(html).toContain("<svg ");
     expect(html).toContain("<polyline ");
-    expect(html).toContain("Qingdao Training Harbor");
     expect(html).toContain("UTC");
   });
 
-  it("supports zh-CN localization and null polar efficiency without NaN/Infinity", () => {
+  it("changes all rendered copy when a different ReportLocalizer dictionary is injected", () => {
     const scorecard = makeScorecard({
       missionId: "harbor-approach",
       courseId: "course-nearshore-harbor",
@@ -150,117 +251,33 @@ describe("exportScorecardHtml", () => {
       penalties: [],
     });
 
-    const html = exportScorecardHtml(scorecard, null, null, "zh-CN");
+    const altLocalizer = createTestLocalizer("zh-CN", {
+      resolveMissionTitle: () => "ALT-MISSION",
+      resolveVesselName: () => "ALT-VESSEL",
+      resolveCourseNameById: () => "ALT-COURSE",
+      resolveGradeLabel: () => "OPEN-STATUS",
+      formatDuration: (sec) => `${Math.round(sec)} ALT-DUR`,
+    });
+
+    const html = exportScorecardHtml(scorecard, null, null, altLocalizer);
     expect(html).toContain('lang="zh-CN"');
-    expect(html).toContain("近岸防波堤出港/进港避碰");
-    expect(html).toContain("11m 龙骨赛船");
-    expect(html).toContain("近岸防波堤训练港");
-    expect(html).toContain(">未完赛<");
-    expect(html).not.toContain("Incomplete");
-    expect(html).not.toContain("11m Performance Sloop");
-    expect(html).toContain("全程零违规、零碰撞扣分");
+    expect(html).toContain("ALT-MISSION");
+    expect(html).toContain("ALT-VESSEL");
+    expect(html).toContain("ALT-COURSE");
+    // When gradeLabel === statusLabel, pill avoids duplicating the status
+    expect(html).toContain(">OPEN-STATUS<");
+    expect(html).not.toContain("OPEN-STATUS · OPEN-STATUS");
+    expect(html).toContain("NO-PENALTIES");
+    expect(html).toContain("NO-TRACK");
+    expect(html).toContain("NO-POLAR");
+    expect(html).toContain("48.0");
     expect(html).toContain("—");
-    expect(html).toContain("UTC");
     expect(html).not.toContain("NaN");
     expect(html).not.toContain("Infinity");
     expect(html).not.toMatch(/https?:\/\//i);
   });
 
-  it("localizes all real evaluateMissionRun entities, penalty targets, SVG labels, and units in zh-CN with zero leaks", () => {
-    const spec = getMissionSpec("windward-leeward");
-    const course = getCoursePreset("windward-leeward");
-    const vessel = getVesselProfile(spec.vesselProfileId);
-    const dataset = createCoachReferenceTrack("windward-leeward");
-    const analytics = computeVoyageAnalytics(dataset, vessel);
-    const baseScorecard = evaluateMissionRun(spec, dataset.frames, [], null, vessel, { course });
-    const scorecard: MissionScorecard = {
-      ...baseScorecard,
-      distanceM: 2240,
-      penalties: [
-        {
-          id: "pen-boundary",
-          kind: "boundary",
-          points: 15,
-          timestampSec: 12,
-          targetId: "course-windward-leeward",
-        },
-        {
-          id: "pen-buoy",
-          kind: "buoy",
-          points: 10,
-          timestampSec: 25,
-          targetId: "wl-windward",
-        },
-        {
-          id: "pen-bw",
-          kind: "breakwater",
-          points: 20,
-          timestampSec: 38,
-          targetId: "bw-west",
-        },
-        {
-          id: "pen-irons",
-          kind: "irons-stall",
-          points: 5,
-          timestampSec: 50,
-          targetId: "irons",
-        },
-      ],
-    };
-
-    const html = exportScorecardHtml(scorecard, dataset, analytics, "zh-CN", { course });
-
-    // Vessel, course, track, and SVG mark labels localized
-    expect(html).toContain("11m 龙骨赛船");
-    expect(html).toContain("上下风赛道");
-    expect(html).toContain("教练参考 — 上下风绕标赛考核");
-    expect(html).toContain("<strong>航迹：</strong>");
-    expect(html).toContain(">上风标</text>");
-    expect(html).toContain(">下风标</text>");
-    expect(html).toContain(">起航左标</text>");
-    expect(html).toContain(">起航裁判标</text>");
-
-    // Dimensions and objectives from SSOT
-    expect(html).toContain("航线绕标完成率");
-    expect(html).toContain("Polar 极速效率");
-    expect(html).toContain("VMG 与节奏控制");
-    expect(html).toContain("安全横倾与控帆");
-    expect(html).toContain("换舷质量");
-    expect(html).toContain("穿越起航门");
-    expect(html).toContain("左舷绕过上风标");
-    expect(html).toContain("左舷绕过下风标");
-    expect(html).toContain("穿越终点门");
-
-    // Penalty targets localized (zero raw IDs)
-    expect(html).toContain("上下风赛道安全边界");
-    expect(html).toContain("<td>上风标</td>");
-    expect(html).toContain("<td>西防波堤</td>");
-    expect(html).toContain("<td>禁风区</td>");
-
-    // Localized nautical units across KPIs, SVG, and tables
-    expect(html).toContain("节");
-    expect(html).toContain("海里");
-    expect(html).toContain("米");
-    expect(html).toContain("秒");
-    expect(html).toContain("真风速");
-
-    // Zero leaked English labels or raw IDs in zh-CN report
-    expect(html).not.toContain("course-windward-leeward");
-    expect(html).not.toContain("wl-windward");
-    expect(html).not.toContain("bw-west");
-    expect(html).not.toContain("11m Performance Sloop");
-    expect(html).not.toContain("Windward-Leeward Course");
-    expect(html).not.toContain("Incomplete");
-    expect(html).not.toContain("<strong>Track:</strong>");
-    expect(html).not.toContain("Course Completion");
-    expect(html).not.toContain("Cross Start Gate");
-    expect(html).not.toContain("Round Windward");
-    expect(html).not.toContain(" kn");
-    expect(html).not.toContain(" NM");
-    expect(html).not.toMatch(/https?:\/\//i);
-  });
-
-  it("honors speedUnit: 'mps' across KPI cards, maneuvers, and polar SVG in both locales", () => {
+  it("honors speedUnit across KPI cards, maneuvers, and polar SVG", () => {
     const spec = getMissionSpec("windward-leeward");
     const course = getCoursePreset("windward-leeward");
     const vessel = getVesselProfile(spec.vesselProfileId);
@@ -268,50 +285,23 @@ describe("exportScorecardHtml", () => {
     const analytics = computeVoyageAnalytics(dataset, vessel);
     const scorecard = evaluateMissionRun(spec, dataset.frames, [], null, vessel, { course });
 
-    const htmlZh = exportScorecardHtml(scorecard, dataset, analytics, "zh-CN", {
+    const localizer = createTestLocalizer("en");
+    const htmlMps = exportScorecardHtml(scorecard, dataset, analytics, localizer, {
       course,
       speedUnit: "mps",
     });
-    expect(htmlZh).toContain("m/s");
-    expect(htmlZh).toContain("真风速 ");
-    expect(htmlZh).not.toContain(" 节");
-    expect(htmlZh).not.toContain(" kn");
+    expect(htmlMps).toContain("MPS-UNIT");
+    expect(htmlMps).not.toContain("KT-UNIT");
 
-    const htmlEn = exportScorecardHtml(scorecard, dataset, analytics, "en", {
+    const htmlKmh = exportScorecardHtml(scorecard, dataset, analytics, localizer, {
       course,
-      speedUnit: "mps",
+      speedUnit: "kmh",
     });
-    expect(htmlEn).toContain("m/s");
-    expect(htmlEn).toContain("TWS ");
-    expect(htmlEn).not.toContain(" kn");
+    expect(htmlKmh).toContain("KMH-UNIT");
+    expect(htmlKmh).not.toContain("KT-UNIT");
   });
 
-  it("resolves structured autoName datasets cleanly in both locales", () => {
-    const dataset = createBuiltinTrackGenerator().generate(2026);
-    const autoDataset = {
-      ...dataset,
-      meta: {
-        ...dataset.meta,
-        id: "mission-run-42",
-        name: "Windward-Leeward Race 14:30:00",
-        source: "recorded" as const,
-        autoName: {
-          kind: "mission" as const,
-          missionId: "windward-leeward" as const,
-          stamp: "14:30:00",
-        },
-      },
-    };
-    const scorecard = makeScorecard();
-
-    const htmlZh = exportScorecardHtml(scorecard, autoDataset, null, "zh-CN");
-    expect(htmlZh).toContain("上下风绕标赛考核 14:30:00");
-
-    const htmlEn = exportScorecardHtml(scorecard, autoDataset, null, "en");
-    expect(htmlEn).toContain("Windward-Leeward Race 14:30:00");
-  });
-
-  it("strictly HTML-escapes untrusted strings to prevent XSS injection", () => {
+  it("strictly HTML-escapes untrusted strings returned by inputs or localizer to prevent XSS", () => {
     const xss = '<script>alert("xss")</script><img src=x onerror="evil()">';
     expect(escapeHtml(xss)).not.toContain("<script>");
     const dataset = createBuiltinTrackGenerator().generate(2026);
@@ -338,7 +328,7 @@ describe("exportScorecardHtml", () => {
       ],
     });
 
-    const html = exportScorecardHtml(scorecard, maliciousDataset, null, "en", {
+    const html = exportScorecardHtml(scorecard, maliciousDataset, null, createTestLocalizer("en"), {
       missionTitle: xss,
       course: {
         ...DEFAULT_COURSE_SPEC,
