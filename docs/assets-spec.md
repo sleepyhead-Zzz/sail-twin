@@ -79,7 +79,7 @@
 | `public/icons/icon-maskable-512.png` |  `37 KB` | 可裁切图标，标志位于安全区内       |
 | `public/site.webmanifest`            |  `600 B` | Web App 清单                       |
 | `public/og-preview.jpg`              | `121 KB` | 1200×630 社交分享图（实拍合成）    |
-| `public/_headers`                    |  `869 B` | Cloudflare Pages 分层缓存响应头    |
+| `public/_headers`                    |  `869 B` | Cloudflare Workers 分层缓存响应头  |
 
 品牌标志的同一组路径出现在 `public/favicon.svg`、[`BrandMark.tsx`](../src/ui/components/BrandMark.tsx) 与 `index.html` 启动封面三处，改动时须一并更新。
 

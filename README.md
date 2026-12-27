@@ -8,8 +8,8 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-sail.sleepyhead.top-0ea5e9?style=flat-square&logo=cloudflarepages&logoColor=white)](https://sail.sleepyhead.top)
-[![Deploy to Cloudflare Pages](https://github.com/sleepyhead-Zzz/sail-twin/actions/workflows/deploy.yml/badge.svg)](https://github.com/sleepyhead-Zzz/sail-twin/actions/workflows/deploy.yml)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-sail.sleepyhead.top-0ea5e9?style=flat-square&logo=cloudflareworkers&logoColor=white)](https://sail.sleepyhead.top)
+[![Deploy to Cloudflare Workers](https://github.com/sleepyhead-Zzz/sail-twin/actions/workflows/deploy.yml/badge.svg)](https://github.com/sleepyhead-Zzz/sail-twin/actions/workflows/deploy.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e?style=flat-square)](./LICENSE)
 [![React 19](https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=black)](https://react.dev)
 [![Three.js](https://img.shields.io/badge/Three.js-R3F%20%2B%20Rapier-111827?style=flat-square&logo=threedotjs&logoColor=white)](https://threejs.org)
@@ -91,17 +91,17 @@ pnpm check
 pnpm build
 ```
 
-## Deployment (Cloudflare Pages)
+## Deployment (Cloudflare Workers)
 
-Vela-Sim builds into a static SPA (`dist/`, ~9 MB including lazily loaded Rapier WASM and 3D assets) and ships with [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) and [`public/_headers`](public/_headers) for zero-server deployment on Cloudflare Pages.
+Vela-Sim builds into a static SPA (`dist/`, ~9 MB including lazily loaded Rapier WASM and 3D assets) and ships with [`wrangler.jsonc`](wrangler.jsonc), [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), and [`public/_headers`](public/_headers) for zero-server deployment on **Cloudflare Workers Static Assets**.
 
 If you fork this repository and want automatic deployments on push to `main`:
 
-1. Create an empty Direct Upload **Cloudflare Pages** project (default name: `sail-twin`).
+1. _(Optional)_ Change `"name"` in [`wrangler.jsonc`](wrangler.jsonc) if you want a custom Worker name (defaults to `sail-twin`).
 2. Add two **Repository Secrets** under **Settings → Secrets and variables → Actions → Secrets**:
-   - `CLOUDFLARE_API_TOKEN` — Custom API Token scoped to **Account → Cloudflare Pages → Edit**
+   - `CLOUDFLARE_API_TOKEN` — Custom API Token scoped to **Account → Workers Scripts → Edit**
    - `CLOUDFLARE_ACCOUNT_ID` — Your Cloudflare Account ID
-3. _(Optional)_ If your Cloudflare Pages project uses a different name, set the **Repository Variable** `CLOUDFLARE_PAGES_PROJECT` under **Actions → Variables** (defaults to `sail-twin`).
+3. Push to `main` (or trigger **Run workflow** manually) to deploy to `https://<worker-name>.<subdomain>.workers.dev`, then bind a custom domain in the Cloudflare Dashboard (**Workers & Pages → `sail-twin` → Settings → Domains & Routes → Add → Custom Domain**).
 4. _(Optional — Global Edge Caching for 3D Assets)_ Cloudflare's default CDN cache extensions omit `.glb` and `.hdr` files (browser caching from `public/_headers` still works, while CDN edges re-fetch from origin). To enable global Cloudflare edge caching in 1 minute, add one **Cache Rule** in the Cloudflare Dashboard (**Caching → Cache Rules**):
    - **When incoming requests match**: URI Path starts with `/models/` **OR** URI Path starts with `/env/`
    - **Cache eligibility**: `Eligible for cache`

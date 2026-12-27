@@ -8,8 +8,8 @@
 
 [English](./README.md) | **简体中文**
 
-[![在线演示](https://img.shields.io/badge/在线演示-sail.sleepyhead.top-0ea5e9?style=flat-square&logo=cloudflarepages&logoColor=white)](https://sail.sleepyhead.top)
-[![Deploy to Cloudflare Pages](https://github.com/sleepyhead-Zzz/sail-twin/actions/workflows/deploy.yml/badge.svg)](https://github.com/sleepyhead-Zzz/sail-twin/actions/workflows/deploy.yml)
+[![在线演示](https://img.shields.io/badge/在线演示-sail.sleepyhead.top-0ea5e9?style=flat-square&logo=cloudflareworkers&logoColor=white)](https://sail.sleepyhead.top)
+[![Deploy to Cloudflare Workers](https://github.com/sleepyhead-Zzz/sail-twin/actions/workflows/deploy.yml/badge.svg)](https://github.com/sleepyhead-Zzz/sail-twin/actions/workflows/deploy.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e?style=flat-square)](./LICENSE)
 [![React 19](https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=black)](https://react.dev)
 [![Three.js](https://img.shields.io/badge/Three.js-R3F%20%2B%20Rapier-111827?style=flat-square&logo=threedotjs&logoColor=white)](https://threejs.org)
@@ -91,17 +91,17 @@ pnpm check
 pnpm build
 ```
 
-## 部署说明（Cloudflare Pages）
+## 部署说明（Cloudflare Workers）
 
-本项目为纯前端静态 SPA（构建产物 `dist/` 约 9 MB，物理 WASM 按需懒加载、解析在浏览器 Web Worker 完成、零后端依赖），仓库已内置 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) 与 [`public/_headers`](public/_headers) 分层缓存规则。
+本项目为纯前端静态 SPA（构建产物 `dist/` 约 9 MB，物理 WASM 按需懒加载、解析在浏览器 Web Worker 完成、零后端依赖），仓库已内置 [`wrangler.jsonc`](wrangler.jsonc)、[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) 与 [`public/_headers`](public/_headers) 分层缓存规则，支持直接部署到 **Cloudflare Workers Static Assets**。
 
-如果你 Fork 本仓库并希望推送到 `main` 时自动部署到自己的 Cloudflare Pages：
+如果你 Fork 本仓库并希望推送到 `main` 时自动部署到自己的 Cloudflare Workers：
 
-1. 在 Cloudflare 创建一个空的 Direct Upload **Pages** 项目（默认名称 `sail-twin`）。
+1. _（可选）_ 如需修改 Worker 名称，直接编辑 [`wrangler.jsonc`](wrangler.jsonc) 中的 `"name"`（默认 `sail-twin`）。
 2. 在 GitHub 仓库的 **Settings → Secrets and variables → Actions → Secrets** 中新增 2 个密钥：
-   - `CLOUDFLARE_API_TOKEN` — 自定义 API 令牌，仅需最小权限 **Account → Cloudflare Pages → Edit**
+   - `CLOUDFLARE_API_TOKEN` — 自定义 API 令牌，仅需最小权限 **Account → Workers Scripts → Edit**
    - `CLOUDFLARE_ACCOUNT_ID` — 你的 Cloudflare Account ID
-3. _（可选）_ 如果你的 Cloudflare Pages 项目名不是 `sail-twin`，在 **Actions → Variables** 中新增变量 `CLOUDFLARE_PAGES_PROJECT` 即可覆盖默认值。
+3. 推送到 `main`（或手动触发 **Run workflow**）即可发布到 `https://<worker-name>.<subdomain>.workers.dev`，随后在 Cloudflare Dashboard（**Workers & Pages → `sail-twin` → Settings → Domains & Routes → Add → Custom Domain**）绑定自定义域名即可。
 4. _（可选 — 3D 模型与 HDRI 全球边缘缓存）_ Cloudflare 默认 CDN 自动缓存扩展名不含 `.glb` 与 `.hdr`（`public/_headers` 会生效于浏览器缓存，但边缘节点会回源）。如需 1 分钟开启全球边缘节点命中，可在 Cloudflare Dashboard 的 **Caching → Cache Rules** 新增 1 条规则：
    - **匹配条件**：URI Path 开头为 `/models/` **或** URI Path 开头为 `/env/`
    - **缓存资格**：`Eligible for cache`
